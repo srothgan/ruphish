@@ -52,3 +52,27 @@ CSV import and campaign audience review are separate checks. In particular, CSV 
 Editing one group does not update the same person in another group. It also does not change the recipients of a campaign already launched.
 
 Use **Duplicate** for an independent copy, or **Export JSON** to transfer a group to another installation. Delete a group only when you no longer need it; deletion is blocked while an unfinished campaign references it.
+
+## Download a group as CSV
+
+A saved group's recipients can be downloaded as a CSV file using the same
+column layout as import (`First Name, Last Name, Email, Position`) — see
+[`GET /api/groups/{id}/download`](../../api/groups.md#get-apigroupsiddownload)
+for the request format.
+
+### Reviewing protected cells before saving a reimported group
+
+If you download a group as CSV, edit it, and reimport it, any cell that
+looked like a spreadsheet formula (for example, an email or name starting
+with `=`, `+`, `-`, or `@`) is exported with a leading `'` so your
+spreadsheet application treats it as plain text instead of running it as a
+formula. That leading `'` is preserved on reimport — it is **not**
+automatically removed.
+
+Before saving a reimported group, review every cell that still carries a
+leading `'`. This matters most for **email addresses**: a leading `'` on
+its own doesn't make an address invalid, since some mail systems do allow
+addresses that genuinely start with one. Before saving, compare protected
+email addresses with the originals you exported, and remove the leading
+apostrophe only if the export added it rather than the address actually
+starting with one.
