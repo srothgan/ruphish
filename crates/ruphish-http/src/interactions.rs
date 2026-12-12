@@ -14,6 +14,8 @@ use ruphish_application::{
 };
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
+const MAX_SUBMISSION_BYTES: usize = 512;
+
 /// Public listener dependencies and installation-owned proxy trust.
 pub struct Services {
     /// Bounded, immutable public file snapshot; never admin assets.
@@ -308,12 +310,12 @@ async fn handle(request: Request<Body>, state: &Services) -> Response {
         {
             return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
-        let Ok(body) = to_bytes(request.into_body(), 512).await else {
+        let Ok(body) = to_bytes(request.into_body(), MAX_SUBMISSION_BYTES).await else {
             return empty(StatusCode::PAYLOAD_TOO_LARGE);
         };
-        let Ok(input) = ruphish_contracts::domains::decode_request::<
+        let Ok(input) = ruphish_contracts::common::decode_request::<
             ruphish_contracts::domains::Submission,
-        >(&body) else {
+        >(&body, MAX_SUBMISSION_BYTES) else {
             return empty(StatusCode::BAD_REQUEST);
         };
         Action::Submit {

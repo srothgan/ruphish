@@ -7,6 +7,8 @@ sidebar:
 
 Send a Bearer API key on every request to the Ruphish application origin. Requests and responses use UTF-8 JSON unless the endpoint specifies multipart data, form data, CSV, or binary output.
 
+Resource, campaign, integration, domain, settings, and event JSON writes require an object with named fields. Positional arrays and malformed request structures return `400`. Request byte limits include whitespace and UTF-8 encoding. Oversized HTTP bodies return `413`. Resource routes allow 32 MiB, campaign routes 1 MiB, integration routes 16 KiB, domain and settings routes 8 KiB, and event edits 4 KiB. Field-specific limits still apply within these budgets.
+
 ## Reading the examples
 
 Examples show synthetic data with the current request and response shapes. Replace IDs, domains, keys, dates, and credentials with values from your installation. Examples illustrate individual operations; they are not a script to execute consecutively. For JSON requests, save the shown body as `request.json` before running its curl command. A request described as “No body” sends neither `{}` nor `null`.

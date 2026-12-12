@@ -13,12 +13,14 @@ use axum::{
 };
 use ruphish_contracts::{errors::ErrorCode, settings as wire};
 
+const MAX_REQUEST_BYTES: usize = 8192;
+
 pub(crate) fn routes() -> Router<AuthState> {
     Router::new()
         .route("/api/settings", get(read).put(save))
         .route("/api/campaigns/complete-all/preview", post(preview))
         .route("/api/campaigns/complete-all", post(close))
-        .layer(DefaultBodyLimit::max(8192))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 async fn read(context: Context) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
@@ -45,13 +47,14 @@ async fn save(context: Context, body: Bytes) -> Result<Response, Rejection> {
                 "settings_revision_required",
             )
         })?;
-    let input: wire::Edit = ruphish_contracts::domains::decode_request(&body).map_err(|_| {
-        failure(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::RequestInvalid,
-            "settings_invalid_request",
-        )
-    })?;
+    let input: wire::Edit = ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES)
+        .map_err(|_| {
+            failure(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::RequestInvalid,
+                "settings_invalid_request",
+            )
+        })?;
     let settings = context
         .settings()
         .save(
@@ -84,7 +87,7 @@ async fn close(context: Context, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
     user.require("modify_system").map_err(|e| error(e.into()))?;
     let input: wire::CloseCampaigns =
-        ruphish_contracts::domains::decode_request(&body).map_err(|_| {
+        ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES).map_err(|_| {
             failure(
                 StatusCode::BAD_REQUEST,
                 ErrorCode::RequestInvalid,

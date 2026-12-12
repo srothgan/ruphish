@@ -2,6 +2,8 @@
 
 The standalone Astro website contains the landing page, About page, and Starlight documentation. Run these commands from `ruphish/website/` with Node.js 24.x, as declared in `package.json`.
 
+The scoped `css-what` overrides keep SVGO and CSS selector processing on the 8.1.0 security fixes while their upstream ranges still allow affected versions. Version 8 is ESM-only. The declared Node.js 24 runtime supports loading it from the existing consumers. Remove each override when its parent dependency requires a patched version, and verify SVG optimization and the Astro build after changing these dependencies.
+
 ## Local development
 
 Install dependencies on a fresh checkout:
@@ -37,7 +39,7 @@ The R-only favicon is `public/favicon.svg`. The full wordmark, its light variant
 
 ```sh
 node --test tools/ignore-build.test.mjs tools/navigation.test.mjs
-node --test tools/theme.test.mjs tools/tabs.test.mjs
+node --test tools/theme.test.mjs tools/tabs.test.mjs tools/svg.test.mjs
 node --test tools/releases.test.ts tools/installers.test.ts
 npx astro check
 npx astro build

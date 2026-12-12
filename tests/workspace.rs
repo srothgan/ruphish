@@ -1,4 +1,4 @@
-//! Structural guarantees for the seven product crate boundaries.
+//! Structural guarantees for product crates and the separate fuzz entry points.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,15 @@ const BOUNDARIES: &[(&str, &[&str])] = &[
         &["ruphish-application", "ruphish-contracts"],
     ),
     ("ruphish-ui", &["ruphish-contracts", "ruphish-domain"]),
+    (
+        "ruphish-fuzz",
+        &[
+            "ruphish-adapters",
+            "ruphish-application",
+            "ruphish-contracts",
+            "ruphish-http",
+        ],
+    ),
     (
         "ruphish",
         &[
@@ -54,17 +63,16 @@ fn product_root() -> Result<PathBuf, std::io::Error> {
 }
 
 fn metadata() -> Result<Value, Box<dyn std::error::Error>> {
-    let output = Command::new(env!("CARGO"))
-        .current_dir(product_root()?)
-        .args([
-            "metadata",
-            "--format-version",
-            "1",
-            "--no-deps",
-            "--locked",
-            "--offline",
-        ])
-        .output()?;
+    let mut command = Command::new(env!("CARGO"));
+    command.current_dir(product_root()?).args([
+        "metadata",
+        "--format-version",
+        "1",
+        "--locked",
+        "--offline",
+        "--no-deps",
+    ]);
+    let output = command.output()?;
     assert!(
         output.status.success(),
         "Cargo metadata failed: {}",
@@ -137,19 +145,19 @@ fn workspace_dependencies_follow_boundaries_and_stay_inside_product() {
             }
         }
     }
-    let ui = packages
-        .iter()
-        .find(|p| p["name"] == "ruphish-ui")
-        .expect("UI member");
-    let ui_id = ui["id"].as_str().expect("UI ID");
-    assert!(
-        !metadata["workspace_default_members"]
-            .as_array()
-            .expect("default members")
+    for name in ["ruphish-ui", "ruphish-fuzz"] {
+        let package = packages
             .iter()
-            .any(|id| id == ui_id),
-        "browser binary must not silently pass native-only checks"
-    );
+            .find(|p| p["name"] == name)
+            .expect("workspace member");
+        assert!(
+            !metadata["workspace_default_members"]
+                .as_array()
+                .expect("default members")
+                .contains(&package["id"]),
+            "{name} must be selected explicitly for its target and features"
+        );
+    }
 }
 
 #[test]
@@ -180,6 +188,10 @@ fn member_manifests_inherit_supported_toolchain_and_production_lints() {
             package["rust_version"], supported,
             "{name} supported compiler must match the tested toolchain series"
         );
+        // The fuzz harness owns assertions and uses its pinned nightly for instrumentation.
+        if name == "ruphish-fuzz" {
+            continue;
+        }
         let manifest: toml::Value = toml::from_str(
             &fs::read_to_string(package["manifest_path"].as_str().expect("manifest path"))
                 .expect("manifest exists"),
@@ -200,6 +212,62 @@ fn member_manifests_inherit_supported_toolchain_and_production_lints() {
                 manifest["package"][field]["workspace"].as_bool(),
                 Some(true),
                 "{name} must inherit {field}"
+            );
+        }
+    }
+}
+
+#[test]
+fn locked_dependencies_retain_the_vendored_recovery_and_template_fixes() {
+    let root = product_root().expect("product root exists");
+    let lock: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("Cargo.lock")).expect("lockfile exists"))
+            .expect("valid lockfile TOML");
+    let workspace: toml::Value = toml::from_str(
+        &fs::read_to_string(root.join("Cargo.toml")).expect("workspace manifest exists"),
+    )
+    .expect("valid workspace TOML");
+    // The lockfile records the resolved source without loading unrelated targets or fuzz crates.
+    let packages = lock["package"].as_array().expect("locked packages");
+    for (name, directory, patch_sources) in [
+        (
+            "sqlx-core",
+            "vendor/sqlx-core",
+            &["crates-io", "https://github.com/transact-rs/sqlx"][..],
+        ),
+        ("gtmpl-ng", "vendor/gtmpl-ng", &["crates-io"][..]),
+    ] {
+        let resolved: Vec<_> = packages
+            .iter()
+            .filter(|package| package["name"].as_str() == Some(name))
+            .collect();
+        assert_eq!(
+            resolved.len(),
+            1,
+            "{name} must resolve only to its patched implementation"
+        );
+        assert!(
+            resolved[0].get("source").is_none(),
+            "{name} must retain its local patch"
+        );
+        let vendor = root.join(directory).canonicalize().expect("vendor exists");
+        let manifest: toml::Value = toml::from_str(
+            &fs::read_to_string(vendor.join("Cargo.toml")).expect("vendor manifest exists"),
+        )
+        .expect("valid vendor TOML");
+        assert_eq!(manifest["package"]["name"].as_str(), Some(name));
+        assert_eq!(
+            resolved[0]["version"], manifest["package"]["version"],
+            "{name} locked version must match the reviewed vendored source"
+        );
+        for source in patch_sources {
+            let path = workspace["patch"][source][name]["path"]
+                .as_str()
+                .expect("source must retain its path patch");
+            assert_eq!(
+                root.join(path).canonicalize().expect("patch path exists"),
+                vendor,
+                "{name} must use the reviewed vendored source until its replacement issue is resolved"
             );
         }
     }

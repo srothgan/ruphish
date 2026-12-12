@@ -33,6 +33,8 @@ use ruphish_contracts::resources::details as resource;
 fn now() -> i64 {
     ruphish_application::datetime::now().as_second()
 }
+const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+
 pub(crate) fn routes() -> Router<AuthState> {
     Router::new()
         .merge(drafts::routes())
@@ -54,7 +56,7 @@ pub(crate) fn routes() -> Router<AuthState> {
             get(recipient_history),
         )
         .route("/api/campaigns/{id}/delivery/{result}", post(resolve))
-        .layer(DefaultBodyLimit::max(1024 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 async fn slash(context: Context) -> Result<Response, Rejection> {
     context.api(None).await?;
@@ -168,7 +170,8 @@ fn encode_summary(c: &app::Campaign, lookup: &Lookup) -> details::Summary {
     }
 }
 fn decode(context: &Context, bytes: &[u8]) -> Result<app::Create, Rejection> {
-    let input: wire::Create = serde_json::from_slice(bytes).map_err(|_| {
+    let input: wire::Create = ruphish_contracts::common::decode_request(bytes, MAX_REQUEST_BYTES)
+        .map_err(|_| {
         failure(
             StatusCode::BAD_REQUEST,
             ErrorCode::RequestInvalid,
@@ -719,13 +722,14 @@ async fn resolve(
     body: Bytes,
 ) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
-    let r: Resolve = serde_json::from_slice(&body).map_err(|_| {
-        failure(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::DeliveryActionInvalid,
-            "Invalid delivery action",
-        )
-    })?;
+    let r: Resolve =
+        ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES).map_err(|_| {
+            failure(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::DeliveryActionInvalid,
+                "Invalid delivery action",
+            )
+        })?;
     context
         .campaigns()
         .resolve(
@@ -751,7 +755,8 @@ async fn resolve(
 
 async fn test(context: Context, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
-    let request: wire::Test = serde_json::from_slice(&body).map_err(|_| {
+    let request: wire::Test = ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES)
+        .map_err(|_| {
         failure(
             StatusCode::BAD_REQUEST,
             ErrorCode::RequestInvalid,

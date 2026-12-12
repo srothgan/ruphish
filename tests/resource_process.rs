@@ -1757,6 +1757,50 @@ fn create(client: &Client, base: &str, value: &Value) -> Value {
 }
 
 #[test]
+fn json_requests_reject_positional_group_writes_and_oversized_event_bodies() {
+    let directory = workspace();
+    let mut process = Process::start(directory.path(), "admin");
+    let base = ready(&mut process);
+    unlock(directory.path());
+    let client = client();
+    let saved = create(&client, &base, &group("JSON boundary", "Alice"));
+    let id = saved["id"].as_i64().unwrap();
+    let url = format!("{base}/api/groups/{id}");
+    for body in [
+        json!([id, "Replaced", saved["targets"]]),
+        json!(null),
+        json!({"id": id, "name": true, "targets": []}),
+    ] {
+        let response = client
+            .put(&url)
+            .bearer_auth("synthetic-bootstrap-token")
+            .header("If-Match", format!("\"{}\"", saved["revision"]))
+            .json(&body)
+            .send()
+            .unwrap();
+        assert_eq!(response.status(), 400);
+        assert_eq!(response.json::<Value>().unwrap()["code"], "REQUEST_INVALID");
+        let current: Value = client
+            .get(&url)
+            .bearer_auth("synthetic-bootstrap-token")
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(current, saved);
+    }
+    let oversized = client
+        .post(format!("{base}/api/campaigns/1/recipients/1/events"))
+        .bearer_auth("synthetic-bootstrap-token")
+        .header("Content-Type", "application/json")
+        .body(" ".repeat(4097))
+        .send()
+        .unwrap();
+    assert_eq!(oversized.status(), 413);
+    process.stop();
+}
+
+#[test]
 fn groups_round_trip_isolate_recipients_clear_fields_and_survive_restart() {
     let directory = workspace();
     let mut process = Process::start(directory.path(), "admin");

@@ -23,6 +23,8 @@ The administration browser calls HTTP endpoints; it never connects directly to a
 
 `tests/workspace.rs` verifies permitted direct workspace dependencies. Keep business rules in the domain, use cases and provider interfaces in the application layer, and external-system details in adapters. The executable wires these pieces together and owns their lifetime.
 
+The `ruphish-fuzz` workspace member owns fuzz entry points and deterministic harness assertions. It shares the root lockfile and dependency patches, depends inward on product crates, and stays outside the default product build. Select it explicitly for harness tests or instrumented campaigns. The workspace tests also verify that dependency resolution retains the temporary SQLx pool and template escape-decoder fixes until their replacement issues are resolved.
+
 ## Module organization
 
 Related modules live under their owning feature or responsibility. Campaign contracts, for example, group commands, requests, details, workflow responses, and reads under `ruphish-contracts/src/campaign/`. Database providers are private children of `ruphish-adapters/src/database/`; each provider groups startup/schema preparation, campaigns, and integration workers without exposing its pool through the facade.

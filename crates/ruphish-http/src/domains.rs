@@ -82,13 +82,15 @@ fn run(r: app::VerificationRun) -> wire::VerificationRun {
         code: r.code,
     }
 }
+const MAX_REQUEST_BYTES: usize = 8192;
+
 pub(crate) fn routes() -> Router<AuthState> {
     Router::new()
         .route("/api/domains/", get(list).post(create))
         .route("/api/domains/validated/", get(validated))
         .route("/api/domains/{id}", get(read).put(update).delete(delete))
         .route("/api/domains/{id}/verify", post(verify))
-        .layer(DefaultBodyLimit::max(8192))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 async fn listing(context: Context, only_validated: bool) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
@@ -120,13 +122,14 @@ async fn read(context: Context, Path(id): Path<i64>) -> Result<Response, Rejecti
 }
 async fn save(context: Context, id: Option<i64>, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
-    let input: wire::Edit = wire::decode_request(&body).map_err(|_| {
-        failure(
-            StatusCode::BAD_REQUEST,
-            ErrorCode::RequestInvalid,
-            "domain_invalid_request",
-        )
-    })?;
+    let input: wire::Edit = ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES)
+        .map_err(|_| {
+            failure(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::RequestInvalid,
+                "domain_invalid_request",
+            )
+        })?;
     let result = context
         .domains()
         .save(

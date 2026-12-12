@@ -16,6 +16,8 @@ use ruphish_contracts::resources as summaries_wire;
 use ruphish_contracts::resources::details;
 use ruphish_contracts::resources::request as wire;
 
+const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
+
 pub(crate) fn routes() -> Router<AuthState> {
     let mut routes = Router::new();
     for family in ["groups", "templates", "pages", "learning-pages", "smtp"] {
@@ -62,7 +64,7 @@ pub(crate) fn routes() -> Router<AuthState> {
             axum::routing::post(test_connection),
         )
         .route("/api/groups/{id}/download", get(download_group))
-        .layer(DefaultBodyLimit::max(32 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 
 async fn editor_identity(
@@ -74,7 +76,7 @@ async fn editor_identity(
     Ok(user.identity)
 }
 fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Rejection> {
-    serde_json::from_slice(body).map_err(|_| {
+    ruphish_contracts::common::decode_request(body, MAX_REQUEST_BYTES).map_err(|_| {
         failure(
             StatusCode::BAD_REQUEST,
             ErrorCode::RequestInvalid,
@@ -553,7 +555,9 @@ fn decode(kind: Kind, bytes: &[u8]) -> Result<(i64, app::Input), Rejection> {
     };
     match kind {
         Kind::Group => {
-            let v: wire::Group = serde_json::from_slice(bytes).map_err(invalid)?;
+            let v: wire::Group =
+                ruphish_contracts::common::decode_request(bytes, MAX_REQUEST_BYTES)
+                    .map_err(invalid)?;
             Ok((
                 v.id,
                 app::Input {
@@ -573,7 +577,9 @@ fn decode(kind: Kind, bytes: &[u8]) -> Result<(i64, app::Input), Rejection> {
             ))
         }
         Kind::Template => {
-            let v: wire::EmailTemplate = serde_json::from_slice(bytes).map_err(invalid)?;
+            let v: wire::EmailTemplate =
+                ruphish_contracts::common::decode_request(bytes, MAX_REQUEST_BYTES)
+                    .map_err(invalid)?;
             Ok((
                 v.id,
                 app::Input {
@@ -598,7 +604,8 @@ fn decode(kind: Kind, bytes: &[u8]) -> Result<(i64, app::Input), Rejection> {
         }
         Kind::LearningPage => {
             let v: ruphish_contracts::resources::request::LearningPage =
-                serde_json::from_slice(bytes).map_err(invalid)?;
+                ruphish_contracts::common::decode_request(bytes, MAX_REQUEST_BYTES)
+                    .map_err(invalid)?;
             Ok((
                 v.id,
                 app::Input {
@@ -608,7 +615,9 @@ fn decode(kind: Kind, bytes: &[u8]) -> Result<(i64, app::Input), Rejection> {
             ))
         }
         Kind::Page => {
-            let v: wire::LandingPage = serde_json::from_slice(bytes).map_err(invalid)?;
+            let v: wire::LandingPage =
+                ruphish_contracts::common::decode_request(bytes, MAX_REQUEST_BYTES)
+                    .map_err(invalid)?;
             Ok((
                 v.id,
                 app::Input {
@@ -621,7 +630,9 @@ fn decode(kind: Kind, bytes: &[u8]) -> Result<(i64, app::Input), Rejection> {
             ))
         }
         Kind::Profile => {
-            let v: wire::SendingProfile = serde_json::from_slice(bytes).map_err(invalid)?;
+            let v: wire::SendingProfile =
+                ruphish_contracts::common::decode_request(bytes, MAX_REQUEST_BYTES)
+                    .map_err(invalid)?;
             Ok((
                 v.id,
                 app::Input {
@@ -917,7 +928,7 @@ async fn profile_test_run(
 ) -> Result<Response, Rejection> {
     let caller = editor_identity(&context).await?;
     let input: ruphish_contracts::profile_diagnostics::Request =
-        ruphish_contracts::domains::decode_request(&body).map_err(|_| {
+        ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES).map_err(|_| {
             failure(
                 StatusCode::BAD_REQUEST,
                 ErrorCode::RequestInvalid,

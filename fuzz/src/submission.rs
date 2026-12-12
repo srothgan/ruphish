@@ -1,14 +1,17 @@
 //! Closed public JSON decoding, without conflating decoding with event-ID validation.
 
-use ruphish_contracts::domains::{Submission, decode_request};
+use ruphish_contracts::{common::decode_request, domains::Submission};
 use serde_json::{Value, json};
+
+// Generated schema cases may expand quoted input beyond the HTTP transport budget.
+const MAX_SCHEMA_BYTES: usize = 32 * 1024;
 
 /// Exercise raw bytes and independently constructed valid/invalid schema cases.
 pub fn check(data: &[u8]) {
     if data.len() > 4096 {
         return;
     }
-    if let Ok(decoded) = decode_request::<Submission>(data) {
+    if let Ok(decoded) = decode_request::<Submission>(data, MAX_SCHEMA_BYTES) {
         assert_value(&decoded, &serde_json::from_slice::<Value>(data).unwrap());
     }
 
@@ -18,7 +21,7 @@ pub fn check(data: &[u8]) {
     let present = data.first().is_some_and(|byte| byte & 1 != 0);
     let value = json!({"event_id": id, "password_present": present});
     let encoded = serde_json::to_vec(&value).unwrap();
-    let decoded = decode_request::<Submission>(&encoded).unwrap();
+    let decoded = decode_request::<Submission>(&encoded, MAX_SCHEMA_BYTES).unwrap();
     assert_eq!(decoded.event_id, id);
     assert_eq!(decoded.password_present, present);
 
@@ -33,7 +36,7 @@ pub fn check(data: &[u8]) {
         format!("{{\"event_id\":false,\"password_present\":{present}}}"),
         format!("{} null", String::from_utf8(encoded).unwrap()),
     ] {
-        assert!(decode_request::<Submission>(malformed.as_bytes()).is_err());
+        assert!(decode_request::<Submission>(malformed.as_bytes(), MAX_SCHEMA_BYTES).is_err());
     }
 }
 

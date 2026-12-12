@@ -1,18 +1,6 @@
 //! Domain administration wire types, independent of infrastructure and secret state.
 use serde::{Deserialize, Serialize};
 
-/// Decode a closed resource/event object, never Serde's positional struct array form.
-pub fn decode_request<T: serde::de::DeserializeOwned>(
-    bytes: &[u8],
-) -> Result<T, serde_json::Error> {
-    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-        return Err(<serde_json::Error as serde::de::Error>::custom(
-            "Expected a JSON object",
-        ));
-    }
-    serde_json::from_slice(bytes)
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 /// Shared domain resource and derived readiness.
 pub struct Domain {

@@ -69,6 +69,8 @@ fn mailbox(mailbox: app::Mailbox, lookup: &Lookup) -> wire::Mailbox {
         history: runs(mailbox.history),
     }
 }
+const MAX_REQUEST_BYTES: usize = 16 * 1024;
+
 pub(crate) fn routes() -> Router<AuthState> {
     Router::new()
         .route("/api/webhooks/", get(hooks).post(create_hook))
@@ -91,7 +93,7 @@ pub(crate) fn routes() -> Router<AuthState> {
         )
         .route("/api/reporting-mailboxes/{id}/check", post(check_mailbox))
         .route("/api/reporting-mailboxes/{id}/resume", post(resume_mailbox))
-        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 async fn hooks(context: Context) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
@@ -159,7 +161,7 @@ async fn mailbox_response(
 use ruphish_contracts::integrations::request::MailboxWrite as MailEdit;
 use ruphish_contracts::integrations::request::WebhookWrite as HookEdit;
 fn decode<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Rejection> {
-    serde_json::from_slice(body).map_err(|_| {
+    ruphish_contracts::common::decode_request(body, MAX_REQUEST_BYTES).map_err(|_| {
         failure(
             StatusCode::BAD_REQUEST,
             ErrorCode::RequestInvalid,
