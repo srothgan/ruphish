@@ -141,7 +141,7 @@ macro_rules! repository {
                         .bind(id).execute(&mut *tx).await.map_err(storage)?;
                     query!("DELETE FROM ruphish_webhook_jobs WHERE event_id=?")
                         .bind(id).execute(&mut *tx).await.map_err(storage)?;
-                    query!("DELETE FROM ruphish_event_receipts WHERE event_id=?")
+                    query!("DELETE FROM ruphish_participant_receipts WHERE event_id=?")
                         .bind(id).execute(&mut *tx).await.map_err(storage)?;
                     query!("DELETE FROM events WHERE id=? AND campaign_id=? AND participant_id=?")
                         .bind(id).bind(campaign).bind(participant).execute(&mut *tx).await.map_err(storage)?;

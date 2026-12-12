@@ -69,8 +69,11 @@ pub trait Public: Send + Sync {
 
 /// Owned data from a host-bound read, safe to use after releasing the connection.
 pub struct Snapshot {
-    /// Recipient result identity.
+    /// Audience row the event writer attributes observations through.
     pub result_id: i64,
+    /// Reporting participant allocated for the recipient; receipts, capacity and the
+    /// interaction lock belong to it.
+    pub participant_id: i64,
     /// Owning campaign identity.
     pub campaign_id: i64,
     /// Delivery due time for transparency.

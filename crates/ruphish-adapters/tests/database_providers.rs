@@ -469,7 +469,7 @@ async fn mysql_baseline_preserves_populated_history_and_retry_tombstones() {
                 .unwrap(),
         );
         let receipt: (i64, String, Option<i64>) =
-            sqlx::query_as("SELECT result_id,request_id,event_id FROM ruphish_event_receipts")
+            sqlx::query_as("SELECT l.result_id,r.request_id,r.event_id FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id")
                 .fetch_one(&mut inspect)
                 .await
                 .unwrap();
@@ -520,7 +520,7 @@ async fn postgres_baseline_preserves_populated_history_and_retry_tombstones() {
                 .unwrap(),
         );
         let receipt: (i64, String, Option<i64>) =
-            sqlx::query_as("SELECT result_id,request_id,event_id FROM ruphish_event_receipts")
+            sqlx::query_as("SELECT l.result_id,r.request_id,r.event_id FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id")
                 .fetch_one(&mut inspect)
                 .await
                 .unwrap();
@@ -636,11 +636,15 @@ async fn profile_credentials(
     persisted
 }
 
-async fn workflows(db: &Database) {
-    workflows_with_commit_fault(db, None).await;
+async fn workflows(db: &Database, inspect: &mut Inspector) {
+    workflows_with_commit_fault(db, inspect, None).await;
 }
 
-async fn workflows_with_commit_fault(db: &Database, fault: Option<&std::sync::atomic::AtomicBool>) {
+async fn workflows_with_commit_fault(
+    db: &Database,
+    inspect: &mut Inspector,
+    fault: Option<&std::sync::atomic::AtomicBool>,
+) {
     let accounts = db.accounts();
     db.bootstrap(
         Some("Provider fixture password 42!".into()),
@@ -1899,7 +1903,7 @@ async fn workflows_with_commit_fault(db: &Database, fault: Option<&std::sync::at
     assert_eq!(history.attempts[1].state.as_str(), "unknown");
     campaigns.delete(actor, uncertain.id).await.unwrap();
     assert!(campaigns.get(actor, uncertain.id).await.is_err());
-    event_writes::exercise(db, actor, input, now + 2000).await;
+    event_writes::exercise(db, inspect, actor, input, now + 2000).await;
 }
 
 #[tokio::test]
@@ -1909,7 +1913,15 @@ async fn sqlite_provider_contract() {
     let db = database::open(Config::Sqlite { path: path.clone() }, Policy::default())
         .await
         .unwrap();
-    workflows(&db).await;
+    let mut storage = Inspector::Sqlite(
+        sqlx::SqliteConnection::connect_with(
+            &sqlx::sqlite::SqliteConnectOptions::new().filename(&path),
+        )
+        .await
+        .unwrap(),
+    );
+    workflows(&db, &mut storage).await;
+    drop(storage);
     let peer = database::open(Config::Sqlite { path: path.clone() }, Policy::default())
         .await
         .unwrap();
@@ -1990,12 +2002,12 @@ async fn mysql_provider_contract() {
     let db = first.unwrap();
     let peer = second.unwrap();
     session_history::check(&db.sessions(), &peer.sessions()).await;
-    workflows(&db).await;
+    let mut inspect = Inspector::Mysql(inspector);
+    workflows(&db, &mut inspect).await;
     last_admin_race(&db, &peer).await;
     peer.close().await;
     db.close().await;
     // Reopen populated release tables, preserving campaign policy and learning-page defaults.
-    let mut inspect = Inspector::Mysql(inspector);
     let references = participants::invariants(&mut inspect).await;
     let Inspector::Mysql(mut inspector) = inspect else {
         unreachable!()
@@ -2965,7 +2977,7 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
         .unwrap();
     // MySQL commits each DDL statement, so a stopped migration 2 leaves some objects and no history row.
     sqlx::raw_sql(
-        "UPDATE events SET participant_id=NULL; DROP TABLE ruphish_participant_recipients; DELETE FROM ruphish_participants; DELETE FROM _sqlx_migrations WHERE version=2",
+        "INSERT INTO ruphish_event_receipts(result_id,request_id) SELECT min(id),'cccccccccccccccccccccccccccccccc' FROM results; UPDATE events SET participant_id=NULL; DROP TABLE ruphish_participant_receipts; DROP TABLE ruphish_participant_recipients; DELETE FROM ruphish_participants; DELETE FROM _sqlx_migrations WHERE version=2",
     )
     .execute(&mut inspector)
     .await
@@ -2993,6 +3005,13 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
             .await,
         0
     );
+    let receipts = "SELECT count(*) FROM ruphish_participant_receipts";
+    assert_eq!(
+        inspect.scalar("SELECT count(*) FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id WHERE l.result_id=(SELECT min(id) FROM results) AND r.request_id='cccccccccccccccccccccccccccccccc'").await,
+        1,
+        "the recipient's submission receipt becomes its participant's"
+    );
+    assert_eq!(inspect.scalar(receipts).await, 1);
     let references = participants::invariants(&mut inspect).await;
     let db = database::open(Config::MySql(config.clone()), Policy::default())
         .await
@@ -3003,6 +3022,7 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
         references,
         "a completed migration is not applied again"
     );
+    assert_eq!(inspect.scalar(receipts).await, 1);
     let Inspector::Mysql(mut inspector) = inspect else {
         unreachable!()
     };
@@ -3117,12 +3137,12 @@ async fn postgres_provider_contract() {
     let db = first.unwrap();
     let peer = second.unwrap();
     session_history::check(&db.sessions(), &peer.sessions()).await;
-    workflows(&db).await;
+    let mut previous = Inspector::Postgres(postgres_inspect(&config).await);
+    workflows(&db, &mut previous).await;
     last_admin_race(&db, &peer).await;
     peer.close().await;
     db.close().await;
     // Reopen populated release tables, preserving campaign policy and learning-page defaults.
-    let mut previous = Inspector::Postgres(postgres_inspect(&config).await);
     let references = participants::invariants(&mut previous).await;
     previous.execute("UPDATE ruphish_campaign_policy SET redirect_url='https://example.test/preserved-after-upgrade';").await;
     drop(previous);
@@ -3571,7 +3591,9 @@ async fn postgres_lost_commit_launch_and_delivery_are_reconciled_without_duplica
     let db = database::open(Config::Postgres(through_proxy), Policy::default())
         .await
         .unwrap();
-    workflows_with_commit_fault(&db, Some(&proxy.armed)).await;
+    let mut inspect = Inspector::Postgres(postgres_inspect(&config).await);
+    workflows_with_commit_fault(&db, &mut inspect, Some(&proxy.armed)).await;
+    drop(inspect);
     db.close().await;
     drop(proxy);
     postgres_cleanup(&mut admin, &config).await;
@@ -3580,7 +3602,7 @@ async fn postgres_lost_commit_launch_and_delivery_are_reconciled_without_duplica
 #[tokio::test]
 #[ignore = "Requires canonical MySQL fixture and RUPHISH_MYSQL_TEST_PORT"]
 async fn mysql_lost_commit_launch_and_delivery_are_reconciled_without_duplicates() {
-    let (mut admin, config) = fixture().await;
+    let (admin, config) = fixture().await;
     let proxy = mysql_proxy::CommitProxy::start(config.port).await;
     let mut through_proxy = config.clone();
     through_proxy.port = proxy.port;
@@ -3590,7 +3612,11 @@ async fn mysql_lost_commit_launch_and_delivery_are_reconciled_without_duplicates
     let db = database::open(Config::MySql(through_proxy), Policy::default())
         .await
         .unwrap();
-    workflows_with_commit_fault(&db, Some(&proxy.armed)).await;
+    let mut inspect = Inspector::Mysql(admin);
+    workflows_with_commit_fault(&db, &mut inspect, Some(&proxy.armed)).await;
+    let Inspector::Mysql(mut admin) = inspect else {
+        unreachable!()
+    };
     db.close().await;
     drop(proxy);
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(

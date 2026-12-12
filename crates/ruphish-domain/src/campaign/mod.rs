@@ -151,8 +151,6 @@ pub struct DeliveryUpdate {
     pub smtp_code: Option<u16>,
     /// Whether this outcome updates the profile circuit breaker.
     pub cooldown: bool,
-    /// Legacy recipient status unless a later interaction already exists.
-    pub status: &'static str,
 }
 /// Late failures cannot replace uncertainty; acceptance requires an armed delivery.
 pub fn delivery_update(
@@ -218,11 +216,6 @@ pub fn delivery_update(
                     Stage::Dns | Stage::Connect | Stage::Tls | Stage::Authentication
                 )
             }));
-    let status = match state {
-        DeliveryState::Accepted => "Email Sent",
-        DeliveryState::Retry => "Retrying",
-        _ => "Error",
-    };
     Some(DeliveryUpdate {
         state,
         next,
@@ -231,7 +224,6 @@ pub fn delivery_update(
         stage,
         smtp_code,
         cooldown,
-        status,
     })
 }
 

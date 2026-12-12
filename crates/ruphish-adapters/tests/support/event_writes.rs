@@ -1,4 +1,5 @@
 //! Every event writer persists the same observable record and publishes it to the webhook outbox.
+use super::query_work::Inspector;
 use super::*;
 use ruphish_application::integrations::WebhookEdit;
 use ruphish_domain::campaign::{DeliveryFailure, FailureKind, Stage};
@@ -18,6 +19,7 @@ struct Written {
 
 pub(super) async fn exercise(
     db: &Database,
+    inspect: &mut Inspector,
     actor: auth::Identity,
     mut input: campaign::Create,
     now: i64,
@@ -56,6 +58,11 @@ pub(super) async fn exercise(
     assert_eq!(created.reporting, Mode::Identified);
     let recipient = &created.results[0];
     let address = recipient.recipient.email.clone();
+    let audience = format!(
+        "SELECT status FROM results WHERE campaign_id={}",
+        created.id
+    );
+    let launched = inspect.texts(&audience).await;
     // Status and dates are derived from the delivery and the recipient's events at each step.
     let (campaign_id, recipient_id) = (created.id, recipient.id);
     let progress = |at: i64| {
@@ -291,6 +298,18 @@ pub(super) async fn exercise(
         "each writer stores its kind, recipient address, closed metadata, provenance and request categories"
     );
     assert_eq!(saved.events.last().unwrap().id, added.id);
+    storage_holds_only_participants(
+        inspect,
+        created.id,
+        i64::try_from(saved.events.len() - 1).unwrap(),
+        1,
+    )
+    .await;
+    assert_eq!(
+        inspect.texts(&audience).await,
+        launched,
+        "delivery and observations never update the audience row"
+    );
 
     // Drain the outbox: denied deliveries reschedule, so each job is attempted once here.
     let mut attempts = Vec::new();
@@ -312,7 +331,7 @@ pub(super) async fn exercise(
     );
 
     // Events are the only engagement authority: removing the report event removes the
-    // report everywhere, although the participant's report also set the stored result flag.
+    // report everywhere.
     let reported =
         |campaign: &campaign::Campaign| campaign.progress(now)[&recipient.id].evidence.reported;
     assert!(reported(&saved));
@@ -379,6 +398,18 @@ pub(super) async fn exercise(
         campaigns.get(actor, launched.id).await.unwrap().reporting,
         Mode::Pseudonymous
     );
+    for action in [interactions::Action::Open, submission(), submission()] {
+        db.interactions()
+            .interact(
+                "https://training.example.test",
+                &launched.results[0].rid,
+                action,
+                now + 1207,
+            )
+            .await
+            .unwrap();
+    }
+    storage_holds_only_participants(inspect, launched.id, 2, 1).await;
     campaigns.delete(actor, launched.id).await.unwrap();
 
     let hook = integrations.webhook(actor, hook.id).await.unwrap();
@@ -390,4 +421,47 @@ pub(super) async fn exercise(
         .save(actor, enabled.revision, restored, now)
         .await
         .unwrap();
+}
+
+/// The campaign's stored events and receipts identify recipients only through their
+/// participant: no event keeps an address or audience row, and repeated submissions keep
+/// one receipt each.
+async fn storage_holds_only_participants(
+    inspect: &mut Inspector,
+    campaign: i64,
+    participant_events: i64,
+    receipts: i64,
+) {
+    for (guarantee, sql, expected) in [
+        (
+            "no event copies an address or audience row",
+            format!(
+                "SELECT count(*) FROM events WHERE campaign_id={campaign} AND (email IS NOT NULL OR recipient_id IS NOT NULL)"
+            ),
+            0,
+        ),
+        (
+            "recipient events reference a participant of the campaign",
+            format!(
+                "SELECT count(*) FROM events e JOIN ruphish_participants p ON p.id=e.participant_id AND p.campaign_id=e.campaign_id WHERE e.campaign_id={campaign}"
+            ),
+            participant_events,
+        ),
+        (
+            "each submission request is received once, by the participant",
+            format!(
+                "SELECT count(*) FROM ruphish_participant_receipts r JOIN events e ON e.id=r.event_id AND e.participant_id=r.participant_id WHERE e.campaign_id={campaign} AND e.kind='form_submitted'"
+            ),
+            receipts,
+        ),
+        (
+            "no receipt references an audience row",
+            format!(
+                "SELECT count(*) FROM ruphish_event_receipts WHERE result_id IN (SELECT id FROM results WHERE campaign_id={campaign})"
+            ),
+            0,
+        ),
+    ] {
+        assert_eq!(inspect.scalar(&sql).await, expected, "{guarantee}");
+    }
 }

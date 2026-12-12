@@ -215,7 +215,6 @@ impl Queue for Campaigns {
             stage,
             smtp_code,
             cooldown,
-            status,
         }) = crate::campaigns::preparation::delivery_update(
             &current,
             text(&row, "campaign_status")? == "Completed",
@@ -231,7 +230,6 @@ impl Queue for Campaigns {
         if cooldown {
             sqlx::query("INSERT INTO ruphish_profile_cooldown VALUES($1,$2,$3,$4) ON CONFLICT (profile_id) DO UPDATE SET until_time=GREATEST(ruphish_profile_cooldown.until_time,excluded.until_time),revision=excluded.revision,blocked=excluded.blocked").bind(row.try_get::<i64,_>("smtp_id").map_err(storage)?).bind(next).bind(text(&row,"profile_revision")?).bind(state == DeliveryState::Blocked).execute(&mut *tx).await.map_err(storage)?;
         }
-        sqlx::query("UPDATE results SET status=CASE WHEN status IN ('Email Opened','Clicked Link','Submitted Data') THEN status ELSE $1 END,send_date=CASE WHEN $2 IN ('accepted','retry') THEN $3 ELSE send_date END,modified_date=$4 WHERE id=$5").bind(status).bind(state.as_str()).bind(stamp(if state == DeliveryState::Retry {next} else {now})?).bind(stamp(now)?).bind(claim.result_id).execute(&mut *tx).await.map_err(storage)?;
         events::record(
             &mut tx,
             &NewEvent {
@@ -304,7 +302,6 @@ async fn recover(pool: &PgPool, now: i64) -> Result<(), Error> {
             .await
             .map_err(storage)?;
         }
-        sqlx::query("UPDATE results SET status=CASE WHEN status IN ('Email Opened','Clicked Link','Submitted Data') THEN status ELSE 'Error' END,modified_date=$1 WHERE id IN (SELECT result_id FROM ruphish_delivery WHERE state='submitting' AND lease_until<=$2 AND campaign_id=$3)").bind(stamp(now)?).bind(now).bind(campaign).execute(&mut *tx).await.map_err(storage)?;
         sqlx::query("UPDATE ruphish_delivery SET state='unknown',code='delivery_outcome_unknown' WHERE state='submitting' AND lease_until<=$1 AND campaign_id=$2").bind(now).bind(campaign).execute(&mut *tx).await.map_err(storage)?;
         tx.commit()
             .await

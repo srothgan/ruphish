@@ -23,12 +23,20 @@ pub(super) async fn invariants(inspect: &mut Inspector) -> Vec<String> {
             "SELECT count(*) FROM ruphish_participants p WHERE NOT EXISTS(SELECT 1 FROM campaigns c WHERE c.id=p.campaign_id)",
         ),
         (
-            "every recipient event references its recipient's participant",
-            "SELECT count(*) FROM events e WHERE e.recipient_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ruphish_participant_recipients l WHERE l.result_id=e.recipient_id AND l.participant_id=e.participant_id)",
+            "events reference a participant of their own campaign",
+            "SELECT count(*) FROM events e WHERE e.participant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ruphish_participants p WHERE p.id=e.participant_id AND p.campaign_id=e.campaign_id)",
         ),
         (
             "campaign-wide events reference no participant",
-            "SELECT count(*) FROM events WHERE recipient_id IS NULL AND participant_id IS NOT NULL",
+            "SELECT count(*) FROM events WHERE kind='campaign_created' AND participant_id IS NOT NULL",
+        ),
+        (
+            "every recorded receipt references an event of its participant",
+            "SELECT count(*) FROM ruphish_participant_receipts r WHERE r.event_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM events e WHERE e.id=r.event_id AND e.participant_id=r.participant_id)",
+        ),
+        (
+            "receipts belong to existing participants",
+            "SELECT count(*) FROM ruphish_participant_receipts r WHERE NOT EXISTS(SELECT 1 FROM ruphish_participants p WHERE p.id=r.participant_id)",
         ),
         (
             "only events without a participant carry a legacy attribution",

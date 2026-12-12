@@ -19,6 +19,13 @@ CREATE TABLE ruphish_participant_recipients (
   CONSTRAINT participant_recipient UNIQUE (result_id)
 );
 
+CREATE TABLE ruphish_participant_receipts (
+  participant_id BIGINT NOT NULL,
+  request_id VARCHAR(255) COLLATE "C" NOT NULL,
+  event_id BIGINT,
+  PRIMARY KEY (participant_id, request_id)
+);
+
 CREATE INDEX ruphish_events_participant ON events (participant_id, id);
 CREATE UNIQUE INDEX ruphish_events_participant_create_key ON events (campaign_id, participant_id, create_key);
 
@@ -76,6 +83,12 @@ INSERT INTO ruphish_participant_recipients (participant_id, result_id)
 SELECT p.id, r.id
 FROM results r
 JOIN ruphish_participants p ON p.campaign_id = r.campaign_id AND p.reference = lpad(to_hex(r.id), 32, '0');
+
+-- Submission receipts deduplicate per participant, so they never reference an audience row.
+INSERT INTO ruphish_participant_receipts (participant_id, request_id, event_id)
+SELECT l.participant_id, r.request_id, r.event_id
+FROM ruphish_event_receipts r
+JOIN ruphish_participant_recipients l ON l.result_id = r.result_id;
 
 UPDATE ruphish_participants SET reference = md5(gen_random_uuid()::text);
 

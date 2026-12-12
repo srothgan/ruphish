@@ -13,7 +13,8 @@ pub(crate) const PARTICIPANT: &str =
 /// Association of the participant just inserted with its audience row.
 pub(crate) const RECIPIENT: &str = "INSERT INTO ruphish_participant_recipients(participant_id,result_id) SELECT id,? FROM ruphish_participants WHERE campaign_id=? AND reference=?";
 /// Associations before identities, each binding the campaign identity.
-pub(crate) const CAMPAIGN_REMOVAL: [&str; 2] = [
+pub(crate) const CAMPAIGN_REMOVAL: [&str; 3] = [
+    "DELETE FROM ruphish_participant_receipts WHERE participant_id IN (SELECT id FROM ruphish_participants WHERE campaign_id=?)",
     "DELETE FROM ruphish_participant_recipients WHERE participant_id IN (SELECT id FROM ruphish_participants WHERE campaign_id=?)",
     "DELETE FROM ruphish_participants WHERE campaign_id=?",
 ];

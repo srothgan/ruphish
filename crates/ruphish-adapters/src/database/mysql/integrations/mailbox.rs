@@ -335,12 +335,6 @@ impl MailboxQueue for Integrations {
                 )
                 .await
                 .map_err(|_| "mailbox_storage_failed")?;
-                sqlx::query("UPDATE results SET reported=1,modified_date=? WHERE id=?")
-                    .bind(stamp)
-                    .bind(result)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(|_| "mailbox_storage_failed")?;
             }
             sqlx::query("INSERT INTO ruphish_mailbox_messages VALUES(?,?,?,?,?,0)")
                 .bind(c.id)

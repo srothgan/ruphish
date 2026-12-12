@@ -2,8 +2,8 @@
 //! statement after such a seed to leave the state launch and migration 2 would: each
 //! recipient without a reporting participant receives one, its recipient events are
 //! attributed to it, an event with an address but no recipient keeps that address as a
-//! legacy attribution, and a recipient without a delivery receives the one its stored status
-//! records. Rows already handled are left unchanged, so the statement can follow every seed
+//! legacy attribution, a submission receipt of the recipient becomes its participant's, and a
+//! recipient without a delivery receives the one its stored status records. Rows already handled are left unchanged, so the statement can follow every seed
 //! step.
 macro_rules! attribute {
     ($reference:literal, $due:literal) => {
@@ -16,6 +16,7 @@ INSERT INTO ruphish_participant_recipients(participant_id,result_id) SELECT p.id
             " WHERE NOT EXISTS(SELECT 1 FROM ruphish_participant_recipients l WHERE l.result_id=r.id);
 UPDATE events SET participant_id=(SELECT l.participant_id FROM ruphish_participant_recipients l WHERE l.result_id=events.recipient_id) WHERE recipient_id IS NOT NULL AND participant_id IS NULL;
 INSERT INTO ruphish_legacy_event_attributions(event_id,email) SELECT e.id,e.email FROM events e WHERE e.participant_id IS NULL AND e.email<>'' AND NOT EXISTS(SELECT 1 FROM ruphish_legacy_event_attributions a WHERE a.event_id=e.id);
+INSERT INTO ruphish_participant_receipts(participant_id,request_id,event_id) SELECT l.participant_id,r.request_id,r.event_id FROM ruphish_event_receipts r JOIN ruphish_participant_recipients l ON l.result_id=r.result_id WHERE NOT EXISTS(SELECT 1 FROM ruphish_participant_receipts p WHERE p.participant_id=l.participant_id AND p.request_id=r.request_id);
 INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) SELECT r.id,r.campaign_id,CASE WHEN r.status IN ('Email Sent','Email Opened','Clicked Link','Submitted Data') THEN 'accepted' WHEN r.status='Error' THEN 'failed' ELSE 'cancelled' END,COALESCE(",
             $due,
             ",-62135596800) FROM results r WHERE r.campaign_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ruphish_delivery d WHERE d.result_id=r.id);"

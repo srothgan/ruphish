@@ -264,6 +264,19 @@ async fn contract(config: Config, inspect: &mut Inspector) {
             .await,
         2
     );
+    // A mailbox report is stored for the participant alone and leaves the audience rows as seeded.
+    assert_eq!(
+        inspect
+            .scalar("SELECT count(*) FROM events WHERE kind='email_reported' AND (participant_id IS NULL OR email IS NOT NULL OR recipient_id IS NOT NULL)")
+            .await,
+        0
+    );
+    assert_eq!(
+        inspect
+            .scalar("SELECT count(*) FROM results WHERE reported=FALSE AND modified_date IN ('2026-10-10T07:00:00Z','2026-10-10T08:00:00Z','2026-08-01T00:00:00Z')")
+            .await,
+        3
+    );
     // Completion and report persistence may win in either order, but no report can commit afterward.
     peer.state
         .lock()

@@ -35,12 +35,13 @@ impl Persistence for Interactions {
     }
     async fn snapshot(&self, origin: &str, rid: &str, action: &Action) -> Result<Snapshot, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        let row=sqlx::query("SELECT r.id AS result_id,r.campaign_id,r.user_id,r.email,r.first_name,r.last_name,r.position,dl.due,c.url,c.page_id,c.smtp_id,c.template_id,cp.redirect_url,cp.learning_page_id,cp.track_opens,c.learning_public_id FROM results r JOIN ruphish_delivery dl ON dl.result_id=r.id JOIN campaigns c ON c.id=r.campaign_id AND c.user_id=r.user_id JOIN ruphish_campaign_domains cd ON cd.campaign_id=c.id JOIN ruphish_domains d ON d.id=cd.domain_id JOIN ruphish_campaign_policy cp ON cp.campaign_id=c.id WHERE r.r_id=? AND c.status!='Completed' AND d.origin=? AND d.enabled=1 AND (SELECT serves FROM ruphish_domain_policy WHERE id=d.id)").bind(rid).bind(origin).fetch_all(&mut *tx).await.map_err(storage)?;
+        let row=sqlx::query("SELECT r.id AS result_id,l.participant_id,r.campaign_id,r.user_id,r.email,r.first_name,r.last_name,r.position,dl.due,c.url,c.page_id,c.smtp_id,c.template_id,cp.redirect_url,cp.learning_page_id,cp.track_opens,c.learning_public_id FROM results r JOIN ruphish_participant_recipients l ON l.result_id=r.id JOIN ruphish_delivery dl ON dl.result_id=r.id JOIN campaigns c ON c.id=r.campaign_id AND c.user_id=r.user_id JOIN ruphish_campaign_domains cd ON cd.campaign_id=c.id JOIN ruphish_domains d ON d.id=cd.domain_id JOIN ruphish_campaign_policy cp ON cp.campaign_id=c.id WHERE r.r_id=? AND c.status!='Completed' AND d.origin=? AND d.enabled=1 AND (SELECT serves FROM ruphish_domain_policy WHERE id=d.id)").bind(rid).bind(origin).fetch_all(&mut *tx).await.map_err(storage)?;
         if row.len() != 1 {
             return Err(missing());
         }
         let row = &row[0];
         let result_id: i64 = row.try_get("result_id").map_err(storage)?;
+        let participant_id: i64 = row.try_get("participant_id").map_err(storage)?;
         let campaign_id: i64 = row.try_get("campaign_id").map_err(storage)?;
         let text = |key: &str| {
             row.try_get::<Option<String>, _>(key)
@@ -101,6 +102,7 @@ impl Persistence for Interactions {
         tx.commit().await.map_err(storage)?;
         Ok(Snapshot {
             result_id,
+            participant_id,
             campaign_id,
             send_date,
             rendering,
@@ -115,10 +117,11 @@ impl Persistence for Interactions {
     ) -> Result<(), Error> {
         let Snapshot {
             result_id,
+            participant_id,
             campaign_id,
             ..
         } = snapshot;
-        let (result_id, campaign_id) = (*result_id, *campaign_id);
+        let (result_id, participant_id, campaign_id) = (*result_id, *participant_id, *campaign_id);
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
@@ -144,20 +147,19 @@ impl Persistence for Interactions {
         let Some(kind) = action.kind() else {
             return Ok(());
         };
-        let message = kind.label();
         let request_id = match action {
             Action::Submit { event_id, .. } => Some(event_id.as_str()),
             _ => None,
         };
         if let Some(request_id) = request_id {
-            let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ruphish_event_receipts WHERE result_id=? AND request_id=?)")
-                .bind(result_id).bind(request_id).fetch_one(&mut *tx).await.map_err(storage)?;
+            let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ruphish_participant_receipts WHERE participant_id=? AND request_id=?)")
+                .bind(participant_id).bind(request_id).fetch_one(&mut *tx).await.map_err(storage)?;
             if duplicate {
                 return Ok(());
             }
         }
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE participant_id=(SELECT participant_id FROM ruphish_participant_recipients WHERE result_id=?)")
-            .bind(result_id)
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE participant_id=?")
+            .bind(participant_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(storage)?;
@@ -190,16 +192,15 @@ impl Persistence for Interactions {
 
         if let Some(request_id) = request_id {
             sqlx::query(
-                "INSERT INTO ruphish_event_receipts(result_id,request_id,event_id) VALUES(?,?,?)",
+                "INSERT INTO ruphish_participant_receipts(participant_id,request_id,event_id) VALUES(?,?,?)",
             )
-            .bind(result_id)
+            .bind(participant_id)
             .bind(request_id)
             .bind(event_id)
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
         }
-        sqlx::query("UPDATE results SET reported=CASE WHEN ?='Email Reported' THEN 1 ELSE reported END,status=CASE WHEN ?='Email Reported' THEN status WHEN status='Submitted Data' THEN status WHEN ?='Submitted Data' THEN ? WHEN status='Clicked Link' THEN status ELSE ? END,modified_date=? WHERE id=?").bind(message).bind(message).bind(message).bind(message).bind(message).bind(stamp).bind(result_id).execute(&mut *tx).await.map_err(storage)?;
         tx.commit().await.map_err(storage)?;
         Ok(())
     }
