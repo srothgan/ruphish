@@ -56,10 +56,13 @@ impl Dns {
                                 answer.add_answer(Record::from_rdata(
                                     question.name.clone(),
                                     0,
-                                    RData::TXT(TXT::new(vec![
-                                        value[..split].into(),
-                                        value[split..].into(),
-                                    ])),
+                                    RData::TXT(
+                                        TXT::try_new(
+                                            [value[..split].as_bytes(), value[split..].as_bytes()]
+                                                .into_iter(),
+                                        )
+                                        .unwrap(),
+                                    ),
                                 ));
                             }
                         }
