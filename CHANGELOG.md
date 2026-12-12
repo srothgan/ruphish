@@ -2,6 +2,12 @@
 
 Development previews have short notes on GitHub Releases. This changelog records user-facing changes for final releases.
 
+## Unreleased
+
+- When a readiness probe returns `503`, the application log now records the reason in a `readiness_unavailable` warning. Both listeners share a limit of one warning per reason per minute.
+- Add CSV downloads for saved recipient groups (by [@pankaj-basnet](https://github.com/pankaj-basnet) in #139).
+
+
 ## 0.1.0 - 2026-11-13
 
 Initial release of Ruphish, a self-hosted phishing simulation platform and successor to Gophish.
