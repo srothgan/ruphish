@@ -99,7 +99,7 @@ async fn event_schema_reopens_with_lf_and_crlf_without_rewriting_history() {
     let pool = db.inspection_pool();
     sqlx::raw_sql(SEED).execute(&pool).await.unwrap();
     let definition: String =
-        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='ruphish_event_insert'")
+        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='event_history'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -114,7 +114,7 @@ async fn event_schema_reopens_with_lf_and_crlf_without_rewriting_history() {
         )
         .await
         .unwrap();
-        sqlx::query("DROP TRIGGER ruphish_event_insert")
+        sqlx::query("DROP VIEW event_history")
             .execute(&mut raw)
             .await
             .unwrap();
@@ -128,7 +128,7 @@ async fn event_schema_reopens_with_lf_and_crlf_without_rewriting_history() {
         let reopened = support::DatabaseFixture::open(&path).await.unwrap();
         let pool = reopened.inspection_pool();
         let after: String =
-            sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='ruphish_event_insert'")
+            sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='event_history'")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -149,7 +149,7 @@ async fn event_schema_reopens_with_lf_and_crlf_without_rewriting_history() {
 }
 
 #[tokio::test]
-async fn event_retry_index_and_webhook_trigger_drift_are_rejected_and_recoverable() {
+async fn event_retry_index_drift_and_outbox_triggers_are_rejected_and_recoverable() {
     use sqlx::Connection;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("schema.db");
@@ -160,27 +160,25 @@ async fn event_retry_index_and_webhook_trigger_drift_are_rejected_and_recoverabl
     )
     .await
     .unwrap();
-    for (name, damage) in [
-        ("events_create_key", "DROP INDEX events_create_key"),
-        (
-            "ruphish_event_insert",
-            "DROP TRIGGER ruphish_event_insert; CREATE TRIGGER ruphish_event_insert AFTER INSERT ON events BEGIN SELECT 1; END",
-        ),
-    ] {
-        let definition: String = sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name=?")
-            .bind(name)
+    let index: String =
+        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='events_create_key'")
             .fetch_one(&mut raw)
             .await
             .unwrap();
-        sqlx::raw_sql(damage).execute(&mut raw).await.unwrap();
+    // The event writer owns the outbox; a trigger enqueueing beside it is drift.
+    for (damage, repair) in [
+        ("DROP INDEX events_create_key".to_owned(), index),
+        (
+            "CREATE TRIGGER ruphish_event_insert AFTER INSERT ON events BEGIN SELECT 1; END".into(),
+            "DROP TRIGGER ruphish_event_insert".into(),
+        ),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(damage))
+            .execute(&mut raw)
+            .await
+            .unwrap();
         assert!(support::DatabaseFixture::open(&path).await.is_err());
-        if name == "ruphish_event_insert" {
-            sqlx::query("DROP TRIGGER ruphish_event_insert")
-                .execute(&mut raw)
-                .await
-                .unwrap();
-        }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(definition))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(repair))
             .execute(&mut raw)
             .await
             .unwrap();

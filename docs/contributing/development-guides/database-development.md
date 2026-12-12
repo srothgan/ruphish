@@ -10,7 +10,7 @@ SQLite, MySQL, and PostgreSQL implement application-owned persistence interfaces
 ## Change a provider operation
 
 1. Find the existing application interface and equivalent provider implementations. Change the shared contract first if the operation's meaning changes.
-2. Keep authorization, revision comparison, parent/child replacement, attribution, and related event/outbox writes in one atomic operation. An HTTP handler must not assemble a transaction from several independent writes.
+2. Keep authorization, revision comparison, parent/child replacement, attribution, and related event/outbox writes in one atomic operation. An HTTP handler must not assemble a transaction from several independent writes. Persist campaign events only through the provider's `events::record` with a `database::events::NewEvent`; it owns the stored columns, closed metadata encoding, recipient validation, and webhook outbox; no provider enqueues or removes outbox rows through database triggers.
 3. Return the confirmed record and any display identities through the existing `attribution::Saved<T>` boundary. A required identity lookup failure must roll back the write rather than fail response construction after commit.
 4. Implement equivalent guarantees for every provider. SQL syntax and locking differ, but caller-visible outcomes must agree.
 5. Extend shared provider scenarios and add provider-specific failure cases where the implementation differs. Test through the facade or real executable; use independent SQL for setup, observation, and fault injection.

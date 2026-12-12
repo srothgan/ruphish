@@ -10,16 +10,26 @@ use std::borrow::Cow;
 
 pub(in crate::database::sqlite) const BASELINE: &str =
     include_str!("../../../../migrations/sqlite/1_baseline.sql");
+const OUTBOX_WRITER: &str = include_str!("../../../../migrations/sqlite/2_outbox_writer.sql");
 
 pub(in crate::database::sqlite) fn migrator() -> Migrator {
     Migrator {
-        migrations: Cow::Owned(vec![Migration::new(
-            1,
-            Cow::Borrowed("release baseline"),
-            MigrationType::Simple,
-            BASELINE.into_sql_str(),
-            false,
-        )]),
+        migrations: Cow::Owned(vec![
+            Migration::new(
+                1,
+                Cow::Borrowed("release baseline"),
+                MigrationType::Simple,
+                BASELINE.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                2,
+                Cow::Borrowed("outbox writer"),
+                MigrationType::Simple,
+                OUTBOX_WRITER.into_sql_str(),
+                false,
+            ),
+        ]),
         locking: false,
         ..Migrator::DEFAULT
     }

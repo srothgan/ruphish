@@ -5,6 +5,8 @@ mod drafts;
 mod queue;
 
 use crate::database::mysql::InsertId;
+use crate::database::{events::NewEvent, mysql::events};
+use ruphish_domain::{events::Kind as EventKind, reporting::Source};
 
 mod idempotency {
     crate::campaigns::idempotency::repository!(sqlx::MySqlConnection, false);
@@ -766,29 +768,31 @@ impl Repository for Campaigns {
             .await
             .map_err(storage)?;
         sqlx::query("UPDATE results SET status=CASE WHEN status IN ('Email Opened','Clicked Link','Submitted Data') THEN status ELSE ? END,send_date=?,modified_date=? WHERE id=?").bind(if target == DeliveryState::Accepted {"Email Sent"} else {"Sending"}).bind(stamp(now)?).bind(stamp(now)?).bind(result).execute(&mut *tx).await.map_err(storage)?;
+        let time = stamp(now)?;
+        let metadata =
+            crate::database::events::reconciliation(action, caller.id).ok_or(Error::Internal)?;
+        let event = |kind| NewEvent {
+            campaign,
+            recipient: Some(result),
+            time: &time,
+            kind,
+            metadata: metadata.clone(),
+            source: Source::Application,
+            client: None,
+            create_key: None,
+        };
         if target == DeliveryState::Accepted {
-            let inserted = sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id) SELECT r.campaign_id,r.email,?,'email_sent',?,r.id FROM results r WHERE r.id=? AND NOT EXISTS(SELECT 1 FROM event_history e WHERE e.campaign_id=r.campaign_id AND e.recipient_id=r.id AND e.message='Email Sent')")
-                .bind(stamp(now)?)
-                .bind(serde_json::json!({"action":action,"actor":caller.id}).to_string())
-                .bind(result).execute(&mut *tx).await.map_err(storage)?;
-            if inserted.rows_affected() == 1 {
-                crate::database::mysql::events::publish(
-                    &mut tx,
-                    inserted.insert_id().map_err(storage)?,
-                    "application",
-                )
-                .await
-                .map_err(storage)?;
+            let sent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM event_history WHERE campaign_id=? AND recipient_id=? AND message='Email Sent')")
+                .bind(campaign).bind(result).fetch_one(&mut *tx).await.map_err(storage)?;
+            if !sent {
+                events::record(&mut tx, &event(EventKind::EmailSent))
+                    .await
+                    .map_err(storage)?;
             }
         }
-        let inserted=sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id) SELECT campaign_id,email,?,'delivery_reconciled',?,id FROM results WHERE id=?").bind(stamp(now)?).bind(serde_json::json!({"action":action,"actor":caller.id}).to_string()).bind(result).execute(&mut *tx).await.map_err(storage)?;
-        crate::database::mysql::events::publish(
-            &mut tx,
-            inserted.insert_id().map_err(storage)?,
-            "application",
-        )
-        .await
-        .map_err(storage)?;
+        events::record(&mut tx, &event(EventKind::DeliveryReconciled))
+            .await
+            .map_err(storage)?;
         tx.commit()
             .await
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
@@ -878,11 +882,18 @@ impl Campaigns {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        let inserted=sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(?,'',?,'campaign_created','')").bind(id).bind(&created).execute(&mut *tx).await.map_err(storage)?;
-        crate::database::mysql::events::publish(
+        events::record(
             &mut tx,
-            inserted.insert_id().map_err(storage)?,
-            "application",
+            &NewEvent {
+                campaign: id,
+                recipient: None,
+                time: &created,
+                kind: EventKind::CampaignCreated,
+                metadata: Default::default(),
+                source: Source::Application,
+                client: None,
+                create_key: None,
+            },
         )
         .await
         .map_err(storage)?;

@@ -187,7 +187,7 @@ async fn all_populated_goose_versions_upgrade_without_losing_records_or_the_sour
             .fetch_one(&mut connection)
             .await
             .unwrap(),
-            1
+            2
         );
         connection.close().await.unwrap();
     }
@@ -228,6 +228,82 @@ async fn latest_real_gophish_database_is_preserved_and_repeated_upgrades_are_ide
         );
         connection.close().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn released_baseline_moves_the_webhook_outbox_to_the_event_writer() {
+    use sqlx::migrate::{Migration, MigrationType, Migrator};
+    use std::borrow::Cow;
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("ruphish-0.1.0.db");
+    let output = directory.path().join("upgraded.db");
+    // The 0.1.0 history: the released baseline alone, recorded with its own checksum.
+    let released = Migrator {
+        migrations: Cow::Owned(vec![Migration::new(
+            1,
+            Cow::Borrowed("release baseline"),
+            MigrationType::Simple,
+            sqlx::SqlSafeStr::into_sql_str(include_str!("../migrations/sqlite/1_baseline.sql")),
+            false,
+        )]),
+        locking: false,
+        ..Migrator::DEFAULT
+    };
+    let mut connection = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(&source)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    released
+        .run_direct(None, &mut connection, false)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO webhooks(id,name,url,secret,is_active) VALUES(71,'Receiver','https://receiver.example.test/hook','secret',1); INSERT INTO ruphish_webhook_state(webhook_id,revision,owner_id) VALUES(71,1,NULL); UPDATE ruphish_settings SET webhooks_enabled=1; INSERT INTO events(id,campaign_id,email,time,kind,metadata,source) VALUES(7,3,'ada@example.test','2026-01-01T00:00:00Z','email_opened','','public');")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    let triggers = "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='events'";
+    let jobs = "SELECT count(*) FROM ruphish_webhook_jobs WHERE webhook_id=71 AND event_id=7";
+    for (query, expected) in [(triggers, 2), (jobs, 1)] {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(query)
+                .fetch_one(&mut connection)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+    connection.close().await.unwrap();
+    let before = fs::read(&source).unwrap();
+
+    migrations::upgrade_copy(&source, &output).await.unwrap();
+    assert_eq!(fs::read(&source).unwrap(), before);
+    let mut connection = open(&output).await.unwrap();
+    for (query, expected) in [
+        (
+            "SELECT max(version) FROM _sqlx_migrations WHERE success=1",
+            2,
+        ),
+        (triggers, 0),
+        // The undelivered job enqueued under 0.1.0 is preserved.
+        (jobs, 1),
+        (
+            "SELECT count(*) FROM events WHERE id=7 AND source='public'",
+            1,
+        ),
+    ] {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(query)
+                .fetch_one(&mut connection)
+                .await
+                .unwrap(),
+            expected,
+            "{query}"
+        );
+    }
+    connection.close().await.unwrap();
 }
 
 #[tokio::test]
@@ -713,10 +789,10 @@ async fn application_history_and_schema_drift_are_rejected_without_blessing_them
     for (index, mutation) in [
         "UPDATE _sqlx_migrations SET checksum=x'00'",
         "UPDATE _sqlx_migrations SET success=0",
-        "UPDATE _sqlx_migrations SET version=99",
+        "UPDATE _sqlx_migrations SET version=99 WHERE version=2",
         "DELETE FROM _sqlx_migrations",
         "DROP INDEX ruphish_campaign_domain",
-        "DROP TRIGGER ruphish_event_insert",
+        "CREATE TRIGGER ruphish_event_insert AFTER INSERT ON events BEGIN SELECT 1; END",
         "ALTER TABLE users ADD COLUMN unexpected TEXT",
     ]
     .iter()

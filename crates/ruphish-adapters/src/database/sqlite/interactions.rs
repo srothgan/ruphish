@@ -62,7 +62,7 @@ impl Persistence for Interactions {
                 track_opens: row.try_get("track_opens").map_err(storage)?,
                 message_id: None,
                 recipient: Recipient {
-                    email: email.clone(),
+                    email,
                     first_name: text("first_name")?,
                     last_name: text("last_name")?,
                     position: text("position")?,
@@ -100,7 +100,6 @@ impl Persistence for Interactions {
         Ok(Snapshot {
             result_id,
             campaign_id,
-            email,
             send_date,
             rendering,
         })
@@ -115,7 +114,6 @@ impl Persistence for Interactions {
         let Snapshot {
             result_id,
             campaign_id,
-            email,
             ..
         } = snapshot;
         let (result_id, campaign_id) = (*result_id, *campaign_id);
@@ -162,26 +160,31 @@ impl Persistence for Interactions {
             .await
             .map_err(storage)?;
         check_event_capacity(count, false)?;
-        let details = match action {
-            Action::Submit {
-                password_present, ..
-            } => serde_json::to_string(&ruphish_domain::events::Metadata {
-                password_present: Some(*password_present),
-                ..Default::default()
-            })
-            .map_err(|_| Error::Internal)?,
-            _ => String::new(),
+        let metadata = ruphish_domain::events::Metadata {
+            password_present: match action {
+                Action::Submit {
+                    password_present, ..
+                } => Some(*password_present),
+                _ => None,
+            },
+            ..Default::default()
         };
-        let client = action
-            .client()
-            .map(|v| serde_json::to_string(&v))
-            .transpose()
-            .map_err(|_| Error::Internal)?;
         let stamp = datetime::utc_seconds(now).map_err(|_| Error::Internal)?;
-        let inserted = sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id,source,client) VALUES(?,?,?,?,?,?,'public',?)")
-            .bind(campaign_id).bind(email).bind(&stamp).bind(kind.key()).bind(details).bind(result_id).bind(client)
-            .execute(&mut *tx).await.map_err(storage)?;
-        let event_id = inserted.last_insert_rowid();
+        let event_id = super::events::record(
+            &mut tx,
+            &crate::database::events::NewEvent {
+                campaign: campaign_id,
+                recipient: Some(result_id),
+                time: &stamp,
+                kind,
+                metadata,
+                source: ruphish_domain::reporting::Source::Public,
+                client: action.client(),
+                create_key: None,
+            },
+        )
+        .await
+        .map_err(storage)?;
 
         if let Some(request_id) = request_id {
             sqlx::query(

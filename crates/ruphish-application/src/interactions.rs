@@ -73,8 +73,6 @@ pub struct Snapshot {
     pub result_id: i64,
     /// Owning campaign identity.
     pub campaign_id: i64,
-    /// Recipient address used for event correlation, not submitted form data.
-    pub email: String,
     /// Saved send timestamp for transparency.
     pub send_date: String,
     /// Recipient-specific rendering input, present only when needed.

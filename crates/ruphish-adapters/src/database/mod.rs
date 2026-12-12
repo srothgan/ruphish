@@ -17,6 +17,7 @@
 //! ```
 
 mod errors;
+pub(crate) mod events;
 mod health;
 pub mod migrations;
 pub(crate) mod mysql;

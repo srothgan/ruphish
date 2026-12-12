@@ -1801,7 +1801,7 @@ async fn workflows_with_commit_fault(db: &Database, fault: Option<&std::sync::at
             .totals,
         [1, 2, 2, 3, 0]
     );
-    let mut uncertain_input = input;
+    let mut uncertain_input = input.clone();
     uncertain_input.name = "Uncertain submission".into();
     uncertain_input.idempotency = None;
     let uncertain = campaigns
@@ -1867,6 +1867,7 @@ async fn workflows_with_commit_fault(db: &Database, fault: Option<&std::sync::at
     assert_eq!(history.attempts[1].state.as_str(), "unknown");
     campaigns.delete(actor, uncertain.id).await.unwrap();
     assert!(campaigns.get(actor, uncertain.id).await.is_err());
+    event_writes::exercise(db, actor, input, now + 2000).await;
 }
 
 #[tokio::test]
@@ -3807,6 +3808,8 @@ mod query_work;
 
 #[path = "support/client_observations.rs"]
 mod client_observations;
+#[path = "support/event_writes.rs"]
+mod event_writes;
 
 #[path = "../../../tests/support/connection.rs"]
 mod connection;

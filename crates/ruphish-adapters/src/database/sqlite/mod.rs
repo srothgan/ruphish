@@ -8,6 +8,7 @@ pub mod campaigns;
 pub mod domains;
 mod engagement;
 mod event_edit;
+mod events;
 pub mod integrations;
 pub mod interactions;
 mod inventory_sql;

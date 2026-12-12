@@ -39,6 +39,14 @@ async fn fixture() -> (tempfile::TempDir, DatabaseFixture) {
         .unwrap();
     (directory, database)
 }
+/// Insert a raw fixture event and enqueue it as the provider event writer does.
+async fn publish(c: &mut sqlx::SqliteConnection, event: &'static str) {
+    sqlx::query(event).execute(&mut *c).await.unwrap();
+    sqlx::query("INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT w.id,s.revision,last_insert_rowid() FROM webhooks w JOIN ruphish_webhook_state s ON s.webhook_id=w.id WHERE w.is_active AND (SELECT webhooks_enabled FROM ruphish_settings WHERE id=1)")
+        .execute(c)
+        .await
+        .unwrap();
+}
 fn filter() -> Filter {
     Filter {
         limit: 50,
@@ -454,14 +462,14 @@ async fn committed_events_retry_after_receiver_failure_and_rollback_never_sends(
         .await
         .unwrap();
     let mut transaction = pool.begin().await.unwrap();
-    sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-19T12:00:00Z','email_reported','')").execute(&mut *transaction).await.unwrap();
+    publish(&mut transaction, "INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-19T12:00:00Z','email_reported','')").await;
     transaction.rollback().await.unwrap();
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ruphish_webhook_jobs")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(count, 0);
-    sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'recipient@example.test','2026-10-19T12:00:00Z','email_reported','{\"password\":\"CANARY\"}')").execute(&pool).await.unwrap();
+    publish(&mut pool.acquire().await.unwrap(), "INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'recipient@example.test','2026-10-19T12:00:00Z','email_reported','{\"password\":\"CANARY\"}')").await;
     integrations.tick().await.unwrap();
     let first = requests.recv().await.unwrap();
     assert!(!String::from_utf8_lossy(&first).contains("CANARY"));
@@ -725,8 +733,7 @@ async fn webhook_cancellation(global: bool) {
         )
         .await
         .unwrap();
-    sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'recipient@example.test','2026-10-19T12:00:00Z','email_reported','{\"password\":\"MUST-NOT-SEND\"}')")
-        .execute(&database.inspection_pool()).await.unwrap();
+    publish(&mut database.inspection_pool().acquire().await.unwrap(), "INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'recipient@example.test','2026-10-19T12:00:00Z','email_reported','{\"password\":\"MUST-NOT-SEND\"}')").await;
     let worker = integrations.clone();
     let operation = tokio::spawn(async move { worker.deliver_webhooks().await });
     let request = ready.await.unwrap();
@@ -911,7 +918,7 @@ async fn disabled_webhooks_cancel_backlog_and_reenable_only_delivers_new_events(
         )
         .await
         .unwrap();
-    sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-24T12:00:00Z','email_reported','')").execute(&pool).await.unwrap();
+    publish(&mut pool.acquire().await.unwrap(), "INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-24T12:00:00Z','email_reported','')").await;
     let settings = database.settings();
     let before = settings.get(caller()).await.unwrap();
     let mut policy = before.policy;
@@ -930,7 +937,7 @@ async fn disabled_webhooks_cancel_backlog_and_reenable_only_delivers_new_events(
         .unwrap(),
         "cancelled"
     );
-    sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-24T12:01:00Z','email_reported','')").execute(&pool).await.unwrap();
+    publish(&mut pool.acquire().await.unwrap(), "INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-24T12:01:00Z','email_reported','')").await;
     policy.webhooks_enabled = true;
     settings
         .save(caller(), off.revision, policy, 101)
@@ -983,7 +990,7 @@ async fn disabled_webhooks_cancel_backlog_and_reenable_only_delivers_new_events(
             .await
             .unwrap();
     });
-    sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-24T12:02:00Z','email_reported','')").execute(&pool).await.unwrap();
+    publish(&mut pool.acquire().await.unwrap(), "INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(1,'','2026-10-24T12:02:00Z','email_reported','')").await;
     database.integrations().deliver_webhooks().await.unwrap();
     receiver.await.unwrap();
     let history = database

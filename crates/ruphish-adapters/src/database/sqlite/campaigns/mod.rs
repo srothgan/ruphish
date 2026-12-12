@@ -9,12 +9,14 @@ mod idempotency {
 }
 use ruphish_application::campaign::idempotency::Operation;
 
+use crate::database::{events::NewEvent, sqlite::events};
 use ruphish_application::datetime;
 use ruphish_application::{
     auth::Identity,
     campaign::*,
     resources::{Content, Error, Kind, Page, Profile, Recipient, Resource, Template},
 };
+use ruphish_domain::{events::Kind as EventKind, reporting::Source};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 
 /// Campaign adapter shares the startup-owned database pool.
@@ -470,6 +472,9 @@ impl Repository for Campaigns {
         if !exists {
             return Err(Error::NotFound("Campaign"));
         }
+        events::remove_campaign(&mut tx, id)
+            .await
+            .map_err(storage)?;
         for sql in [
             "DELETE FROM ruphish_legacy_queue_issues WHERE mail_log_id IN (SELECT id FROM mail_logs WHERE campaign_id=?)",
             "DELETE FROM ruphish_delivery_attempt WHERE result_id IN (SELECT id FROM results WHERE campaign_id=?)",
@@ -725,13 +730,31 @@ impl Repository for Campaigns {
             .await
             .map_err(storage)?;
         sqlx::query("UPDATE results SET status=CASE WHEN status IN ('Email Opened','Clicked Link','Submitted Data') THEN status ELSE ? END,send_date=?,modified_date=? WHERE id=?").bind(if target == DeliveryState::Accepted {"Email Sent"} else {"Sending"}).bind(stamp(now)?).bind(stamp(now)?).bind(result).execute(&mut *tx).await.map_err(storage)?;
+        let time = stamp(now)?;
+        let metadata =
+            crate::database::events::reconciliation(action, caller.id).ok_or(Error::Internal)?;
+        let event = |kind| NewEvent {
+            campaign,
+            recipient: Some(result),
+            time: &time,
+            kind,
+            metadata: metadata.clone(),
+            source: Source::Application,
+            client: None,
+            create_key: None,
+        };
         if target == DeliveryState::Accepted {
-            sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id) SELECT r.campaign_id,r.email,?,'email_sent',?,r.id FROM results r WHERE r.id=? AND NOT EXISTS(SELECT 1 FROM event_history e WHERE e.campaign_id=r.campaign_id AND e.recipient_id=r.id AND e.message='Email Sent')")
-                .bind(stamp(now)?)
-                .bind(serde_json::json!({"action":action,"actor":caller.id}).to_string())
-                .bind(result).execute(&mut *tx).await.map_err(storage)?;
+            let sent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM event_history WHERE campaign_id=? AND recipient_id=? AND message='Email Sent')")
+                .bind(campaign).bind(result).fetch_one(&mut *tx).await.map_err(storage)?;
+            if !sent {
+                events::record(&mut tx, &event(EventKind::EmailSent))
+                    .await
+                    .map_err(storage)?;
+            }
         }
-        sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id) SELECT campaign_id,email,?,'delivery_reconciled',?,id FROM results WHERE id=?").bind(stamp(now)?).bind(serde_json::json!({"action":action,"actor":caller.id}).to_string()).bind(result).execute(&mut *tx).await.map_err(storage)?;
+        events::record(&mut tx, &event(EventKind::DeliveryReconciled))
+            .await
+            .map_err(storage)?;
         tx.commit().await.map_err(storage)?;
         Ok(())
     }
@@ -821,7 +844,21 @@ impl Campaigns {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        sqlx::query("INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES(?,'',?,'campaign_created','')").bind(id).bind(&created).execute(&mut *tx).await.map_err(storage)?;
+        events::record(
+            &mut tx,
+            &NewEvent {
+                campaign: id,
+                recipient: None,
+                time: &created,
+                kind: EventKind::CampaignCreated,
+                metadata: Default::default(),
+                source: Source::Application,
+                client: None,
+                create_key: None,
+            },
+        )
+        .await
+        .map_err(storage)?;
         for (index, r) in p.recipients.iter().enumerate() {
             let due = send_date(p.launch, input.send_by, index, p.recipients.len())
                 .ok_or_else(|| Error::Invalid("Campaign schedule overflow".into()))?;

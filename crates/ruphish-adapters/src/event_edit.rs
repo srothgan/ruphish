@@ -14,13 +14,13 @@ pub(crate) fn fact(time: String, message: String, details: &str) -> Fact {
         },
     }
 }
-pub(crate) fn details(fact: &Fact) -> Result<String, ruphish_application::resources::Error> {
-    serde_json::to_string(&ruphish_domain::events::Metadata {
+/// Closed metadata for an operator-recorded fact.
+pub(crate) fn metadata(fact: &Fact) -> ruphish_domain::events::Metadata {
+    ruphish_domain::events::Metadata {
         username_present: fact.presence.username_present,
         password_present: fact.presence.password_present,
         ..Default::default()
-    })
-    .map_err(|_| ruphish_application::resources::Error::Internal)
+    }
 }
 macro_rules! repository {
     ($connection:ty, $postgres:expr) => {
@@ -107,7 +107,17 @@ macro_rules! repository {
                         if record.revision != 0 || !record.current.same_values(&fact) { return Err(Error::Changed); }
                         return Ok(Outcome { id: record.id, event: Some(record) });
                     }
-                    let id = insert(&mut tx, campaign, recipient, &fact, &change.request_id).await?;
+                    let RecordedKind::Known(kind) = &fact.kind else { return Err(Error::Internal); };
+                    let id = super::events::record(&mut tx, &crate::database::events::NewEvent {
+                        campaign,
+                        recipient: Some(recipient),
+                        time: &fact.time,
+                        kind: *kind,
+                        metadata: crate::event_edit::metadata(&fact),
+                        source: ruphish_domain::reporting::Source::Operator,
+                        client: None,
+                        create_key: Some(&change.request_id),
+                    }).await.map_err(storage)?;
                     let record = Record { client: None, id, source: "operator".into(), revision: 0, edited: false, current: fact };
                     commit(tx).await?;
                     return Ok(Outcome { id, event: Some(record) });
@@ -140,7 +150,8 @@ macro_rules! repository {
                 if record.current.same_values(&fact) { return Ok(Outcome { id, event: Some(record) }); }
                 let revision = record.revision.checked_add(1).ok_or(Error::Internal)?;
                 let RecordedKind::Known(kind) = fact.kind else { return Err(Error::Internal); };
-                let metadata = crate::event_edit::details(&fact)?;
+                let metadata = crate::participant_privacy::encode(&crate::event_edit::metadata(&fact))
+                    .map_err(|_| Error::Internal)?;
                 query!("UPDATE events SET time=?,kind=?,metadata=?,edited=TRUE,revision=? WHERE id=? AND campaign_id=? AND recipient_id=?")
                     .bind(&fact.time).bind(kind.key()).bind(metadata).bind(revision).bind(id).bind(campaign).bind(recipient)
                     .execute(&mut *tx).await.map_err(storage)?;
