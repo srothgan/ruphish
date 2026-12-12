@@ -341,9 +341,6 @@ Example response:
       "last_name": "Lovelace",
       "position": "Engineer",
       "status": "Scheduled",
-      "ip": "",
-      "latitude": 0.0,
-      "longitude": 0.0,
       "reported": false,
       "send_date": "2030-01-01T00:00:00Z",
       "modified_date": "2026-11-03T12:00:00Z"
@@ -411,9 +408,6 @@ The response also includes [attribution](conventions.md#attribution). `template`
 | --- | --- | --- |
 | `id` | `string` | Opaque public recipient identifier. |
 | `status` | `string` | Gophish-compatible status derived from the recipient's delivery state and recorded events: `Submitted Data`, `Clicked Link` or `Email Opened` when such an event exists, otherwise `Email Sent` (accepted), `Retrying`, `Error` (failed, blocked or uncertain outcome), or `Scheduled` until unsent or cancelled work is due and `Sending` after. |
-| `ip` | `string` | Sanitized historical address. |
-| `latitude` | `number` | Sanitized historical latitude. |
-| `longitude` | `number` | Sanitized historical longitude. |
 | `reported` | `boolean` | Whether a report event is recorded. |
 | `send_date` | `string or null` | Delivery due time: scheduled, next retry, or last outcome; null when unknown. |
 | `modified_date` | `string or null` | Latest recorded event for the recipient, or the campaign creation time without one; null when unknown. |
@@ -550,9 +544,6 @@ Example response:
         "last_name": "Lovelace",
         "position": "Engineer",
         "status": "Scheduled",
-        "ip": "",
-        "latitude": 0.0,
-        "longitude": 0.0,
         "reported": false,
         "send_date": "2030-01-01T00:00:00Z",
         "modified_date": "2026-11-03T12:00:00Z"
@@ -684,9 +675,6 @@ Example response:
       "last_name": "Lovelace",
       "position": "Engineer",
       "status": "Scheduled",
-      "ip": "",
-      "latitude": 0.0,
-      "longitude": 0.0,
       "reported": false,
       "send_date": "2030-01-01T00:00:00Z",
       "modified_date": "2026-11-03T12:00:00Z"

@@ -67,7 +67,7 @@ SQLite's `legacy.rs` recognizes historical schemas and converts their data; `sta
 
 Keep original Gophish SQL in `tests/fixtures/sqlite-legacy/` and `tests/fixtures/mysql-legacy/`, with provenance and license notices. Runtime recognition inventories and independent fixtures must agree. Preserve supported identities, hashes, attribution, dates, queue dispositions, and service configuration while applying the documented privacy transformations.
 
-Use the [migration guide](../../migration/index.md) for operator-visible behavior. Development tests must additionally challenge interrupted conversion, malformed or altered schemas, unknown histories, and reopen after success or failure.
+Use the [migration guide](../../migration/from-gophish/index.md) for operator-visible behavior. Development tests must additionally challenge interrupted conversion, malformed or altered schemas, unknown histories, and reopen after success or failure.
 
 ## Verify the change
 
