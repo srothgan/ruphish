@@ -147,7 +147,9 @@ impl Network {
                                 answer.add_answer(Record::from_rdata(
                                     q.name.clone(),
                                     0,
-                                    RData::TXT(TXT::new(vec![value.clone()])),
+                                    RData::TXT(
+                                        TXT::try_new([value.as_bytes()].into_iter()).unwrap(),
+                                    ),
                                 ));
                             }
                         }
