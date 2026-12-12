@@ -13,6 +13,7 @@ pub mod integrations;
 pub mod interactions;
 mod inventory_sql;
 pub mod overview;
+mod participants;
 pub mod previews;
 pub mod profile_diagnostics;
 pub mod reporting;

@@ -4,7 +4,7 @@ use crate::{auth::Identity, resources::Error};
 pub use ruphish_domain::{
     campaign::{CampaignStatus, DeliveryState},
     events::{Kind, RecordedKind},
-    reporting::Source,
+    reporting::{Mode, ParticipantReference, Source},
 };
 
 /// One query owns filter semantics across tables, charts and exports.

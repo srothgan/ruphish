@@ -10,7 +10,8 @@ use std::borrow::Cow;
 
 pub(in crate::database::sqlite) const BASELINE: &str =
     include_str!("../../../../migrations/sqlite/1_baseline.sql");
-const OUTBOX_WRITER: &str = include_str!("../../../../migrations/sqlite/2_outbox_writer.sql");
+const REPORTING_PARTICIPANTS: &str =
+    include_str!("../../../../migrations/sqlite/2_reporting_participants.sql");
 
 pub(in crate::database::sqlite) fn migrator() -> Migrator {
     Migrator {
@@ -24,9 +25,9 @@ pub(in crate::database::sqlite) fn migrator() -> Migrator {
             ),
             Migration::new(
                 2,
-                Cow::Borrowed("outbox writer"),
+                Cow::Borrowed("reporting participants"),
                 MigrationType::Simple,
-                OUTBOX_WRITER.into_sql_str(),
+                REPORTING_PARTICIPANTS.into_sql_str(),
                 false,
             ),
         ]),
@@ -38,8 +39,19 @@ pub(in crate::database::sqlite) fn migrator() -> Migrator {
 pub(in crate::database::sqlite) async fn initialize(
     c: &mut SqliteConnection,
 ) -> Result<(), UpgradeError> {
+    apply(c, None).await
+}
+
+/// The release baseline alone, the schema Gophish data is converted into.
+pub(in crate::database::sqlite) async fn baseline(
+    c: &mut SqliteConnection,
+) -> Result<(), UpgradeError> {
+    apply(c, Some(1)).await
+}
+
+async fn apply(c: &mut SqliteConnection, target: Option<i64>) -> Result<(), UpgradeError> {
     migrator()
-        .run_direct(None, &mut *c, false)
+        .run_direct(target, &mut *c, false)
         .await
         .map_err(|e| UpgradeError::Unrecognized(format!("Application migration failed: {e}")))?;
     Ok(())
@@ -103,9 +115,11 @@ pub(in crate::database::sqlite) async fn upgrade(
     source: Source,
 ) -> Result<(), UpgradeError> {
     match source {
+        // Later migrations then transform converted data like any release database.
         Source::Gophish(version) => legacy::convert(c, version).await?,
-        Source::Application(_) => initialize(c).await?,
+        Source::Application(_) => {}
     }
+    initialize(c).await?;
     schema::validate(c).await
 }
 

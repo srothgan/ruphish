@@ -300,6 +300,10 @@ async fn mysql_event_edits_preserve_history_and_reopen() {
         .execute(&mut inspect)
         .await
         .unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     db.close().await;
     let db = database::open(Config::MySql(config.clone()), Policy::default())
         .await
@@ -345,6 +349,10 @@ async fn postgres_event_edits_preserve_history_and_reopen() {
         .unwrap();
     let mut inspect = postgres_inspect(&config).await;
     sqlx::raw_sql(event_edits::SEED)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::POSTGRES)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -430,6 +438,10 @@ async fn mysql_baseline_preserves_populated_history_and_retry_tombstones() {
         .execute(&mut inspect)
         .await
         .unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     for _ in 0..2 {
         let db = database::open(Config::MySql(config.clone()), Policy::default())
             .await
@@ -474,6 +486,10 @@ async fn postgres_baseline_preserves_populated_history_and_retry_tombstones() {
         );
     }
     sqlx::raw_sql(observation_history::HISTORY)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::POSTGRES)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -1885,16 +1901,27 @@ async fn sqlite_provider_contract() {
     peer.close().await;
     db.close().await;
     // Reopen populated release tables, preserving campaign policy and learning-page defaults.
-    let mut previous = sqlx::SqliteConnection::connect_with(
-        &sqlx::sqlite::SqliteConnectOptions::new().filename(&path),
-    )
-    .await
-    .unwrap();
-    sqlx::raw_sql("UPDATE ruphish_campaign_policy SET redirect_url='https://example.test/preserved-after-upgrade';").execute(&mut previous).await.unwrap();
-    previous.close().await.unwrap();
-    let db = database::open(Config::Sqlite { path }, Policy::default())
+    let inspect = || async {
+        Inspector::Sqlite(
+            sqlx::SqliteConnection::connect_with(
+                &sqlx::sqlite::SqliteConnectOptions::new().filename(&path),
+            )
+            .await
+            .unwrap(),
+        )
+    };
+    let mut previous = inspect().await;
+    let references = participants::invariants(&mut previous).await;
+    previous.execute("UPDATE ruphish_campaign_policy SET redirect_url='https://example.test/preserved-after-upgrade';").await;
+    drop(previous);
+    let db = database::open(Config::Sqlite { path: path.clone() }, Policy::default())
         .await
         .unwrap();
+    assert_eq!(
+        participants::invariants(&mut inspect().await).await,
+        references,
+        "references are stored, not regenerated on restart"
+    );
     assert!(db.bootstrap(None, None).await.unwrap().is_none());
     let actor = db.accounts().by_name("admin").await.unwrap().identity;
     let upgraded = db.campaigns().list(actor).await.unwrap();
@@ -1939,7 +1966,7 @@ async fn sqlite_provider_contract() {
 #[tokio::test]
 #[ignore = "Requires the canonical MySQL acceptance service and RUPHISH_MYSQL_TEST_PORT"]
 async fn mysql_provider_contract() {
-    let (mut inspector, config) = fixture().await;
+    let (inspector, config) = fixture().await;
     let (first, second) = tokio::join!(
         database::open(Config::MySql(config.clone()), Policy::default()),
         database::open(Config::MySql(config.clone()), Policy::default())
@@ -1952,10 +1979,24 @@ async fn mysql_provider_contract() {
     peer.close().await;
     db.close().await;
     // Reopen populated release tables, preserving campaign policy and learning-page defaults.
+    let mut inspect = Inspector::Mysql(inspector);
+    let references = participants::invariants(&mut inspect).await;
+    let Inspector::Mysql(mut inspector) = inspect else {
+        unreachable!()
+    };
     sqlx::raw_sql("UPDATE ruphish_campaign_policy SET redirect_url='https://example.test/preserved-after-upgrade';").execute(&mut inspector).await.unwrap();
     let db = database::open(Config::MySql(config.clone()), Policy::default())
         .await
         .unwrap();
+    let mut inspect = Inspector::Mysql(inspector);
+    assert_eq!(
+        participants::invariants(&mut inspect).await,
+        references,
+        "references are stored, not regenerated on restart"
+    );
+    let Inspector::Mysql(mut inspector) = inspect else {
+        unreachable!()
+    };
     assert!(db.bootstrap(None, None).await.unwrap().is_none());
     let actor = db.accounts().by_name("admin").await.unwrap().identity;
     let upgraded = db.campaigns().list(actor).await.unwrap();
@@ -2884,6 +2925,74 @@ async fn mysql_rejects_schema_drift_dirty_history_and_unknown_versions_without_r
 }
 
 #[tokio::test]
+#[ignore = "Requires canonical MySQL fixture and RUPHISH_MYSQL_TEST_PORT"]
+async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
+    let (mut inspector, config) = fixture().await;
+    let db = database::open(Config::MySql(config.clone()), Policy::default())
+        .await
+        .unwrap();
+    db.close().await;
+    sqlx::raw_sql(event_edits::SEED)
+        .execute(&mut inspector)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
+        .execute(&mut inspector)
+        .await
+        .unwrap();
+    // MySQL commits each DDL statement, so a stopped migration 2 leaves some objects and no history row.
+    sqlx::raw_sql(
+        "UPDATE events SET participant_id=NULL; DROP TABLE ruphish_participant_recipients; DELETE FROM ruphish_participants; DELETE FROM _sqlx_migrations WHERE version=2",
+    )
+    .execute(&mut inspector)
+    .await
+    .unwrap();
+    let db = database::open(Config::MySql(config.clone()), Policy::default())
+        .await
+        .unwrap();
+    db.close().await;
+    let mut inspect = Inspector::Mysql(inspector);
+    assert_eq!(
+        inspect
+            .scalar("SELECT count(*) FROM _sqlx_migrations WHERE version=2 AND success")
+            .await,
+        1
+    );
+    assert_eq!(
+        inspect.scalar("SELECT count(*) FROM results").await,
+        inspect
+            .scalar("SELECT count(*) FROM ruphish_participant_recipients")
+            .await
+    );
+    assert_eq!(
+        inspect
+            .scalar("SELECT count(*) FROM events WHERE recipient_id IS NOT NULL AND participant_id IS NULL")
+            .await,
+        0
+    );
+    let references = participants::invariants(&mut inspect).await;
+    let db = database::open(Config::MySql(config.clone()), Policy::default())
+        .await
+        .unwrap();
+    db.close().await;
+    assert_eq!(
+        participants::invariants(&mut inspect).await,
+        references,
+        "a completed migration is not applied again"
+    );
+    let Inspector::Mysql(mut inspector) = inspect else {
+        unreachable!()
+    };
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "DROP DATABASE `{}`",
+        config.database
+    )))
+    .execute(&mut inspector)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 #[ignore = "Requires the canonical MySQL acceptance service and RUPHISH_MYSQL_TEST_PORT"]
 async fn mysql_legacy_queue_quarantines_ambiguity_and_retains_service_configuration() {
     let (mut inspector, config) = fixture().await;
@@ -2982,12 +3091,18 @@ async fn postgres_provider_contract() {
     peer.close().await;
     db.close().await;
     // Reopen populated release tables, preserving campaign policy and learning-page defaults.
-    let mut previous = postgres_inspect(&config).await;
-    sqlx::raw_sql("UPDATE ruphish_campaign_policy SET redirect_url='https://example.test/preserved-after-upgrade';").execute(&mut previous).await.unwrap();
-    previous.close().await.unwrap();
+    let mut previous = Inspector::Postgres(postgres_inspect(&config).await);
+    let references = participants::invariants(&mut previous).await;
+    previous.execute("UPDATE ruphish_campaign_policy SET redirect_url='https://example.test/preserved-after-upgrade';").await;
+    drop(previous);
     let db = database::open(Config::Postgres(config.clone()), Policy::default())
         .await
         .unwrap();
+    assert_eq!(
+        participants::invariants(&mut Inspector::Postgres(postgres_inspect(&config).await)).await,
+        references,
+        "references are stored, not regenerated on restart"
+    );
     assert!(db.bootstrap(None, None).await.unwrap().is_none());
     let actor = db.accounts().by_name("admin").await.unwrap().identity;
     let upgraded = db.campaigns().list(actor).await.unwrap();
@@ -3805,11 +3920,16 @@ async fn postgres_preferences_preserve_existing_accounts_and_survive_reopen() {
 
 #[path = "support/query_work.rs"]
 mod query_work;
+#[path = "support/seeded_audience.rs"]
+mod seeded_audience;
 
 #[path = "support/client_observations.rs"]
 mod client_observations;
 #[path = "support/event_writes.rs"]
 mod event_writes;
+#[path = "support/participants.rs"]
+mod participants;
+use query_work::Inspector;
 
 #[path = "../../../tests/support/connection.rs"]
 mod connection;

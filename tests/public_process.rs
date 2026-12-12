@@ -711,7 +711,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
         assert_eq!(unsent[field], 0);
     }
     // Supply the independent SMTP acceptance fixture at the delivery boundary.
-    database(
+    seed(
         directory.path(),
         "INSERT INTO events(campaign_id,email,kind,time,metadata,recipient_id) SELECT r.campaign_id,r.email,'email_sent',datetime('now','-1 minute'),'',r.id FROM results r JOIN campaigns c ON c.id=r.campaign_id WHERE c.name='Private campaign' AND c.user_id=1",
     );

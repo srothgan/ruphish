@@ -68,6 +68,7 @@ async fn contract(config: Config, inspect: &mut Inspector) {
         .await
         .unwrap();
     inspect.execute(SEED).await;
+    inspect.attribute_audience().await;
     let peer = mailbox::Mailbox::new();
     {
         let mut state = peer.state.lock().unwrap();

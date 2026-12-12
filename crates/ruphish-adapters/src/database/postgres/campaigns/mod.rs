@@ -6,7 +6,10 @@ mod queue;
 
 use crate::database::postgres::InsertId;
 use crate::database::{events::NewEvent, postgres::events};
-use ruphish_domain::{events::Kind as EventKind, reporting::Source};
+use ruphish_domain::{
+    events::Kind as EventKind,
+    reporting::{Mode as ReportingMode, Source},
+};
 
 mod idempotency {
     crate::campaigns::idempotency::repository!(sqlx::PgConnection, true);
@@ -209,13 +212,20 @@ async fn load_aggregate(
         .await
         .map_err(storage)?
         .map(|p| {
-            Ok::<_, Error>(InteractionPolicy {
+            let policy = InteractionPolicy {
                 track_opens: p.try_get("track_opens").map_err(storage)?,
                 redirect_url: text(&p, "redirect_url")?,
                 learning_page_id: p.try_get("learning_page_id").map_err(storage)?,
-            })
+            };
+            let mode =
+                ReportingMode::from_stored(&text(&p, "reporting_mode")?).ok_or(Error::Internal)?;
+            Ok::<_, Error>((policy, mode))
         })
         .transpose()?;
+    // Campaigns without recorded policy predate reporting modes and are identified.
+    let (policy, reporting) = policy.map_or((None, ReportingMode::Identified), |(policy, mode)| {
+        (Some(policy), mode)
+    });
     let mut groups = Vec::new();
     if include_groups {
         let group_ids: Vec<i64> = sqlx::query_scalar(
@@ -252,6 +262,7 @@ async fn load_aggregate(
         results,
         events,
         policy,
+        reporting,
     })
 }
 async fn header(c: &mut PgConnection, id: i64) -> Result<CampaignHeader, Error> {
@@ -478,6 +489,9 @@ impl Repository for Campaigns {
             return Err(Error::NotFound("Campaign"));
         }
         crate::database::postgres::events::remove_campaign(&mut tx, id)
+            .await
+            .map_err(storage)?;
+        crate::database::postgres::participants::remove_campaign(&mut tx, id)
             .await
             .map_err(storage)?;
         for sql in [
@@ -856,11 +870,12 @@ impl Campaigns {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        sqlx::query("INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,learning_page_id,track_opens) VALUES($1,$2,$3,$4)")
+        sqlx::query("INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,learning_page_id,track_opens,reporting_mode) VALUES($1,$2,$3,$4,$5)")
             .bind(id)
             .bind(&p.policy.redirect_url)
             .bind(p.policy.learning_page_id)
             .bind(p.policy.track_opens)
+            .bind(input.reporting.as_str())
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
@@ -879,6 +894,7 @@ impl Campaigns {
         )
         .await
         .map_err(storage)?;
+        let mut audience = Vec::with_capacity(p.recipients.len());
         for (index, r) in p.recipients.iter().enumerate() {
             let due = send_date(p.launch, input.send_by, index, p.recipients.len())
                 .ok_or_else(|| Error::Invalid("Campaign schedule overflow".into()))?;
@@ -891,7 +907,10 @@ impl Campaigns {
             };
             let result=sqlx::query("INSERT INTO results(campaign_id,user_id,r_id,email,first_name,last_name,position,status,ip,latitude,longitude,send_date,reported,modified_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8, '',0,0,$9,FALSE,$10) RETURNING id").bind(id).bind(caller.id).bind(rid).bind(&r.email).bind(&r.first_name).bind(&r.last_name).bind(&r.position).bind(if due<=now {"Sending"} else {"Scheduled"}).bind(stamp(due)?).bind(&created).fetch_one(&mut *tx).await.map_err(storage)?.insert_id().map_err(storage)?;
             sqlx::query("INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) VALUES($1,$2,'ready',$3)").bind(result).bind(id).bind(due).execute(&mut *tx).await.map_err(storage)?;
+            audience.push(result);
         }
+        // Reporting identities exist before any send or observation can reference them.
+        crate::database::postgres::participants::allocate(&mut tx, id, &audience).await?;
         if let Some(request) = &input.idempotency {
             idempotency::remember(&mut tx, caller.id, Operation::Campaign, request, id).await?;
         }

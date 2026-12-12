@@ -4,6 +4,7 @@ use ruphish_application::{auth::Identity, event_edit::*, reporting::Filter, reso
 use ruphish_domain::events::Kind;
 pub const OWNER: Identity = Identity { id: 1, epoch: 0 };
 pub const NOW: i64 = 1_790_000_000;
+/// Follow with the provider's `seeded_audience` statement to allocate participants.
 pub const SEED: &str = r#"
 INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) VALUES(1,'event-owner','event-owner-key',1,FALSE,FALSE),(2,'event-other','event-other-key',2,FALSE,FALSE);
 INSERT INTO ruphish_auth_state VALUES(1,0),(2,0);

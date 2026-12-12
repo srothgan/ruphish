@@ -122,7 +122,7 @@ pub(in crate::database::sqlite) async fn convert(
     sqlx::raw_sql("PRAGMA secure_delete=ON; DROP TABLE goose_db_version;")
         .execute(&mut *c)
         .await?;
-    migrations::initialize(c).await?;
+    migrations::baseline(c).await?;
     if source.contains_key("roles") {
         sqlx::raw_sql("DELETE FROM role_permissions; DELETE FROM permissions; DELETE FROM roles;")
             .execute(&mut *c)

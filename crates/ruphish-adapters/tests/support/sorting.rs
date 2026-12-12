@@ -851,8 +851,16 @@ async fn sqlite_sorted_tables_cover_complete_sets_and_exports() {
     .await
     .unwrap();
     sqlx::raw_sql(SETUP).execute(&mut inspect).await.unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     exercise(&db).await;
     sqlx::raw_sql(WORKFLOW_SETUP)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -861,8 +869,16 @@ async fn sqlite_sorted_tables_cover_complete_sets_and_exports() {
         .execute(&mut inspect)
         .await
         .unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     event_selection(&db).await;
     sqlx::raw_sql(MISSING_TRANSPORT)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -878,8 +894,16 @@ async fn mysql_sorted_tables_cover_complete_sets_and_exports() {
         .unwrap();
     bootstrap_sorting(&db).await;
     sqlx::raw_sql(SETUP).execute(&mut inspect).await.unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     exercise(&db).await;
     sqlx::raw_sql(WORKFLOW_SETUP)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -888,8 +912,16 @@ async fn mysql_sorted_tables_cover_complete_sets_and_exports() {
         .execute(&mut inspect)
         .await
         .unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     event_selection(&db).await;
     sqlx::raw_sql(MISSING_TRANSPORT)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::MYSQL)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -913,8 +945,16 @@ async fn postgres_sorted_tables_cover_complete_sets_and_exports() {
     bootstrap_sorting(&db).await;
     let mut inspect = postgres_inspect(&config).await;
     sqlx::raw_sql(SETUP).execute(&mut inspect).await.unwrap();
+    sqlx::raw_sql(seeded_audience::POSTGRES)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     exercise(&db).await;
     sqlx::raw_sql(WORKFLOW_SETUP)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::POSTGRES)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -923,8 +963,16 @@ async fn postgres_sorted_tables_cover_complete_sets_and_exports() {
         .execute(&mut inspect)
         .await
         .unwrap();
+    sqlx::raw_sql(seeded_audience::POSTGRES)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
     event_selection(&db).await;
     sqlx::raw_sql(MISSING_TRANSPORT)
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    sqlx::raw_sql(seeded_audience::POSTGRES)
         .execute(&mut inspect)
         .await
         .unwrap();

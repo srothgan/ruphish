@@ -2,6 +2,8 @@
 #![allow(clippy::unwrap_used, reason = "Independent fixture expectations")]
 #[path = "support/event_edits.rs"]
 mod scenarios;
+#[path = "support/seeded_audience.rs"]
+mod seeded_audience;
 mod support;
 use ruphish_application::event_edit::Action;
 use ruphish_domain::events::Kind;
@@ -14,6 +16,10 @@ async fn event_rows_are_mutated_deleted_and_persisted_without_audit_tables() {
     let db = support::DatabaseFixture::open(&path).await.unwrap();
     let pool = db.inspection_pool();
     sqlx::raw_sql(SEED).execute(&pool).await.unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql("INSERT INTO webhooks(id,name,url,secret,is_active) VALUES(1,'Fixture','http://127.0.0.1:9/','',1); INSERT INTO ruphish_webhook_state(webhook_id,revision,owner_id) VALUES(1,1,1); UPDATE ruphish_settings SET webhooks_enabled=1; INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) VALUES(1,1,101),(1,1,102);").execute(&pool).await.unwrap();
     scenarios::contract(&db).await;
     let row: (String, bool) = sqlx::query_as("SELECT kind,edited FROM events WHERE id=102")
@@ -98,6 +104,10 @@ async fn event_schema_reopens_with_lf_and_crlf_without_rewriting_history() {
     let db = support::DatabaseFixture::open(&path).await.unwrap();
     let pool = db.inspection_pool();
     sqlx::raw_sql(SEED).execute(&pool).await.unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&pool)
+        .await
+        .unwrap();
     let definition: String =
         sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='event_history'")
             .fetch_one(&pool)

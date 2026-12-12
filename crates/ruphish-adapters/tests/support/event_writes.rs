@@ -3,7 +3,7 @@ use super::*;
 use ruphish_application::integrations::WebhookEdit;
 use ruphish_domain::campaign::{DeliveryFailure, FailureKind, Stage};
 use ruphish_domain::events::client_info::{Browser, Device, Info, OperatingSystem};
-use ruphish_domain::reporting::Source;
+use ruphish_domain::reporting::{Mode, Source};
 
 /// One persisted event as readers observe it through the campaign and reporting facades.
 #[derive(Debug, PartialEq)]
@@ -51,7 +51,9 @@ pub(super) async fn exercise(
         .unwrap();
 
     let campaigns = db.campaigns();
+    let mut pseudonymous = input.clone();
     let created = campaigns.create(actor, input, now).await.unwrap();
+    assert_eq!(created.reporting, Mode::Identified);
     let recipient = &created.results[0];
     let address = recipient.recipient.email.clone();
 
@@ -279,6 +281,18 @@ pub(super) async fn exercise(
     );
 
     campaigns.delete(actor, created.id).await.unwrap();
+
+    // The mode is fixed with the audience and read back with the campaign.
+    pseudonymous.name = "Pseudonymous reporting".into();
+    pseudonymous.reporting = Mode::Pseudonymous;
+    let launched = campaigns.create(actor, pseudonymous, now).await.unwrap();
+    assert_eq!(launched.reporting, Mode::Pseudonymous);
+    assert_eq!(
+        campaigns.get(actor, launched.id).await.unwrap().reporting,
+        Mode::Pseudonymous
+    );
+    campaigns.delete(actor, launched.id).await.unwrap();
+
     let hook = integrations.webhook(actor, hook.id).await.unwrap();
     integrations
         .delete_webhook(actor, hook.id, Some(hook.revision))

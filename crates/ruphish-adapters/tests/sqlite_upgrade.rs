@@ -14,6 +14,60 @@ async fn open(path: &Path) -> Result<SqliteConnection, sqlx::Error> {
     SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path)).await
 }
 
+/// Every converted or upgraded audience row is an identified participant, and every
+/// attributed observation references it; unattributed history stays unattributed.
+/// Returns the number of audience rows.
+#[allow(clippy::unwrap_used)] // A failed inspection query must fail the upgrade test.
+async fn assert_participants(c: &mut SqliteConnection) -> i64 {
+    for (guarantee, violations) in [
+        (
+            "each audience row has one participant in its campaign",
+            "SELECT count(*) FROM results r WHERE r.campaign_id IS NOT NULL AND (SELECT count(*) FROM ruphish_participant_recipients l JOIN ruphish_participants p ON p.id=l.participant_id WHERE l.result_id=r.id AND p.campaign_id=r.campaign_id)<>1",
+        ),
+        (
+            "each participant has one audience row",
+            "SELECT count(*) FROM ruphish_participants p WHERE (SELECT count(*) FROM ruphish_participant_recipients l WHERE l.participant_id=p.id)<>1",
+        ),
+        (
+            "attributed events reference their recipient's participant",
+            "SELECT count(*) FROM events e WHERE e.recipient_id IS NOT NULL AND e.recipient_id IN (SELECT id FROM results) AND NOT EXISTS(SELECT 1 FROM ruphish_participant_recipients l WHERE l.result_id=e.recipient_id AND l.participant_id=e.participant_id)",
+        ),
+        (
+            "unattributed events stay unattributed",
+            "SELECT count(*) FROM events WHERE recipient_id IS NULL AND participant_id IS NOT NULL",
+        ),
+        (
+            "existing campaigns stay identified",
+            "SELECT count(*) FROM ruphish_campaign_policy WHERE reporting_mode<>'identified'",
+        ),
+    ] {
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(violations)
+                .fetch_one(&mut *c)
+                .await
+                .unwrap(),
+            0,
+            "{guarantee}"
+        );
+    }
+    let references: Vec<String> = sqlx::query_scalar("SELECT reference FROM ruphish_participants")
+        .fetch_all(&mut *c)
+        .await
+        .unwrap();
+    let distinct: std::collections::HashSet<_> = references.iter().collect();
+    assert_eq!(distinct.len(), references.len(), "references are distinct");
+    assert!(
+        references
+            .iter()
+            .all(|r| ruphish_domain::reporting::ParticipantReference::parse(r).is_some()),
+        "backfilled references are canonical random values, never derived row keys"
+    );
+    sqlx::query_scalar("SELECT count(*) FROM results WHERE campaign_id IS NOT NULL")
+        .fetch_one(c)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn legacy_webhooks_preserve_unknown_creator_without_requiring_an_administrator() {
     let directory = tempfile::tempdir().unwrap();
@@ -60,6 +114,7 @@ async fn legacy_webhooks_preserve_unknown_creator_without_requiring_an_administr
 
 #[tokio::test]
 async fn all_populated_goose_versions_upgrade_without_losing_records_or_the_source() {
+    let mut converted_recipients = 0;
     let versions: Vec<i64> = serde_json::from_str(
         &fs::read_to_string(fixtures().join("compatibility/versions.json")).unwrap(),
     )
@@ -189,8 +244,14 @@ async fn all_populated_goose_versions_upgrade_without_losing_records_or_the_sour
             .unwrap(),
             2
         );
+        // Conversion imports into the baseline; migration 2 then allocates participants.
+        converted_recipients += assert_participants(&mut connection).await;
         connection.close().await.unwrap();
     }
+    assert!(
+        converted_recipients > 0,
+        "the corpus contains campaign recipients"
+    );
 }
 
 #[tokio::test]
@@ -201,6 +262,7 @@ async fn latest_real_gophish_database_is_preserved_and_repeated_upgrades_are_ide
     let second = directory.path().join("second.db");
     migrations::upgrade_copy(&original, &first).await.unwrap();
     migrations::upgrade_copy(&first, &second).await.unwrap();
+    let mut previous = None;
     for path in [&original, &first, &second] {
         let mut connection = open(path).await.unwrap();
         let hash: String = sqlx::query_scalar("SELECT hash FROM users WHERE id=1")
@@ -226,12 +288,25 @@ async fn latest_real_gophish_database_is_preserved_and_repeated_upgrades_are_ide
             .unwrap(),
             if path == &original { 26 } else { 1 }
         );
+        if path != &original {
+            assert_participants(&mut connection).await;
+            let references: Vec<String> =
+                sqlx::query_scalar("SELECT reference FROM ruphish_participants ORDER BY id")
+                    .fetch_all(&mut connection)
+                    .await
+                    .unwrap();
+            // Upgrading an already-current copy preserves stored references.
+            assert_eq!(
+                &references,
+                previous.get_or_insert_with(|| references.clone())
+            );
+        }
         connection.close().await.unwrap();
     }
 }
 
 #[tokio::test]
-async fn released_baseline_moves_the_webhook_outbox_to_the_event_writer() {
+async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_participants() {
     use sqlx::migrate::{Migration, MigrationType, Migrator};
     use std::borrow::Cow;
     let directory = tempfile::tempdir().unwrap();
@@ -260,7 +335,7 @@ async fn released_baseline_moves_the_webhook_outbox_to_the_event_writer() {
         .run_direct(None, &mut connection, false)
         .await
         .unwrap();
-    sqlx::raw_sql("INSERT INTO webhooks(id,name,url,secret,is_active) VALUES(71,'Receiver','https://receiver.example.test/hook','secret',1); INSERT INTO ruphish_webhook_state(webhook_id,revision,owner_id) VALUES(71,1,NULL); UPDATE ruphish_settings SET webhooks_enabled=1; INSERT INTO events(id,campaign_id,email,time,kind,metadata,source) VALUES(7,3,'ada@example.test','2026-01-01T00:00:00Z','email_opened','','public');")
+    sqlx::raw_sql("INSERT INTO webhooks(id,name,url,secret,is_active) VALUES(71,'Receiver','https://receiver.example.test/hook','secret',1); INSERT INTO ruphish_webhook_state(webhook_id,revision,owner_id) VALUES(71,1,NULL); UPDATE ruphish_settings SET webhooks_enabled=1; INSERT INTO events(id,campaign_id,email,time,kind,metadata,source) VALUES(7,3,'ada@example.test','2026-01-01T00:00:00Z','email_opened','','public'); INSERT INTO campaigns(id,user_id,name,status) VALUES(3,1,'Released','In progress'),(4,1,'Other','Completed'); INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(3,''); INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES(30,3,1,'r30','grace@example.test','Email Sent'),(31,3,1,'r31','linus@example.test','Clicked Link'),(40,4,1,'r40','ada@example.test','Email Sent'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(8,3,30,'grace@example.test','2026-01-01T00:00:01Z','email_sent','','application'),(9,3,31,'linus@example.test','2026-01-01T00:00:02Z','link_clicked','','public'),(10,3,NULL,'','2026-01-01T00:00:00Z','campaign_created','','application');")
         .execute(&mut connection)
         .await
         .unwrap();
@@ -293,6 +368,18 @@ async fn released_baseline_moves_the_webhook_outbox_to_the_event_writer() {
             "SELECT count(*) FROM events WHERE id=7 AND source='public'",
             1,
         ),
+        (
+            "SELECT count(*) FROM events WHERE id IN (7,10) AND participant_id IS NULL",
+            2,
+        ),
+        (
+            "SELECT count(*) FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id WHERE (e.id=8 AND l.result_id=30) OR (e.id=9 AND l.result_id=31)",
+            2,
+        ),
+        (
+            "SELECT count(*) FROM ruphish_campaign_policy WHERE campaign_id=3 AND reporting_mode='identified'",
+            1,
+        ),
     ] {
         assert_eq!(
             sqlx::query_scalar::<_, i64>(query)
@@ -303,6 +390,7 @@ async fn released_baseline_moves_the_webhook_outbox_to_the_event_writer() {
             "{query}"
         );
     }
+    assert_eq!(assert_participants(&mut connection).await, 3);
     connection.close().await.unwrap();
 }
 

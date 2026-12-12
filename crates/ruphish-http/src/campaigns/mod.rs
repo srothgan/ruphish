@@ -229,6 +229,8 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
             learning_page_id: p.learning_page_id,
         },
         idempotency,
+        // Pseudonymous creation stays unavailable until every reporting surface enforces it.
+        reporting: ruphish_application::reporting::Mode::Identified,
     };
     for (local, target, field) in [
         (input.launch_local, &mut result.launch, "launch_local.local"),

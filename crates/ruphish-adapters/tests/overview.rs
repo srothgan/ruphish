@@ -3,6 +3,8 @@
     clippy::unwrap_used,
     reason = "Isolated functional fixture setup and assertions"
 )]
+#[path = "support/seeded_audience.rs"]
+mod seeded_audience;
 mod support;
 use ruphish_application::{auth::Identity, overview::*, resources::Error};
 use sqlx::SqlitePool;
@@ -30,6 +32,10 @@ async fn recipient(pool: &SqlitePool, campaign: i64, email: &str) {
         .execute(pool)
         .await
         .unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 async fn event(
     pool: &SqlitePool,
@@ -41,6 +47,10 @@ async fn event(
 ) {
     sqlx::query("INSERT INTO events(campaign_id,email,kind,time,metadata,recipient_id) VALUES(?,?,?,datetime(?,'unixepoch'),?,(SELECT min(id) FROM results WHERE campaign_id=? AND email=? HAVING count(*)=1))")
         .bind(campaign).bind(email).bind(match kind { "Email Sent"=>"email_sent", "Email Opened"=>"email_opened", "Clicked Link"=>"link_clicked", "Submitted Data"=>"form_submitted", "Email Reported"=>"email_reported", other=>other }).bind(time).bind(details).bind(campaign).bind(email).execute(pool).await.unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(pool)
+        .await
+        .unwrap();
 }
 #[tokio::test]
 async fn acceptance_cohorts_deduplicate_include_all_creators_and_reject_untrusted_presence_values()

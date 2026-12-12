@@ -33,7 +33,7 @@ pub(crate) fn outcome_unknown() -> Metadata {
     }
 }
 
-/// A new observation. The recipient's address is copied from its campaign audience row.
+/// A new observation. The recipient's address and participant are copied from its audience row.
 pub(crate) struct NewEvent<'a> {
     /// Owning campaign; the write fails if it does not exist.
     pub(crate) campaign: i64,
@@ -66,7 +66,9 @@ pub(crate) struct Values<'a> {
     pub(crate) campaign: i64,
 }
 
-const RECIPIENT: &str = "INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id,source,client,create_key) SELECT r.campaign_id,r.email,?,?,?,r.id,?,?,? FROM results r WHERE r.id=? AND r.campaign_id=?";
+/// Recipient events reference the participant allocated for the audience row; a row
+/// without a participant cannot record observations.
+const RECIPIENT: &str = "INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id,participant_id,source,client,create_key) SELECT r.campaign_id,r.email,?,?,?,r.id,l.participant_id,?,?,? FROM results r JOIN ruphish_participant_recipients l ON l.result_id=r.id WHERE r.id=? AND r.campaign_id=?";
 const CAMPAIGN: &str = "INSERT INTO events(campaign_id,email,time,kind,metadata,source,client,create_key) SELECT c.id,'',?,?,?,?,?,? FROM campaigns c WHERE c.id=?";
 /// One job per active webhook, while the feature is enabled, for one published event.
 const OUTBOX: &str = "INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT w.id,s.revision,? FROM webhooks w JOIN ruphish_webhook_state s ON s.webhook_id=w.id WHERE w.is_active AND (SELECT webhooks_enabled FROM ruphish_settings WHERE id=1)";

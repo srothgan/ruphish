@@ -33,13 +33,13 @@ fn dashboard_supports_authenticated_browser_and_api_reads_restart_and_revocation
     assert_eq!(response.headers()["cache-control"], "no-store");
     let empty: Snapshot = response.json().unwrap();
     assert!(empty.recent.is_empty());
-    database(
+    seed(
         dir.path(),
         r#"INSERT INTO campaigns(id,user_id,name,status,launch_date) VALUES(1,1,'Dashboard campaign','Completed',datetime('now','-1 day'));
         INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES(1,1,1,'dashboard-rid','private@example.test','Email Sent');
         INSERT INTO events(campaign_id,email,kind,time,metadata) VALUES(1,'private@example.test','email_sent',datetime('now','-1 day'),''),(1,'private@example.test','email_opened',datetime('now'),''),(1,'private@example.test','email_opened',datetime('now'),''),(1,'private@example.test','form_submitted',datetime('now'),'{"password_present":true,"password":"DASHBOARD-SECRET-CANARY"}'); UPDATE events SET recipient_id=(SELECT min(r.id) FROM results r WHERE r.campaign_id=events.campaign_id AND r.email=events.email HAVING count(*)=1) WHERE recipient_id IS NULL;"#,
     );
-    database(
+    seed(
         dir.path(),
         r#"INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES(2,1,1,'previous-rid','previous@example.test','Email Sent');
         INSERT INTO events(campaign_id,email,kind,time,metadata) VALUES(1,'previous@example.test','email_sent',datetime('now','-10 days'),''),(1,'previous@example.test','email_opened',datetime('now','-9 days'),''),(1,'previous@example.test','email_reported',datetime('now'),''); UPDATE events SET recipient_id=(SELECT min(r.id) FROM results r WHERE r.campaign_id=events.campaign_id AND r.email=events.email HAVING count(*)=1) WHERE recipient_id IS NULL;"#,
@@ -229,7 +229,7 @@ fn progression_is_shared_across_summaries_without_inventing_recorded_events() {
     );
     // Repeated observations precede the later acceptance. Neither insertion
     // order nor duplicates may change unique progression or create timestamps.
-    database(
+    seed(
         dir.path(),
         r#"
         INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES
@@ -251,7 +251,7 @@ fn progression_is_shared_across_summaries_without_inventing_recorded_events() {
           SELECT 1,email,'email_sent',datetime('now','-1 hour'),'' FROM results CROSS JOIN (SELECT 1 UNION ALL SELECT 2);
      UPDATE events SET recipient_id=(SELECT min(r.id) FROM results r WHERE r.campaign_id=events.campaign_id AND r.email=events.email HAVING count(*)=1) WHERE recipient_id IS NULL;"#,
     );
-    database(
+    seed(
         dir.path(),
         r#"
         INSERT INTO results(id,campaign_id,user_id,r_id,email,status,reported) VALUES

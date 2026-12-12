@@ -26,12 +26,161 @@ fn baseline() -> Migration {
     )
 }
 
+/// Forward migrations after the baseline: version, description and embedded SQL.
+const FORWARD: [(i64, &str, &str); 1] = [(
+    2,
+    "reporting participants",
+    include_str!("../../../../migrations/mysql/2_reporting_participants.sql"),
+)];
+/// The line separating statements applied when their object is absent from the
+/// transactional data.
+const DATA: &str = "\n-- Data\n";
+
 fn migrator() -> Migrator {
+    let forward = FORWARD.iter().map(|(version, description, sql)| {
+        Migration::new(
+            *version,
+            Cow::Borrowed(*description),
+            MigrationType::Simple,
+            sql.into_sql_str(),
+            false,
+        )
+    });
     Migrator {
-        migrations: Cow::Owned(vec![baseline()]),
+        migrations: Cow::Owned(std::iter::once(baseline()).chain(forward).collect()),
         locking: false,
         ..Migrator::DEFAULT
     }
+}
+
+/// Bring a recognized schema to the current version.
+///
+/// SQLx applies only the baseline and verifies every recorded version and checksum.
+/// MySQL commits DDL implicitly, so SQLx would record an interrupted forward migration
+/// as dirty and permanently unopenable. Forward migrations instead apply each absent
+/// schema object, then commit their data together with the history row.
+async fn apply(c: &mut MySqlConnection) -> Result<(), Error> {
+    let migrator = migrator();
+    migrator
+        .run_direct(Some(1), &mut *c, false)
+        .await
+        .map_err(|_| Error::UnsupportedSchema)?;
+    for (version, description, sql) in FORWARD {
+        let migration = Migration::new(
+            version,
+            Cow::Borrowed(description),
+            MigrationType::Simple,
+            sql.into_sql_str(),
+            false,
+        );
+        forward(c, &migration, sql).await?;
+    }
+    migrator
+        .run_direct(None, &mut *c, false)
+        .await
+        .map_err(|_| Error::UnsupportedSchema)
+}
+
+async fn forward(c: &mut MySqlConnection, migration: &Migration, sql: &str) -> Result<(), Error> {
+    let recorded: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=?)")
+            .bind(migration.version)
+            .fetch_one(&mut *c)
+            .await
+            .map_err(storage_error)?;
+    if recorded {
+        return Ok(());
+    }
+    let (schema, data) = sql.split_once(DATA).ok_or(Error::UnsupportedSchema)?;
+    for ddl in statements(schema) {
+        if !present(c, ddl).await? {
+            statement(c, ddl.to_owned()).await?;
+        }
+    }
+    let mut tx = c.begin().await.map_err(storage_error)?;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(data.to_owned()))
+        .execute(&mut *tx)
+        .await
+        .map_err(storage_error)?;
+    sqlx::query("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time) VALUES(?,?,true,?,0)")
+        .bind(migration.version)
+        .bind(migration.description.as_ref())
+        .bind(migration.checksum.as_ref())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage_error)?;
+    tx.commit().await.map_err(|_| Error::UncertainCommit)
+}
+
+/// Statements of embedded migration SQL, without comment lines.
+fn statements(sql: &str) -> impl Iterator<Item = &str> {
+    sql.split(';').map(str::trim).filter_map(|chunk| {
+        let start = chunk
+            .lines()
+            .position(|line| !line.trim_start().starts_with("--"))?;
+        let offset: usize = chunk.lines().take(start).map(|line| line.len() + 1).sum();
+        chunk.get(offset..).map(str::trim).filter(|s| !s.is_empty())
+    })
+}
+
+/// Whether the object a forward DDL statement creates already exists. Unrecognized
+/// statements are rejected: each must be atomic and detectable to be resumable.
+async fn present(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
+    let word = |text: &str| {
+        text.split_whitespace()
+            .next()
+            .map(|name| name.trim_matches('`').to_owned())
+    };
+    let (query, binds): (&str, Vec<String>) = if let Some(rest) = ddl.strip_prefix("CREATE TABLE ")
+    {
+        (
+            "SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?)",
+            vec![word(rest).ok_or(Error::UnsupportedSchema)?],
+        )
+    } else if let Some((table, column)) = ddl
+        .strip_prefix("ALTER TABLE ")
+        .and_then(|rest| rest.split_once(" ADD COLUMN "))
+    {
+        (
+            "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?)",
+            vec![
+                word(table).ok_or(Error::UnsupportedSchema)?,
+                word(column).ok_or(Error::UnsupportedSchema)?,
+            ],
+        )
+    } else if let Some((index, table)) = ddl
+        .strip_prefix("CREATE INDEX ")
+        .or_else(|| ddl.strip_prefix("CREATE UNIQUE INDEX "))
+        .and_then(|rest| rest.split_once(" ON "))
+    {
+        (
+            "SELECT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?)",
+            vec![
+                word(table).ok_or(Error::UnsupportedSchema)?,
+                word(index).ok_or(Error::UnsupportedSchema)?,
+            ],
+        )
+    } else {
+        return Err(Error::UnsupportedSchema);
+    };
+    let mut query = sqlx::query_scalar::<_, bool>(query);
+    for bind in binds {
+        query = query.bind(bind);
+    }
+    query.fetch_one(c).await.map_err(storage_error)
+}
+
+/// Tables created by forward migrations; Gophish conversion stages only the baseline.
+fn forward_tables() -> impl Iterator<Item = String> {
+    FORWARD.into_iter().flat_map(|(_, _, sql)| {
+        let schema = sql.split_once(DATA).map_or(sql, |(schema, _)| schema);
+        schema
+            .lines()
+            .filter_map(|line| line.strip_prefix("CREATE TABLE "))
+            .filter_map(|line| line.split_whitespace().next())
+            .map(|name| name.trim_matches('`').to_owned())
+            .collect::<Vec<_>>()
+    })
 }
 
 pub(in crate::database::mysql) fn tables() -> BTreeSet<String> {
@@ -60,18 +209,10 @@ pub(in crate::database::mysql) async fn prepare(
         resume(c, config).await?;
     } else if existing.contains("_sqlx_migrations") {
         // SQLx checks unknown, dirty and modified versions. It never blesses them.
-        migrator()
-            .run_direct(None, &mut *c, false)
-            .await
-            .map_err(|_| Error::UnsupportedSchema)?;
+        apply(c).await?;
     } else {
         match preflight::assess(c).await? {
-            MySqlSchema::Empty => {
-                migrator()
-                    .run_direct(None, &mut *c, false)
-                    .await
-                    .map_err(|_| Error::UnsupportedSchema)?;
-            }
+            MySqlSchema::Empty => apply(c).await?,
             MySqlSchema::Gophish {
                 version,
                 requires_legacy_timezone,
@@ -183,12 +324,11 @@ async fn resume(c: &mut MySqlConnection, _config: &MySqlConfig) -> Result<(), Er
     // rename and history publication is reconciled from complete table-name sets.
     if phase != "published" {
         // Views are published after the table rename. Retrying an interrupted
-        // publication is safe; a completed installation is only validated.
+        // publication is safe. The complete schema is validated after forward migrations.
         let (_, views) = BASELINE
             .split_once("-- Views")
             .ok_or(Error::UnsupportedSchema)?;
         statement(c, views.replace("CREATE VIEW ", "CREATE OR REPLACE VIEW ")).await?;
-        validate_columns(c).await?;
     }
     let migration = baseline();
     sqlx::raw_sql("CREATE TABLE IF NOT EXISTS _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, execution_time BIGINT NOT NULL)").execute(&mut *c).await.map_err(storage_error)?;
@@ -213,11 +353,8 @@ async fn resume(c: &mut MySqlConnection, _config: &MySqlConfig) -> Result<(), Er
         .await
         .map_err(storage_error)?;
     tx.commit().await.map_err(|_| Error::UncertainCommit)?;
-    migrator()
-        .run_direct(None, &mut *c, false)
-        .await
-        .map_err(|_| Error::UnsupportedSchema)?;
-    Ok(())
+    // Converted data then moves through forward migrations like any release database.
+    apply(c).await
 }
 
 async fn preserve_sequences(
@@ -295,6 +432,7 @@ pub(in crate::database::mysql) async fn statement(
 fn current_tables() -> BTreeSet<String> {
     tables()
         .into_iter()
+        .chain(forward_tables())
         .chain(["event_history".into(), "ruphish_domain_policy".into()])
         .collect()
 }

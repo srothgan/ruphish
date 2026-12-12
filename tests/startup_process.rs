@@ -46,6 +46,8 @@ mod reporting_process;
 mod resource_process;
 #[path = "resource_validation.rs"]
 mod resource_validation;
+#[path = "../crates/ruphish-adapters/tests/support/seeded_audience.rs"]
+mod seeded_audience;
 #[path = "server_database_process.rs"]
 mod server_database_process;
 #[path = "settings_process.rs"]
@@ -493,6 +495,15 @@ fn database(directory: &Path, sql: &str) -> Vec<sqlx::sqlite::SqliteRow> {
         connection.close().await.unwrap();
         result
     })
+}
+
+/// Seeds audience rows as launch would leave them: after `sql` runs, each seeded
+/// recipient without a reporting participant receives one, and its recipient events
+/// are attributed to it.
+fn seed(directory: &Path, sql: &str) -> Vec<sqlx::sqlite::SqliteRow> {
+    let rows = database(directory, sql);
+    database(directory, seeded_audience::SQLITE);
+    rows
 }
 
 fn version(directory: &Path) -> i64 {

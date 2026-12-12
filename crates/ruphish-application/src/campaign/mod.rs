@@ -65,6 +65,8 @@ pub struct Create {
     pub policy: Overrides,
     /// Caller-scoped launch key and canonical request digest.
     pub idempotency: Option<(String, String)>,
+    /// Reporting identity mode, fixed with the audience.
+    pub reporting: crate::reporting::Mode,
 }
 /// Immutable selection metadata retained after consuming a group's recipients.
 pub struct PreparedGroup {
@@ -178,6 +180,8 @@ pub struct Campaign {
     pub events: Vec<Event>,
     /// Effective immutable capture defaults/overrides.
     pub policy: Option<InteractionPolicy>,
+    /// Reporting identity mode; campaigns without recorded policy are identified.
+    pub reporting: crate::reporting::Mode,
 }
 impl Campaign {
     /// Derive summary counts from recorded events, never the lossy latest status.

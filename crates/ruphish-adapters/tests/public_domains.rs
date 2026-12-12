@@ -735,7 +735,7 @@ async fn event_limits_preserve_retry_idempotency_and_roll_back_unrecorded_submis
         serde_json::from_str::<serde_json::Value>(&details).unwrap(),
         serde_json::json!({"password_present":true})
     );
-    sqlx::query("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id) SELECT r.campaign_id,r.email,'2030-01-01T00:00:00Z','email_opened','',r.id FROM n JOIN results r ON r.r_id='zSDu57f' WHERE n.x <= 10000-(SELECT count(*) FROM events WHERE recipient_id=r.id)").execute(&db.inspection_pool()).await.unwrap();
+    sqlx::query("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) INSERT INTO events(campaign_id,email,time,kind,metadata,recipient_id,participant_id) SELECT r.campaign_id,r.email,'2030-01-01T00:00:00Z','email_opened','',r.id,l.participant_id FROM n JOIN results r ON r.r_id='zSDu57f' JOIN ruphish_participant_recipients l ON l.result_id=r.id WHERE n.x <= 10000-(SELECT count(*) FROM events WHERE recipient_id=r.id)").execute(&db.inspection_pool()).await.unwrap();
     public
         .interact(
             "https://training.example.test",

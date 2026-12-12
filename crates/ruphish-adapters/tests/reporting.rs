@@ -4,6 +4,8 @@
     clippy::expect_used,
     reason = "Isolated functional fixtures and assertions"
 )]
+#[path = "support/seeded_audience.rs"]
+mod seeded_audience;
 mod support;
 use ruphish_application::{
     auth::Identity,
@@ -96,6 +98,10 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
             .bind(first).bind(last).bind(position).bind(sent).bind(modified)
             .execute(&pool).await.unwrap();
     }
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&pool)
+        .await
+        .unwrap();
     let selected = || Filter {
         recipients: vec![9001, 9002, 9003],
         limit: 1,
@@ -272,6 +278,10 @@ async fn observations_filters_and_exports_preserve_evidence_without_credentials_
             .bind(r#"{"password_present":true,"payload":{"password":"PRIVATE-CANARY"},"ip":"192.0.2.42"}"#).bind(id)
             .execute(&pool).await.unwrap();
     }
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&pool)
+        .await
+        .unwrap();
     let reports = database.reporting();
     let result = reports
         .analysis(caller(), campaign, filter())
@@ -388,6 +398,10 @@ async fn observations_filters_and_exports_preserve_evidence_without_credentials_
     );
     sqlx::query("INSERT INTO results(campaign_id,user_id,r_id,email,reported,status) VALUES(?,1,'duplicate-legacy',?,0,'Email Sent')")
         .bind(campaign).bind(&email).execute(&pool).await.unwrap();
+    sqlx::raw_sql(seeded_audience::SQLITE)
+        .execute(&pool)
+        .await
+        .unwrap();
     let ambiguous = reports
         .analysis(caller(), campaign, filter())
         .await
