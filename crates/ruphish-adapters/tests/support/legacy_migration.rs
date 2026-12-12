@@ -34,10 +34,6 @@ pub const INSPECTIONS: &[(&str, i64)] = &[
         1,
     ),
     (
-        "SELECT count(*) FROM results WHERE ip<>'' OR latitude<>0 OR longitude<>0",
-        0,
-    ),
-    (
         "SELECT count(*) FROM events WHERE metadata<>'' OR client IS NOT NULL OR source<>'legacy'",
         0,
     ),

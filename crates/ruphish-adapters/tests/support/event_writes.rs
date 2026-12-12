@@ -58,11 +58,6 @@ pub(super) async fn exercise(
     assert_eq!(created.reporting, Mode::Identified);
     let recipient = &created.results[0];
     let address = recipient.recipient.email.clone();
-    let audience = format!(
-        "SELECT status FROM results WHERE campaign_id={}",
-        created.id
-    );
-    let launched = inspect.texts(&audience).await;
     // Status and dates are derived from the delivery and the recipient's events at each step.
     let (campaign_id, recipient_id) = (created.id, recipient.id);
     let progress = |at: i64| {
@@ -298,18 +293,13 @@ pub(super) async fn exercise(
         "each writer stores its kind, recipient address, closed metadata, provenance and request categories"
     );
     assert_eq!(saved.events.last().unwrap().id, added.id);
-    storage_holds_only_participants(
+    events_reference_participants(
         inspect,
         created.id,
         i64::try_from(saved.events.len() - 1).unwrap(),
         1,
     )
     .await;
-    assert_eq!(
-        inspect.texts(&audience).await,
-        launched,
-        "delivery and observations never update the audience row"
-    );
 
     // Drain the outbox: denied deliveries reschedule, so each job is attempted once here.
     let mut attempts = Vec::new();
@@ -409,7 +399,7 @@ pub(super) async fn exercise(
             .await
             .unwrap();
     }
-    storage_holds_only_participants(inspect, launched.id, 2, 1).await;
+    events_reference_participants(inspect, launched.id, 2, 1).await;
     campaigns.delete(actor, launched.id).await.unwrap();
 
     let hook = integrations.webhook(actor, hook.id).await.unwrap();
@@ -423,23 +413,15 @@ pub(super) async fn exercise(
         .unwrap();
 }
 
-/// The campaign's stored events and receipts identify recipients only through their
-/// participant: no event keeps an address or audience row, and repeated submissions keep
-/// one receipt each.
-async fn storage_holds_only_participants(
+/// The campaign's recipient events reference its participants, and repeated submissions
+/// keep one receipt each.
+async fn events_reference_participants(
     inspect: &mut Inspector,
     campaign: i64,
     participant_events: i64,
     receipts: i64,
 ) {
     for (guarantee, sql, expected) in [
-        (
-            "no event copies an address or audience row",
-            format!(
-                "SELECT count(*) FROM events WHERE campaign_id={campaign} AND (email IS NOT NULL OR recipient_id IS NOT NULL)"
-            ),
-            0,
-        ),
         (
             "recipient events reference a participant of the campaign",
             format!(
@@ -453,13 +435,6 @@ async fn storage_holds_only_participants(
                 "SELECT count(*) FROM ruphish_participant_receipts r JOIN events e ON e.id=r.event_id AND e.participant_id=r.participant_id WHERE e.campaign_id={campaign} AND e.kind='form_submitted'"
             ),
             receipts,
-        ),
-        (
-            "no receipt references an audience row",
-            format!(
-                "SELECT count(*) FROM ruphish_event_receipts WHERE result_id IN (SELECT id FROM results WHERE campaign_id={campaign})"
-            ),
-            0,
         ),
     ] {
         assert_eq!(inspect.scalar(&sql).await, expected, "{guarantee}");

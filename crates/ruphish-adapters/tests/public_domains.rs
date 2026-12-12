@@ -121,7 +121,7 @@ async fn gophish_conversion_preserves_history_and_new_retry_receipts_survive_res
     let pool = db.inspection_pool();
     sqlx::raw_sql("INSERT INTO ruphish_participant_receipts(participant_id,request_id) SELECT participant_id,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' FROM ruphish_participant_recipients WHERE result_id=1; UPDATE ruphish_domains SET checked_at=1900000000,verified_until=1900086400;").execute(&pool).await.unwrap();
     let historical: (String, String, Option<i64>, String) =
-        sqlx::query_as("SELECT kind,metadata,recipient_id,source FROM events WHERE id=40")
+        sqlx::query_as("SELECT e.kind,e.metadata,h.recipient_id,e.source FROM events e JOIN event_history h ON h.id=e.id WHERE e.id=40")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -130,7 +130,7 @@ async fn gophish_conversion_preserves_history_and_new_retry_receipts_survive_res
         ("form_submitted".into(), "".into(), Some(1), "legacy".into())
     );
     assert_eq!(
-        sqlx::query_scalar::<_, Option<i64>>("SELECT recipient_id FROM events WHERE id=42")
+        sqlx::query_scalar::<_, Option<i64>>("SELECT recipient_id FROM event_history WHERE id=42")
             .fetch_one(&pool)
             .await
             .unwrap(),
@@ -399,7 +399,7 @@ async fn legacy_domains_start_unverified_and_stale_claims_cannot_revalidate_disa
 async fn interaction_workflow_is_host_bound_idempotent_monotonic_and_presence_only() {
     let (_dir, db) = fixture_with_page(Some("<style>.form { color: navy }</style><form id='form'><label for='pw'>Password</label><input id='pw' name='password' type='password' autocomplete='current-password'><button>Continue</button></form><script>fetch('https://outside.invalid')</script>")).await;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    let audience_row = "SELECT json_array(r_id,email,first_name,last_name,position,status,send_date,reported,modified_date,ip,latitude,longitude) FROM results WHERE r_id='zSDu57f'";
+    let audience_row = "SELECT json_array(r_id,email,first_name,last_name,position) FROM results WHERE r_id='zSDu57f'";
     let launched: String = sqlx::query_scalar(audience_row)
         .fetch_one(&db.inspection_pool())
         .await
@@ -496,27 +496,19 @@ async fn interaction_workflow_is_host_bound_idempotent_monotonic_and_presence_on
         )
         .await
         .unwrap();
-    // Observations are stored for the participant alone; the audience row is never touched.
-    let stored: Vec<(String, Option<String>, Option<i64>)> = sqlx::query_as("SELECT e.kind,e.email,e.recipient_id FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id JOIN results r ON r.id=l.result_id WHERE r.r_id='zSDu57f' ORDER BY e.id")
+    // Observations are stored for the participant; the audience row is never touched.
+    let stored: Vec<String> = sqlx::query_scalar("SELECT e.kind FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id JOIN results r ON r.id=l.result_id WHERE r.r_id='zSDu57f' ORDER BY e.id")
         .fetch_all(&db.inspection_pool())
         .await
         .unwrap();
     assert_eq!(
-        stored
-            .iter()
-            .map(|(kind, ..)| kind.as_str())
-            .collect::<Vec<_>>(),
+        stored,
         [
             "link_clicked",
             "form_submitted",
             "email_opened",
             "email_reported"
         ]
-    );
-    assert!(
-        stored
-            .iter()
-            .all(|(_, email, recipient)| email.is_none() && recipient.is_none())
     );
     let unchanged: String = sqlx::query_scalar(audience_row)
         .fetch_one(&db.inspection_pool())

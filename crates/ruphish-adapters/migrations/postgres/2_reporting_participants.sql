@@ -115,3 +115,12 @@ SELECT r.id, r.campaign_id,
   COALESCE(CASE WHEN r.send_date ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]' THEN floor(extract(epoch FROM r.send_date::timestamptz))::bigint END, -62135596800)
 FROM results r
 WHERE r.campaign_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ruphish_delivery d WHERE d.result_id = r.id);
+
+-- Participants, events and deliveries are now the only identity, engagement and delivery
+-- authorities, so the copies they replace are removed with their indexes.
+DROP INDEX events_create_key;
+DROP INDEX events_recipient_identity;
+DROP INDEX events_1;
+ALTER TABLE events DROP COLUMN email, DROP COLUMN recipient_id;
+ALTER TABLE results DROP COLUMN status, DROP COLUMN reported, DROP COLUMN send_date, DROP COLUMN modified_date, DROP COLUMN ip, DROP COLUMN latitude, DROP COLUMN longitude;
+DROP TABLE ruphish_event_receipts;

@@ -149,9 +149,10 @@ impl Snapshots for Reports {
             return Err(Error::Invalid("export_too_large: narrow the time range or recipient filter (100000 rows per sheet maximum)".into()));
         }
         if export {
+            // Each recipient row also carries its two derived 20-byte timestamps.
             let size = query!(r#"
                     SELECT COALESCE((SELECT CAST(sum(octet_length(CONCAT(COALESCE(email,''),COALESCE(time,''),COALESCE(message,''),COALESCE(details,'')))) AS BIGINT)
-                    FROM observed),0) + COALESCE((SELECT CAST(sum(octet_length(CONCAT(COALESCE(email,''),COALESCE(first_name,''),COALESCE(last_name,''),COALESCE(position,''),COALESCE(send_date,''),COALESCE(modified_date,'')))) AS BIGINT)
+                    FROM observed),0) + COALESCE((SELECT CAST(sum(octet_length(CONCAT(COALESCE(email,''),COALESCE(first_name,''),COALESCE(last_name,''),COALESCE(position,'')))+40) AS BIGINT)
                     FROM selected),0) AS bytes
                 "#)
                 .fetch_one(&mut *tx).await.map_err(storage)?.try_get::<i64,_>("bytes").map_err(storage)?;

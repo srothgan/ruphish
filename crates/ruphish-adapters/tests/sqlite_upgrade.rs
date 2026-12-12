@@ -29,12 +29,12 @@ async fn assert_participants(c: &mut SqliteConnection) -> i64 {
             "SELECT count(*) FROM ruphish_participants p WHERE (SELECT count(*) FROM ruphish_participant_recipients l WHERE l.participant_id=p.id)<>1",
         ),
         (
-            "attributed events reference their recipient's participant",
-            "SELECT count(*) FROM events e WHERE e.recipient_id IS NOT NULL AND e.recipient_id IN (SELECT id FROM results) AND NOT EXISTS(SELECT 1 FROM ruphish_participant_recipients l WHERE l.result_id=e.recipient_id AND l.participant_id=e.participant_id)",
+            "attributed events reference a participant of their campaign",
+            "SELECT count(*) FROM events e WHERE e.participant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM ruphish_participants p WHERE p.id=e.participant_id AND p.campaign_id=e.campaign_id)",
         ),
         (
-            "unattributed events stay unattributed",
-            "SELECT count(*) FROM events WHERE recipient_id IS NULL AND participant_id IS NOT NULL",
+            "an event keeps a legacy address only without a participant",
+            "SELECT count(*) FROM ruphish_legacy_event_attributions a JOIN events e ON e.id=a.event_id WHERE e.participant_id IS NOT NULL",
         ),
         (
             "existing campaigns stay identified",
@@ -609,25 +609,19 @@ async fn historical_status_precedence_dates_and_default_roles_are_preserved() {
         .await
         .unwrap();
     let mut raw = open(&destination).await.unwrap();
-    let results: Vec<(i64, String, Option<String>)> =
-        sqlx::query_as("SELECT id,status,modified_date FROM results ORDER BY id")
+    // A pre-2017 success is sent when the recipient's history records engagement; without
+    // such history it records no recognized outcome and leaves cancelled work.
+    let deliveries: Vec<(i64, String)> =
+        sqlx::query_as("SELECT result_id,state FROM ruphish_delivery ORDER BY result_id")
             .fetch_all(&mut raw)
             .await
             .unwrap();
     assert_eq!(
-        results,
+        deliveries,
         [
-            (
-                59,
-                "Submitted Data".into(),
-                Some("2016-06-01 11:02:00+00:00".into())
-            ),
-            (
-                60,
-                "Clicked Link".into(),
-                Some("2016-06-01 11:03:00+00:00".into())
-            ),
-            (62, "Success".into(), None),
+            (59, "accepted".into()),
+            (60, "accepted".into()),
+            (62, "cancelled".into()),
         ]
     );
     assert_eq!(

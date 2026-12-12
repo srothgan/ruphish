@@ -112,3 +112,19 @@ SELECT r.id, r.campaign_id,
   COALESCE(unixepoch(r.send_date), -62135596800)
 FROM results r
 WHERE r.campaign_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ruphish_delivery d WHERE d.result_id = r.id);
+
+-- Participants, events and deliveries are now the only identity, engagement and delivery
+-- authorities, so the copies they replace are removed with their indexes.
+DROP INDEX events_create_key;
+DROP INDEX events_recipient_identity;
+DROP INDEX ruphish_events_recipient;
+ALTER TABLE events DROP COLUMN email;
+ALTER TABLE events DROP COLUMN recipient_id;
+ALTER TABLE results DROP COLUMN status;
+ALTER TABLE results DROP COLUMN reported;
+ALTER TABLE results DROP COLUMN send_date;
+ALTER TABLE results DROP COLUMN modified_date;
+ALTER TABLE results DROP COLUMN ip;
+ALTER TABLE results DROP COLUMN latitude;
+ALTER TABLE results DROP COLUMN longitude;
+DROP TABLE ruphish_event_receipts;

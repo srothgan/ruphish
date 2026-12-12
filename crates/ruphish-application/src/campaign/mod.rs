@@ -119,12 +119,6 @@ pub struct RecipientResult {
     pub delivery: DeliveryState,
     /// Scheduled, next or last delivery time in UTC seconds.
     pub due: i64,
-    /// Last recorded address.
-    pub ip: String,
-    /// Last recorded latitude.
-    pub latitude: f64,
-    /// Last recorded longitude.
-    pub longitude: f64,
 }
 /// A recipient's Gophish-compatible progress, derived from its delivery and recorded events.
 pub struct Progress {

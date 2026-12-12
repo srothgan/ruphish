@@ -179,9 +179,6 @@ async fn load_aggregate(
             // Every recipient has a delivery; a missing row is corrupt state, not history.
             delivery: DeliveryState::from_stored(&text(&r, "delivery")?).ok_or(Error::Internal)?,
             due: r.try_get("due").map_err(storage)?,
-            ip: String::new(),
-            latitude: 0.0,
-            longitude: 0.0,
         });
     }
     let mut events = Vec::new();
@@ -498,7 +495,6 @@ impl Repository for Campaigns {
             "DELETE FROM ruphish_legacy_queue_issues WHERE mail_log_id IN (SELECT id FROM mail_logs WHERE campaign_id=$1)",
             "DELETE FROM ruphish_delivery_attempt WHERE result_id IN (SELECT id FROM results WHERE campaign_id=$1)",
             "DELETE FROM ruphish_delivery WHERE campaign_id=$1",
-            "DELETE FROM ruphish_event_receipts WHERE result_id IN (SELECT id FROM results WHERE campaign_id=$1)",
             "DELETE FROM ruphish_campaign_domains WHERE campaign_id=$1",
             "DELETE FROM ruphish_campaign_policy WHERE campaign_id=$1",
             "DELETE FROM ruphish_campaign_groups WHERE campaign_id=$1",
@@ -903,7 +899,7 @@ impl Campaigns {
                     break candidate;
                 }
             };
-            let result=sqlx::query("INSERT INTO results(campaign_id,user_id,r_id,email,first_name,last_name,position,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id").bind(id).bind(caller.id).bind(rid).bind(&r.email).bind(&r.first_name).bind(&r.last_name).bind(&r.position).bind(if due<=now {"Sending"} else {"Scheduled"}).fetch_one(&mut *tx).await.map_err(storage)?.insert_id().map_err(storage)?;
+            let result=sqlx::query("INSERT INTO results(campaign_id,user_id,r_id,email,first_name,last_name,position) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id").bind(id).bind(caller.id).bind(rid).bind(&r.email).bind(&r.first_name).bind(&r.last_name).bind(&r.position).fetch_one(&mut *tx).await.map_err(storage)?.insert_id().map_err(storage)?;
             sqlx::query("INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) VALUES($1,$2,'ready',$3)").bind(result).bind(id).bind(due).execute(&mut *tx).await.map_err(storage)?;
             audience.push(result);
         }

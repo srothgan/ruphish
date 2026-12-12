@@ -70,8 +70,9 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
     assert_eq!(own.revision, previous + 1);
     assert_eq!(repo.webhook(ADMIN, own.id).await.unwrap().name, own.name);
     assert!(repo.webhook(OWNER, own.id).await.unwrap().has_secret);
-    inspect.execute("INSERT INTO campaigns(id,user_id,name,status) VALUES(41,1,'Other creator','In progress'); INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES(41,41,1,'other-owner','person@example.test','Email Sent'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,source) VALUES(41,41,41,'person@example.test','2026-01-01T00:00:00Z','link_clicked','public'); DELETE FROM ruphish_webhook_jobs; INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT webhook_id,revision,41 FROM ruphish_webhook_state;").await;
+    inspect.execute("INSERT INTO campaigns(id,user_id,name,status) VALUES(41,1,'Other creator','In progress'); INSERT INTO results(id,campaign_id,user_id,r_id,email) VALUES(41,41,1,'other-owner','person@example.test');").await;
     inspect.attribute_audience().await;
+    inspect.execute("INSERT INTO events(id,campaign_id,participant_id,time,kind,source) SELECT 41,41,participant_id,'2026-01-01T00:00:00Z','link_clicked','public' FROM ruphish_participant_recipients WHERE result_id=41; DELETE FROM ruphish_webhook_jobs; INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT webhook_id,revision,41 FROM ruphish_webhook_state;").await;
     // Configuration ownership does not bind delivery to the creator's session or campaigns.
     let locked = accounts
         .write(

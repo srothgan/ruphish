@@ -35,6 +35,16 @@ const FORWARD: [(i64, &str, &str); 1] = [(
 /// The line separating statements applied when their object is absent from the
 /// transactional data.
 const DATA: &str = "\n-- Data\n";
+/// The line separating the transactional data from statements that remove superseded
+/// objects once the data no longer needs them.
+const REMOVAL: &str = "\n-- Removal\n";
+
+/// A forward migration's schema statements, transactional data and removal statements.
+fn sections(sql: &str) -> Result<(&str, &str, &str), Error> {
+    let (schema, rest) = sql.split_once(DATA).ok_or(Error::UnsupportedSchema)?;
+    let (data, removal) = rest.split_once(REMOVAL).unwrap_or((rest, ""));
+    Ok((schema, data, removal))
+}
 
 fn migrator() -> Migrator {
     let forward = FORWARD.iter().map(|(version, description, sql)| {
@@ -58,7 +68,9 @@ fn migrator() -> Migrator {
 /// SQLx applies only the baseline and verifies every recorded version and checksum.
 /// MySQL commits DDL implicitly, so SQLx would record an interrupted forward migration
 /// as dirty and permanently unopenable. Forward migrations instead apply each absent
-/// schema object, then commit their data together with the history row.
+/// schema object, then commit their data together with the history row, then remove
+/// each superseded object still present. Removal follows the recorded data, so every
+/// startup finishes a removal an earlier one was interrupted in.
 async fn apply(c: &mut MySqlConnection) -> Result<(), Error> {
     let migrator = migrator();
     migrator
@@ -88,15 +100,25 @@ async fn forward(c: &mut MySqlConnection, migration: &Migration, sql: &str) -> R
             .fetch_one(&mut *c)
             .await
             .map_err(storage_error)?;
-    if recorded {
-        return Ok(());
+    let (schema, data, removal) = sections(sql)?;
+    if !recorded {
+        for ddl in statements(schema) {
+            if !present(c, ddl).await? {
+                statement(c, ddl.to_owned()).await?;
+            }
+        }
+        record(c, migration, data).await?;
     }
-    let (schema, data) = sql.split_once(DATA).ok_or(Error::UnsupportedSchema)?;
-    for ddl in statements(schema) {
-        if !present(c, ddl).await? {
+    for ddl in statements(removal) {
+        if remaining(c, ddl).await? {
             statement(c, ddl.to_owned()).await?;
         }
     }
+    Ok(())
+}
+
+/// Commit a forward migration's data together with its history row.
+async fn record(c: &mut MySqlConnection, migration: &Migration, data: &str) -> Result<(), Error> {
     let mut tx = c.begin().await.map_err(storage_error)?;
     sqlx::raw_sql(sqlx::AssertSqlSafe(data.to_owned()))
         .execute(&mut *tx)
@@ -130,43 +152,75 @@ async fn present(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
     if ddl.starts_with("CREATE OR REPLACE VIEW ") {
         return Ok(false);
     }
-    let word = |text: &str| {
-        text.split_whitespace()
-            .next()
-            .map(|name| name.trim_matches('`').to_owned())
-    };
-    let (query, binds): (&str, Vec<String>) = if let Some(rest) = ddl.strip_prefix("CREATE TABLE ")
-    {
-        (
-            "SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?)",
-            vec![word(rest).ok_or(Error::UnsupportedSchema)?],
-        )
-    } else if let Some((table, column)) = ddl
+    if let Some(table) = ddl.strip_prefix("CREATE TABLE ") {
+        return exists(c, TABLE, &[name(table)?]).await;
+    }
+    if let Some((table, column)) = ddl
         .strip_prefix("ALTER TABLE ")
         .and_then(|rest| rest.split_once(" ADD COLUMN "))
     {
-        (
-            "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?)",
-            vec![
-                word(table).ok_or(Error::UnsupportedSchema)?,
-                word(column).ok_or(Error::UnsupportedSchema)?,
-            ],
-        )
-    } else if let Some((index, table)) = ddl
+        return exists(c, COLUMN, &[name(table)?, name(column)?]).await;
+    }
+    if let Some((index, table)) = ddl
         .strip_prefix("CREATE INDEX ")
         .or_else(|| ddl.strip_prefix("CREATE UNIQUE INDEX "))
         .and_then(|rest| rest.split_once(" ON "))
     {
-        (
-            "SELECT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?)",
-            vec![
-                word(table).ok_or(Error::UnsupportedSchema)?,
-                word(index).ok_or(Error::UnsupportedSchema)?,
-            ],
-        )
-    } else {
-        return Err(Error::UnsupportedSchema);
-    };
+        return exists(c, INDEX, &[name(table)?, name(index)?]).await;
+    }
+    Err(Error::UnsupportedSchema)
+}
+
+/// Whether any part of the object a removal statement drops still exists. A statement
+/// dropping several columns is atomic, so finding only some of them is rejected.
+async fn remaining(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
+    if let Some(table) = ddl.strip_prefix("DROP TABLE ") {
+        return exists(c, TABLE, &[name(table)?]).await;
+    }
+    if let Some((index, table)) = ddl
+        .strip_prefix("DROP INDEX ")
+        .and_then(|rest| rest.split_once(" ON "))
+    {
+        return exists(c, INDEX, &[name(table)?, name(index)?]).await;
+    }
+    let (table, columns) = ddl
+        .strip_prefix("ALTER TABLE ")
+        .and_then(|rest| rest.split_once(' '))
+        .ok_or(Error::UnsupportedSchema)?;
+    let table = name(table)?;
+    let mut found = Vec::new();
+    for clause in columns.split(',') {
+        let column = clause
+            .trim()
+            .strip_prefix("DROP COLUMN ")
+            .ok_or(Error::UnsupportedSchema)?;
+        found.push(exists(c, COLUMN, &[table.clone(), name(column)?]).await?);
+    }
+    match (found.iter().all(|f| *f), found.iter().any(|f| *f)) {
+        (true, _) => Ok(true),
+        (false, false) => Ok(false),
+        (false, true) => Err(Error::UnsupportedSchema),
+    }
+}
+
+const TABLE: &str = "SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?)";
+const COLUMN: &str = "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?)";
+const INDEX: &str = "SELECT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?)";
+
+/// The object name a DDL fragment starts with.
+fn name(text: &str) -> Result<String, Error> {
+    text.split_whitespace()
+        .next()
+        .map(|name| name.trim_matches('`').to_owned())
+        .ok_or(Error::UnsupportedSchema)
+}
+
+/// Whether the catalog `query` finds the object named by `binds`.
+async fn exists(
+    c: &mut MySqlConnection,
+    query: &'static str,
+    binds: &[String],
+) -> Result<bool, Error> {
     let mut query = sqlx::query_scalar::<_, bool>(query);
     for bind in binds {
         query = query.bind(bind);
@@ -174,17 +228,32 @@ async fn present(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
     query.fetch_one(c).await.map_err(storage_error)
 }
 
+/// Table names a forward migration section creates or drops.
+fn named<'a>(section: &'a str, prefix: &'a str) -> impl Iterator<Item = String> + 'a {
+    section
+        .lines()
+        .filter_map(move |line| line.strip_prefix(prefix))
+        .filter_map(|line| line.split([' ', ';']).next())
+        .map(|name| name.trim_matches('`').to_owned())
+}
+
 /// Tables created by forward migrations; Gophish conversion stages only the baseline.
 fn forward_tables() -> impl Iterator<Item = String> {
     FORWARD.into_iter().flat_map(|(_, _, sql)| {
-        let schema = sql.split_once(DATA).map_or(sql, |(schema, _)| schema);
-        schema
-            .lines()
-            .filter_map(|line| line.strip_prefix("CREATE TABLE "))
-            .filter_map(|line| line.split_whitespace().next())
-            .map(|name| name.trim_matches('`').to_owned())
-            .collect::<Vec<_>>()
+        let schema = sections(sql).map_or(sql, |(schema, _, _)| schema);
+        named(schema, "CREATE TABLE ").collect::<Vec<_>>()
     })
+}
+
+/// Tables forward migrations remove once their data has moved.
+fn removed_tables() -> BTreeSet<String> {
+    FORWARD
+        .into_iter()
+        .flat_map(|(_, _, sql)| {
+            let removal = sections(sql).map_or("", |(_, _, removal)| removal);
+            named(removal, "DROP TABLE ").collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 pub(in crate::database::mysql) fn tables() -> BTreeSet<String> {
@@ -276,10 +345,14 @@ async fn resume(c: &mut MySqlConnection, _config: &MySqlConfig) -> Result<(), Er
     let zone: String = row.try_get("timezone").map_err(storage_error)?;
     let expected = tables();
     let actual = names(c).await?;
+    // Forward migrations may already have removed baseline tables of a published conversion.
+    let removed = removed_tables();
     let published = source
         .iter()
         .all(|name| actual.contains(&format!("{ORIGINAL}{name}")))
-        && expected.is_subset(&actual)
+        && expected
+            .iter()
+            .all(|name| removed.contains(name) || actual.contains(name))
         && !actual.iter().any(|name| name.starts_with(STAGE));
     if !published {
         if !matches!(phase.as_str(), "preparing" | "copied")
@@ -434,9 +507,11 @@ pub(in crate::database::mysql) async fn statement(
 }
 
 fn current_tables() -> BTreeSet<String> {
+    let removed = removed_tables();
     tables()
         .into_iter()
         .chain(forward_tables())
+        .filter(|name| !removed.contains(name))
         .chain(["event_history".into(), "ruphish_domain_policy".into()])
         .collect()
 }

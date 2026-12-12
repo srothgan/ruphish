@@ -1,7 +1,8 @@
 -- Ruphish 0.2.0. Campaign participants separate reporting identity from recipients.
 -- MySQL commits each DDL statement implicitly. Startup applies each schema statement
 -- only if its object is absent, then runs the data section and records this version in
--- one transaction, so an interrupted upgrade resumes safely.
+-- one transaction, then removes each superseded object still present, so an interrupted
+-- upgrade resumes safely.
 
 ALTER TABLE ruphish_campaign_policy ADD COLUMN reporting_mode VARCHAR(16) NOT NULL DEFAULT 'identified' CHECK (reporting_mode IN ('identified', 'pseudonymous'));
 
@@ -120,3 +121,14 @@ SELECT r.id, r.campaign_id,
   COALESCE(CASE WHEN r.send_date REGEXP '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[T ]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]' THEN TIMESTAMPDIFF(SECOND, '1970-01-01 00:00:00', STR_TO_DATE(REPLACE(LEFT(r.send_date, 19), 'T', ' '), '%Y-%m-%d %H:%i:%s')) END, -62135596800)
 FROM results r
 WHERE r.campaign_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ruphish_delivery d WHERE d.result_id = r.id);
+
+-- Removal
+-- Participants, events and deliveries are now the only identity, engagement and delivery
+-- authorities, so the copies they replace are removed with their indexes. Startup drops
+-- each one still present after the data is recorded, so an interrupted removal resumes.
+DROP INDEX events_create_key ON events;
+DROP INDEX events_recipient_identity ON events;
+DROP INDEX events_1 ON events;
+ALTER TABLE events DROP COLUMN email, DROP COLUMN recipient_id;
+ALTER TABLE results DROP COLUMN status, DROP COLUMN reported, DROP COLUMN send_date, DROP COLUMN modified_date, DROP COLUMN ip, DROP COLUMN latitude, DROP COLUMN longitude;
+DROP TABLE ruphish_event_receipts;

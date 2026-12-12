@@ -4,19 +4,18 @@ use ruphish_application::{auth::Identity, event_edit::*, reporting::Filter, reso
 use ruphish_domain::events::Kind;
 pub const OWNER: Identity = Identity { id: 1, epoch: 0 };
 pub const NOW: i64 = 1_790_000_000;
-/// Follow with the provider's `seeded_audience` statement to allocate participants.
+/// Audience of the event-edit fixtures; follow with the provider's `seeded_audience`
+/// statement to allocate participants, then with `OBSERVATIONS`.
 pub const SEED: &str = r#"
 INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) VALUES(1,'event-owner','event-owner-key',1,FALSE,FALSE),(2,'event-other','event-other-key',2,FALSE,FALSE);
 INSERT INTO ruphish_auth_state VALUES(1,0),(2,0);
 INSERT INTO campaigns(id,user_id,name,status,launch_date,completed_date) VALUES(10,1,'Event edits','Completed','2026-01-01T00:00:00Z','2026-09-01T00:00:00Z'),(20,2,'Other','Completed','2026-01-01T00:00:00Z','2026-09-01T00:00:00Z');
-INSERT INTO results(id,campaign_id,user_id,r_id,email,status,reported) VALUES(11,10,1,'event-recipient','alice@example.test','Email Sent',FALSE),(12,10,1,'event-second','second@example.test','Email Sent',FALSE),(21,20,2,'other-recipient','bob@example.test','Email Sent',FALSE);
+INSERT INTO results(id,campaign_id,user_id,r_id,email) VALUES(11,10,1,'event-recipient','alice@example.test'),(12,10,1,'event-second','second@example.test'),(21,20,2,'other-recipient','bob@example.test');
 INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) VALUES(11,10,'accepted',1767225600);
-INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES
-(101,10,11,'alice@example.test','2026-06-01T00:00:00Z','link_clicked','{}','public'),
-(102,10,11,'alice@example.test','2026-06-01T00:00:01Z','link_clicked','{}','public'),
-(103,10,11,'alice@example.test','2026-06-01T00:00:02Z','link_clicked','{}','public'),
-(104,10,11,'alice@example.test','2026-06-01T00:01:00Z','link_clicked','{}','public'),
-(105,10,11,'alice@example.test','2026-06-01T00:03:00Z','link_clicked','{}','public');
+"#;
+/// The first recipient's recorded clicks.
+pub const OBSERVATIONS: &str = r#"
+INSERT INTO events(id,campaign_id,participant_id,time,kind,metadata,source) SELECT v.id,10,l.participant_id,v.time,'link_clicked','{}','public' FROM (SELECT 101 AS id,'2026-06-01T00:00:00Z' AS time UNION ALL SELECT 102,'2026-06-01T00:00:01Z' UNION ALL SELECT 103,'2026-06-01T00:00:02Z' UNION ALL SELECT 104,'2026-06-01T00:01:00Z' UNION ALL SELECT 105,'2026-06-01T00:03:00Z') v JOIN ruphish_participant_recipients l ON l.result_id=11;
 "#;
 pub fn change(
     key: &str,
