@@ -19,6 +19,25 @@ The contracts crate is the executable wire authority. The HTTP documentation des
 
 Decode JSON object requests through `ruphish_contracts::common::decode_request`, supplying the route family's byte limit. Use the same constant for `DefaultBodyLimit` so HTTP reception and contract decoding enforce one budget. The decoder checks byte length and object shape before Serde validates the requested type. Application and domain validation enforce field values and permissions.
 
+### Review JSON deserialization alerts
+
+Keep body limits on the HTTP extractor so oversized requests are rejected before the full body is buffered. `DefaultBodyLimit` applies to the `Bytes` extractors used by the management handlers; the public submission handler uses `to_bytes` with its explicit limit. The shared decoder checks the same budget before parsing and requires a top-level object. Retain serde_json's default recursion limit. Decode into the endpoint's concrete request type, then apply application/domain validation before effects. Resource writes select their request type from the endpoint's resource kind, not from an attacker-supplied type name. Unknown-field handling remains part of each request contract; do not silently change it to satisfy a scanner.
+
+The current request budgets are owned by the route modules:
+
+| Request family | Byte budget |
+| --- | --- |
+| Resource operations, including content imports | 32 MiB |
+| Campaigns and campaign drafts | 1 MiB |
+| Integrations | 16 KiB |
+| Domains and settings | 8 KiB |
+| Event edits | 4 KiB |
+| Public submissions | 512 bytes |
+
+CodeQL's `rust/unsafe-deserialization` rule in CLI 2.27.6 does not model size validation as a data-flow barrier. Its [upstream regression tests](https://github.com/github/codeql/blob/codeql-cli/v2.27.6/rust/ql/test/query-tests/security/CWE-502/main.rs) explicitly mark both the size-checked example and the recommended good example as spurious alerts. Consequently, a finding at the shared `serde_json::from_slice` call can persist despite these controls. Keep the query enabled and the normal parser API. Review the actual callers, extraction limits, request types, and downstream validation before dismissing an individual finding as a false positive; record that evidence and the upstream limitation in the dismissal. Reassess the conclusion when those boundaries or the rule change. A shared decoder is not blanket evidence that every future caller is safe.
+
+The decoder's tests cover exact byte budgets, UTF-8 byte lengths, object shape, and invalid field structures. The process test `resource_process::json_requests_reject_positional_group_writes_and_oversized_event_bodies` checks HTTP rejection, preservation of saved data after invalid writes, and the event-body limit. Extend the relevant boundary tests when changing these guarantees.
+
 ## Preserve authorization and concurrency
 
 Role permissions govern shared resources. Authenticate the caller, enforce the operation's permission, and recheck authorization and the revision inside the write transaction. Do not reinterpret creator attribution as private access scope. See [permissions](../../administration/team-administration/shared-access-and-permissions.md).
