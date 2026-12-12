@@ -205,7 +205,7 @@ export function exportResponse(value, query) {
       r.id,
       r.email,
       r.name,
-      r.delivery ?? 'historical',
+      r.delivery,
       ...countValues(r.counts),
       r.first_name ?? '',
       r.last_name ?? '',

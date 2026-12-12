@@ -57,22 +57,29 @@ fn filter() -> Filter {
 }
 
 #[tokio::test]
-async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_pages() {
+async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_pages() {
     let (_directory, database) = fixture().await;
     let pool = database.inspection_pool();
-    let campaign: i64 = sqlx::query_scalar("SELECT id FROM campaigns ORDER BY id LIMIT 1")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    for (id, email, first, last, position, sent, modified) in [
+    let (campaign, created): (i64, String) =
+        sqlx::query_as("SELECT id,created_date FROM campaigns ORDER BY id LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let created = ruphish_application::datetime::utc_seconds(
+        ruphish_application::datetime::parse_stored(&created)
+            .unwrap()
+            .as_second(),
+    )
+    .unwrap();
+    for (id, email, first, last, position, status, sent) in [
         (
             9001,
             "export-a@example.test",
             "Élise, \"E\"",
             "Müller",
             "=1+1",
+            "Email Sent",
             Some("2026-10-19 14:00:00.123456789+02:00"),
-            Some("2026-10-20T01:00:00-03:00"),
         ),
         (
             9002,
@@ -80,8 +87,8 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
             "",
             "",
             "",
+            "Scheduled",
             Some("0001-01-01T00:00:00Z"),
-            None,
         ),
         (
             9003,
@@ -89,15 +96,20 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
             "",
             "",
             "Analyst",
-            None,
+            "Error",
             Some("invalid legacy date"),
         ),
     ] {
-        sqlx::query("INSERT INTO results(id,campaign_id,user_id,r_id,email,first_name,last_name,position,send_date,modified_date,status,reported) VALUES(?,?,1,?,?,?,?,?,?,?,'Scheduled',0)")
+        sqlx::query("INSERT INTO results(id,campaign_id,user_id,r_id,email,first_name,last_name,position,send_date,status,reported) VALUES(?,?,1,?,?,?,?,?,?,?,0)")
             .bind(id).bind(campaign).bind(format!("export-{id}")).bind(email)
-            .bind(first).bind(last).bind(position).bind(sent).bind(modified)
+            .bind(first).bind(last).bind(position).bind(sent).bind(status)
             .execute(&pool).await.unwrap();
     }
+    sqlx::query("INSERT INTO events(campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(?,9001,'export-a@example.test','2026-10-20T01:00:00-03:00','email_opened','{}','public')")
+        .bind(campaign)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::raw_sql(seeded_audience::SQLITE)
         .execute(&pool)
         .await
@@ -116,8 +128,9 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
     assert_eq!(page.recipients.len(), 1);
     assert_eq!(page.recipients[0].id, 9002);
     assert_eq!(
-        page.recipients[0].delivery, None,
-        "no native queue record is not an ambiguous SMTP outcome"
+        page.recipients[0].delivery,
+        ruphish_domain::campaign::DeliveryState::Cancelled,
+        "unsent imported work without a queue record is cancelled, not an uncertain outcome"
     );
     let download = reports
         .export(caller(), campaign, selected(), "csv", "recipients")
@@ -135,32 +148,37 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
         &rows[row][headers.iter().position(|name| name == column).unwrap()]
     };
     assert_eq!(cell(0, "Recipient ID"), "9001");
-    assert_eq!(cell(0, "Delivery"), "historical");
+    assert_eq!(cell(0, "Delivery"), "accepted");
     assert_eq!(cell(0, "First Name"), "Élise, \"E\"");
     assert_eq!(cell(0, "Last Name"), "Müller");
     assert_eq!(cell(0, "Position"), "'=1+1");
-    assert_eq!(cell(0, "Send Date (UTC)"), "2026-10-19T12:00:00.123456789Z");
-    assert_eq!(cell(0, "Modified Date (UTC)"), "2026-10-20T04:00:00Z");
+    assert_eq!(cell(0, "Send Date (UTC)"), "2026-10-19T12:00:00Z");
+    assert_eq!(
+        cell(0, "Modified Date (UTC)"),
+        "2026-10-20T04:00:00Z",
+        "the latest recipient event is the modification time"
+    );
     assert_eq!(
         cell(0, "Accepted events"),
         "0",
-        "a stored send date is not delivery evidence"
+        "an imported acceptance is not an acceptance event"
     );
-    for column in [
-        "First Name",
-        "Last Name",
-        "Position",
-        "Send Date (UTC)",
-        "Modified Date (UTC)",
-    ] {
+    for column in ["First Name", "Last Name", "Position", "Send Date (UTC)"] {
         assert_eq!(cell(1, column), "");
     }
-    assert_eq!(cell(2, "Send Date (UTC)"), "");
+    assert_eq!(cell(2, "Delivery"), "failed");
     assert_eq!(
-        cell(2, "Modified Date (UTC)"),
+        cell(2, "Send Date (UTC)"),
         "",
         "invalid historical dates are not fabricated"
     );
+    for row in [1, 2] {
+        assert_eq!(
+            cell(row, "Modified Date (UTC)"),
+            created,
+            "a recipient without events was last changed at campaign creation"
+        );
+    }
     let excel = reports
         .export(caller(), campaign, selected(), "xlsx", "recipients")
         .await
@@ -176,7 +194,7 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
         ("J2", "Élise, \"E\""),
         ("K2", "Müller"),
         ("L2", "=1+1"),
-        ("M2", "2026-10-19T12:00:00.123456789Z"),
+        ("M2", "2026-10-19T12:00:00Z"),
         ("N2", "2026-10-20T04:00:00Z"),
         ("L4", "Analyst"),
     ] {

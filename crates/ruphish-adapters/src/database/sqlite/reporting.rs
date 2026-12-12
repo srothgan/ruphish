@@ -20,7 +20,7 @@ fn storage(error: sqlx::Error) -> Error {
 // eligible event kinds for that selection. Without an event filter, preserve
 // unattributed history and recipients without observations.
 const CTE: &str = r#"WITH audience AS (
- SELECT r.*,d.state AS delivery FROM results r LEFT JOIN ruphish_delivery d ON d.result_id=r.id
+ SELECT r.*,d.state AS delivery,d.due FROM results r LEFT JOIN ruphish_delivery d ON d.result_id=r.id
  WHERE r.campaign_id=?1 AND (?4 IS NULL OR r.id=?4) AND (?6='' OR instr(lower(r.email||' '||COALESCE(r.first_name,'')||' '||COALESCE(r.last_name,'')),lower(?6))>0)
  AND (?8='[]' OR r.id IN (SELECT value FROM json_each(?8)))
 ), eligible AS (
@@ -44,7 +44,7 @@ impl Snapshots for Reports {
         f.validate()?;
         let mut tx = self.pool.begin().await.map_err(storage)?;
         crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
-        let campaign = sqlx::query("SELECT name,status,COALESCE((SELECT track_opens FROM ruphish_campaign_policy WHERE campaign_id=campaigns.id),1) AS track_opens FROM campaigns WHERE id=? ")
+        let campaign = sqlx::query("SELECT name,status,created_date,COALESCE((SELECT track_opens FROM ruphish_campaign_policy WHERE campaign_id=campaigns.id),1) AS track_opens FROM campaigns WHERE id=? ")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
@@ -205,11 +205,11 @@ impl Snapshots for Reports {
         }
         let recipient_order = crate::reporting::recipient_order(f, "sqlite");
         let rows=query!(format!(r#"
-                SELECT * FROM (
+                SELECT recipient_rows.*,(SELECT max(unixepoch(h.time)) FROM event_history h WHERE h.recipient_id=recipient_rows.id) AS latest FROM (
                 SELECT a.id,a.email,COALESCE(a.first_name,'')||' '||COALESCE(a.last_name,'') AS name,
                     a.delivery,
                     COALESCE(a.first_name,'') AS first_name,COALESCE(a.last_name,'') AS last_name,
-                    COALESCE(a.position,'') AS position,a.send_date,a.modified_date,
+                    COALESCE(a.position,'') AS position,a.due,
                     sum(CASE WHEN e.message='Email Sent' THEN 1 ELSE 0 END) AS accepted,
                     sum(CASE WHEN e.message='Email Opened' THEN 1 ELSE 0 END) AS opened,
                     sum(CASE WHEN e.message='Clicked Link' THEN 1 ELSE 0 END) AS clicked,
@@ -220,6 +220,14 @@ impl Snapshots for Reports {
                 GROUP BY a.id
                 ) recipient_rows ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
             "#)).fetch_all(&mut *tx).await.map_err(storage)?;
+        let created = ruphish_application::datetime::parse_stored(
+            &campaign
+                .try_get::<Option<String>, _>("created_date")
+                .map_err(storage)?
+                .unwrap_or_default(),
+        )
+        .ok()
+        .map(|time| time.as_second());
         let mut recipients = Vec::with_capacity(rows.len());
         for r in rows {
             recipients.push(Recipient {
@@ -230,19 +238,19 @@ impl Snapshots for Reports {
                     .map_err(storage)?
                     .trim()
                     .into(),
-                delivery: r
-                    .try_get::<Option<String>, _>("delivery")
-                    .map_err(storage)?
-                    .map(|state| {
-                        ruphish_domain::campaign::DeliveryState::from_stored(&state)
-                            .ok_or(Error::Internal)
-                    })
-                    .transpose()?,
+                // Every recipient has a delivery; a missing row is corrupt state.
+                delivery: ruphish_domain::campaign::DeliveryState::from_stored(
+                    &r.try_get::<String, _>("delivery").map_err(storage)?,
+                )
+                .ok_or(Error::Internal)?,
                 first_name: r.try_get("first_name").map_err(storage)?,
                 last_name: r.try_get("last_name").map_err(storage)?,
                 position: r.try_get("position").map_err(storage)?,
-                send_date: r.try_get("send_date").map_err(storage)?,
-                modified_date: r.try_get("modified_date").map_err(storage)?,
+                send_date: r.try_get("due").map_err(storage)?,
+                modified_date: ruphish_domain::campaign::recipient_modified(
+                    r.try_get("latest").map_err(storage)?,
+                    created,
+                ),
                 counts: [
                     r.try_get("accepted").map_err(storage)?,
                     r.try_get("opened").map_err(storage)?,

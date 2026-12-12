@@ -159,14 +159,22 @@ async fn sqlite_legacy_queue_faults_are_isolated_and_recoverable() {
                 .await
                 .unwrap();
             assert_eq!(retained, expected, "{name}: preserve unresolved input");
-            let deliveries: Vec<i64> =
-                sqlx::query_scalar("SELECT result_id FROM ruphish_delivery ORDER BY result_id")
-                    .fetch_all(&mut inspect)
-                    .await
-                    .unwrap();
+            // The quarantined recipient's unsent work is cancelled, never queued.
+            let deliveries: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT result_id,state FROM ruphish_delivery WHERE result_id BETWEEN 106 AND 110 ORDER BY result_id",
+            )
+            .fetch_all(&mut inspect)
+            .await
+            .unwrap();
             assert_eq!(
                 deliveries,
-                [107, 108, 109, 110],
+                [
+                    (106, "cancelled".into()),
+                    (107, "unknown".into()),
+                    (108, "cancelled".into()),
+                    (109, "ready".into()),
+                    (110, "blocked".into()),
+                ],
                 "{name}: never queue the ambiguous recipient"
             );
             inspect.close().await.unwrap();
@@ -202,14 +210,22 @@ async fn mysql_legacy_queue_faults_are_isolated_and_recoverable() {
                 .await
                 .unwrap();
             assert_eq!(retained, expected, "{name}: preserve unresolved input");
-            let deliveries: Vec<i64> =
-                sqlx::query_scalar("SELECT result_id FROM ruphish_delivery ORDER BY result_id")
-                    .fetch_all(&mut inspect)
-                    .await
-                    .unwrap();
+            // The quarantined recipient's unsent work is cancelled, never queued.
+            let deliveries: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT result_id,state FROM ruphish_delivery WHERE result_id BETWEEN 106 AND 110 ORDER BY result_id",
+            )
+            .fetch_all(&mut inspect)
+            .await
+            .unwrap();
             assert_eq!(
                 deliveries,
-                [107, 108, 109, 110],
+                [
+                    (106, "cancelled".into()),
+                    (107, "unknown".into()),
+                    (108, "cancelled".into()),
+                    (109, "ready".into()),
+                    (110, "blocked".into()),
+                ],
                 "{name}: never queue the ambiguous recipient"
             );
             db.close().await;
@@ -2455,18 +2471,25 @@ async fn mysql_upgrades_every_legacy_version_preserving_identity_and_recoverable
         let campaign = db.campaigns().get(user.identity, 13).await.unwrap();
         assert_eq!(campaign.events[0].id, 51);
         assert_eq!(campaign.results[0].rid, "legacy-rid");
+        let progress = &campaign.progress(ruphish_application::datetime::now().as_second())
+            [&campaign.results[0].id];
         assert_eq!(
-            campaign.results[0].status, "Submitted Data",
+            progress.status, "Submitted Data",
             "submission takes precedence over a click at {version}"
         );
         assert_eq!(
-            campaign.results[0].modified_date,
-            if version < 20170828220440 {
-                "2020-01-02T00:00:00Z"
-            } else {
-                "2020-01-02T02:00:00Z"
-            },
-            "derived/preserved modification time at {version}"
+            progress
+                .modified_date
+                .map(|seconds| ruphish_application::datetime::utc_seconds(seconds).unwrap()),
+            Some(
+                if version < 20170828220440 {
+                    "2020-01-02T00:00:00Z"
+                } else {
+                    "2020-01-02T02:00:00Z"
+                }
+                .into()
+            ),
+            "the latest imported event is the modification time at {version}"
         );
         assert!(campaign.events[0].details.is_empty());
         assert!(campaign.results[0].ip.is_empty());
@@ -3015,7 +3038,15 @@ async fn mysql_legacy_queue_quarantines_ambiguity_and_retains_service_configurat
         .await
         .unwrap();
     let deliveries = db.campaigns().deliveries(actor, 13, 0, 50).await.unwrap();
-    assert_eq!(deliveries.items.len(), 2);
+    assert_eq!(deliveries.items.len(), 4);
+    // The quarantined duplicate recipients keep cancelled unsent work, never a queue entry.
+    assert_eq!(
+        deliveries.items[2..]
+            .iter()
+            .map(|d| (d.id, d.state.as_str()))
+            .collect::<Vec<_>>(),
+        [(43, "cancelled"), (44, "cancelled")]
+    );
     assert_eq!(
         (
             deliveries.items[0].state.as_str(),

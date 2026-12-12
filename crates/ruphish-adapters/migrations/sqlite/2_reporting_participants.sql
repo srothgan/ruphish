@@ -84,3 +84,18 @@ INSERT INTO ruphish_legacy_event_attributions (event_id, email)
 SELECT id, email
 FROM events
 WHERE participant_id IS NULL AND email <> '';
+
+-- Every recipient's delivery state is owned by ruphish_delivery. A recipient imported without
+-- queued work receives the outcome its stored status records: accepted once sent or engaged,
+-- failed after an error, and otherwise cancelled unsent work. Its due time is the stored send
+-- date, or Go zero time when none is valid.
+INSERT INTO ruphish_delivery (result_id, campaign_id, state, due)
+SELECT r.id, r.campaign_id,
+  CASE
+    WHEN r.status IN ('Email Sent', 'Email Opened', 'Clicked Link', 'Submitted Data') THEN 'accepted'
+    WHEN r.status = 'Error' THEN 'failed'
+    ELSE 'cancelled'
+  END,
+  COALESCE(unixepoch(r.send_date), -62135596800)
+FROM results r
+WHERE r.campaign_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ruphish_delivery d WHERE d.result_id = r.id);

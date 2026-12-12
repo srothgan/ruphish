@@ -110,12 +110,13 @@ pub struct Recipient {
     pub last_name: String,
     /// Original position from the campaign audience.
     pub position: String,
-    /// Stored legacy send date: scheduled, retry or accepted time, not inferred delivery.
-    pub send_date: Option<String>,
-    /// Stored result modification time, independent of the selected event window.
-    pub modified_date: Option<String>,
+    /// Delivery due time in UTC seconds: scheduled, next retry, or last outcome.
+    pub send_date: i64,
+    /// Latest recorded recipient event in UTC seconds, or the campaign creation time;
+    /// independent of the selected event window.
+    pub modified_date: Option<i64>,
     /// Current transport outcome, not inferred from engagement.
-    pub delivery: Option<DeliveryState>,
+    pub delivery: DeliveryState,
     /// Counts in the selected window: accepted, opened, clicked, submitted, reported.
     pub counts: [i64; 5],
 }

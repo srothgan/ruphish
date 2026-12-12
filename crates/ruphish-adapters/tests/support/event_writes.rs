@@ -56,6 +56,26 @@ pub(super) async fn exercise(
     assert_eq!(created.reporting, Mode::Identified);
     let recipient = &created.results[0];
     let address = recipient.recipient.email.clone();
+    // Status and dates are derived from the delivery and the recipient's events at each step.
+    let (campaign_id, recipient_id) = (created.id, recipient.id);
+    let progress = |at: i64| {
+        let campaigns = &campaigns;
+        async move {
+            let read = campaigns.get(actor, campaign_id).await.unwrap();
+            let p = &read.progress(at)[&recipient_id];
+            (p.status, p.send_date, p.modified_date)
+        }
+    };
+    assert_eq!(created.progress(now - 1)[&recipient.id].status, "Scheduled");
+    assert_eq!(
+        created.progress(now)[&recipient.id].modified_date,
+        Some(
+            ruphish_application::datetime::parse_stored(&created.created)
+                .unwrap()
+                .as_second()
+        ),
+        "a recipient without events was last changed at campaign creation"
+    );
 
     let permanent = campaigns.claim(now).await.unwrap().unwrap();
     assert_eq!(permanent.campaign_id, created.id);
@@ -72,6 +92,7 @@ pub(super) async fn exercise(
         )
         .await
         .unwrap();
+    assert_eq!(progress(now).await, ("Error", now, Some(now)));
     let failed = campaigns
         .deliveries(actor, created.id, 0, 50)
         .await
@@ -87,6 +108,7 @@ pub(super) async fn exercise(
         )
         .await
         .unwrap();
+    assert_eq!(progress(now + 1).await, ("Sending", now + 1, Some(now + 1)));
     let lost = campaigns.claim(now + 1).await.unwrap().unwrap();
     assert_eq!(lost.campaign_id, created.id);
     assert!(campaigns.arm(&lost, now + 1).await.unwrap());
@@ -99,6 +121,11 @@ pub(super) async fn exercise(
         .await
         .unwrap();
     assert_eq!(uncertain.items[0].state.as_str(), "unknown");
+    assert_eq!(
+        progress(now + 1202).await,
+        ("Error", now + 1, Some(now + 1202)),
+        "an uncertain outcome keeps its due time and is recorded when the lease expires"
+    );
     campaigns
         .resolve(
             actor,
@@ -110,6 +137,10 @@ pub(super) async fn exercise(
         )
         .await
         .unwrap();
+    assert_eq!(
+        progress(now + 1203).await,
+        ("Email Sent", now + 1203, Some(now + 1203))
+    );
 
     let desktop = Info {
         browser: Browser::Firefox,
@@ -282,7 +313,8 @@ pub(super) async fn exercise(
 
     // Events are the only engagement authority: removing the report event removes the
     // report everywhere, although the participant's report also set the stored result flag.
-    let reported = |campaign: &campaign::Campaign| campaign.evidence()[&recipient.id].reported;
+    let reported =
+        |campaign: &campaign::Campaign| campaign.progress(now)[&recipient.id].evidence.reported;
     assert!(reported(&saved));
     let report = saved
         .events
@@ -307,7 +339,12 @@ pub(super) async fn exercise(
         .unwrap();
     let retracted = campaigns.get(actor, created.id).await.unwrap();
     assert!(!reported(&retracted));
-    assert_eq!(retracted.progression()[4], 0);
+    assert_eq!(
+        retracted.progress(now + 1206)[&recipient.id].status,
+        "Submitted Data",
+        "recorded engagement outranks the accepted delivery"
+    );
+    assert_eq!(campaign::progression(&retracted.progress(now + 1206))[4], 0);
     let analysis = db
         .reporting()
         .analysis(

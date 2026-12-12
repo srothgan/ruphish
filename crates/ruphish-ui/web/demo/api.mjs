@@ -170,7 +170,7 @@ export function analysis(campaign, query, now, paginate = true) {
       position: r.position,
       send_date: r.send_date,
       modified_date: r.modified_date,
-      delivery: r.state ?? null,
+      delivery: r.state,
       counts: counts(eventMap.get(r.id) ?? []),
     }));
   const rows = recipientOrder(unorderedRows, query);

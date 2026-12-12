@@ -194,7 +194,7 @@ Example response:
 | `id` | `integer` | Recipient identity. |
 | `email` | `string` | Administrator-supplied address. |
 | `name` | `string` | Administrator-supplied name. |
-| `delivery` | `DeliveryState or null` | Transport outcome, or null when no native delivery record exists. |
+| `delivery` | `DeliveryState` | Current transport outcome. Every recipient has one; imported recipients without queued work carry the outcome their Gophish status recorded. |
 | `counts` | `Counts` | Observed event counts. |
 
 | Attribute | Type | Contract |

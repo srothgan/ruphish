@@ -618,13 +618,13 @@ async fn workflow_sorting(db: &Database) {
     }
 }
 
-// Native transport absence must be distinct from an ambiguous submitted attempt.
-const MISSING_TRANSPORT: &str = "DELETE FROM ruphish_delivery WHERE result_id=9002; UPDATE ruphish_delivery SET state='unknown' WHERE result_id=9005;";
-async fn historical_transport(db: &Database) {
+// Cancelled unsent work must stay distinct from an ambiguous submitted attempt.
+const UNKNOWN_TRANSPORT: &str = "UPDATE ruphish_delivery SET state='unknown' WHERE result_id=9005;";
+async fn delivery_states(db: &Database) {
     let actor = db.accounts().by_name("admin").await.unwrap().identity;
     for (order, expected) in [
-        (SortDirection::Asc, vec![9002, 9001, 9003, 9004, 9005]),
-        (SortDirection::Desc, vec![9005, 9004, 9001, 9003, 9002]),
+        (SortDirection::Asc, vec![9001, 9003, 9004, 9002, 9005]),
+        (SortDirection::Desc, vec![9005, 9002, 9004, 9001, 9003]),
     ] {
         let snapshot = db
             .reporting()
@@ -652,10 +652,10 @@ async fn historical_transport(db: &Database) {
             snapshot
                 .recipients
                 .iter()
-                .find(|row| row.id == 9002)
+                .find(|row| row.id == 9004)
                 .unwrap()
                 .delivery,
-            None
+            ruphish_domain::campaign::DeliveryState::Cancelled
         );
         assert_eq!(
             snapshot
@@ -664,7 +664,7 @@ async fn historical_transport(db: &Database) {
                 .find(|row| row.id == 9005)
                 .unwrap()
                 .delivery,
-            Some(ruphish_domain::campaign::DeliveryState::Unknown)
+            ruphish_domain::campaign::DeliveryState::Unknown
         );
     }
 }
@@ -874,7 +874,7 @@ async fn sqlite_sorted_tables_cover_complete_sets_and_exports() {
         .await
         .unwrap();
     event_selection(&db).await;
-    sqlx::raw_sql(MISSING_TRANSPORT)
+    sqlx::raw_sql(UNKNOWN_TRANSPORT)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -882,7 +882,7 @@ async fn sqlite_sorted_tables_cover_complete_sets_and_exports() {
         .execute(&mut inspect)
         .await
         .unwrap();
-    historical_transport(&db).await;
+    delivery_states(&db).await;
     db.close().await;
 }
 #[tokio::test]
@@ -917,7 +917,7 @@ async fn mysql_sorted_tables_cover_complete_sets_and_exports() {
         .await
         .unwrap();
     event_selection(&db).await;
-    sqlx::raw_sql(MISSING_TRANSPORT)
+    sqlx::raw_sql(UNKNOWN_TRANSPORT)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -925,7 +925,7 @@ async fn mysql_sorted_tables_cover_complete_sets_and_exports() {
         .execute(&mut inspect)
         .await
         .unwrap();
-    historical_transport(&db).await;
+    delivery_states(&db).await;
     db.close().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "DROP DATABASE `{}`",
@@ -968,7 +968,7 @@ async fn postgres_sorted_tables_cover_complete_sets_and_exports() {
         .await
         .unwrap();
     event_selection(&db).await;
-    sqlx::raw_sql(MISSING_TRANSPORT)
+    sqlx::raw_sql(UNKNOWN_TRANSPORT)
         .execute(&mut inspect)
         .await
         .unwrap();
@@ -976,7 +976,7 @@ async fn postgres_sorted_tables_cover_complete_sets_and_exports() {
         .execute(&mut inspect)
         .await
         .unwrap();
-    historical_transport(&db).await;
+    delivery_states(&db).await;
     db.close().await;
     inspect.close().await.unwrap();
     postgres_cleanup(&mut admin, &config).await;

@@ -76,20 +76,18 @@ async fn slash(context: Context) -> Result<Response, Rejection> {
     )
         .into_response())
 }
-fn encode_result(
-    r: &app::RecipientResult,
-    evidence: &std::collections::HashMap<i64, ruphish_application::reporting::Observations>,
-) -> details::Recipient {
+fn encode_result(r: &app::RecipientResult, progress: &app::Progress) -> details::Recipient {
+    use crate::response::seconds_date;
     details::Recipient {
         id: r.rid.clone(),
         recipient: crate::resources::recipient(&r.recipient),
-        status: r.status.clone(),
+        status: progress.status.into(),
         ip: r.ip.clone(),
         latitude: r.latitude,
         longitude: r.longitude,
-        reported: evidence.get(&r.id).is_some_and(|e| e.reported),
-        send_date: date(&r.send_date),
-        modified_date: date(&r.modified_date),
+        reported: progress.evidence.reported,
+        send_date: seconds_date(progress.send_date),
+        modified_date: progress.modified_date.and_then(seconds_date),
     }
 }
 fn events(c: &app::Campaign) -> Vec<details::Event> {
@@ -128,7 +126,11 @@ fn metadata(c: &app::Campaign, lookup: &Lookup) -> details::Metadata {
         completed_date: date(&c.completed),
     }
 }
-fn encode_campaign(c: &app::Campaign, lookup: &Lookup) -> Result<details::Campaign, Rejection> {
+fn encode_campaign(
+    c: &app::Campaign,
+    lookup: &Lookup,
+    now: i64,
+) -> Result<details::Campaign, Rejection> {
     let (mut template, mut page, mut smtp) = (None, None, None);
     for r in &c.resources {
         let resource::Resource { metadata, content } = encode(r, lookup);
@@ -152,19 +154,25 @@ fn encode_campaign(c: &app::Campaign, lookup: &Lookup) -> Result<details::Campai
         page: page.ok_or_else(|| error(Error::Internal))?,
         smtp: smtp.ok_or_else(|| error(Error::Internal))?,
         results: {
-            let evidence = c.evidence();
+            let progress = c.progress(now);
             c.results
                 .iter()
-                .map(|r| encode_result(r, &evidence))
-                .collect()
+                .map(|r| {
+                    progress
+                        .get(&r.id)
+                        .map(|p| encode_result(r, p))
+                        .ok_or_else(|| error(Error::Internal))
+                })
+                .collect::<Result<_, _>>()?
         },
         timeline: events(c),
         groups: None,
     })
 }
-fn encode_summary(c: &app::Campaign, lookup: &Lookup) -> details::Summary {
-    let [sent, opened, clicked, submitted, reported] = c.progression();
-    let failed = c.results.iter().filter(|r| r.status == "Error").count();
+fn encode_summary(c: &app::Campaign, lookup: &Lookup, now: i64) -> details::Summary {
+    let progress = c.progress(now);
+    let [sent, opened, clicked, submitted, reported] = app::progression(&progress);
+    let failed = progress.values().filter(|p| p.status == "Error").count();
     details::Summary {
         metadata: metadata(c, lookup),
         stats: details::Counts {
@@ -392,14 +400,15 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
 async fn create(context: Context, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
     let input = decode(&context, &body)?;
+    let now = now();
     let campaign = context
         .campaigns()
-        .create(user.identity, input, now())
+        .create(user.identity, input, now)
         .await
         .map_err(launch_error)?;
     let lookup = Lookup::from_identities(campaign.identities);
     let campaign = campaign.record;
-    let mut value = encode_campaign(&campaign, &lookup)?;
+    let mut value = encode_campaign(&campaign, &lookup, now)?;
     value.timeline.clear();
     value.groups = Some(
         campaign
@@ -427,11 +436,12 @@ async fn list(context: Context) -> Result<Response, Rejection> {
         .await
         .map_err(error)?;
     let lookup = Lookup::load(&context, rows.iter().flat_map(attributions)).await?;
+    let now = now();
     let response = response(
         StatusCode::OK,
         &rows
             .iter()
-            .map(|v| encode_campaign(v, &lookup))
+            .map(|v| encode_campaign(v, &lookup, now))
             .collect::<Result<Vec<_>, _>>()?,
         None,
     )?;
@@ -456,7 +466,7 @@ async fn read(context: Context, Path(id): Path<i64>) -> Result<Response, Rejecti
         .await
         .map_err(error)?;
     let lookup = Lookup::load(&context, attributions(&c)).await?;
-    response(StatusCode::OK, &encode_campaign(&c, &lookup)?, None)
+    response(StatusCode::OK, &encode_campaign(&c, &lookup, now())?, None)
 }
 async fn context(context: Context, Path(id): Path<i64>) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
@@ -476,7 +486,7 @@ async fn summary(context: Context, Path(id): Path<i64>) -> Result<Response, Reje
         .await
         .map_err(error)?;
     let lookup = Lookup::load(&context, attributions(&c)).await?;
-    response(StatusCode::OK, &encode_summary(&c, &lookup), None)
+    response(StatusCode::OK, &encode_summary(&c, &lookup, now()), None)
 }
 async fn summaries(context: Context) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
@@ -486,11 +496,15 @@ async fn summaries(context: Context) -> Result<Response, Rejection> {
         .await
         .map_err(error)?;
     let lookup = Lookup::load(&context, rows.iter().map(|v| &v.attribution)).await?;
+    let now = now();
     response(
         StatusCode::OK,
         &details::Summaries {
             total: rows.len(),
-            campaigns: rows.iter().map(|v| encode_summary(v, &lookup)).collect(),
+            campaigns: rows
+                .iter()
+                .map(|v| encode_summary(v, &lookup, now))
+                .collect(),
         },
         None,
     )

@@ -43,7 +43,7 @@ pub enum Output {
     Empty,
     /// Public campaign transparency metadata.
     Transparency {
-        /// Saved send timestamp.
+        /// Delivery due time.
         send_date: String,
     },
     /// Submission accepted with an optional validated destination.
@@ -73,7 +73,7 @@ pub struct Snapshot {
     pub result_id: i64,
     /// Owning campaign identity.
     pub campaign_id: i64,
-    /// Saved send timestamp for transparency.
+    /// Delivery due time for transparency.
     pub send_date: String,
     /// Recipient-specific rendering input, present only when needed.
     pub rendering: Option<RenderInput>,

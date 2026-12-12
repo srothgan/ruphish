@@ -179,11 +179,15 @@ async fn load_aggregate(
     let frozen = snapshot(c, id).await?;
     let resources = vec![frozen.template(), frozen.page(), frozen.sender()];
     let mut results = Vec::new();
-    for r in sqlx::query("SELECT * FROM results WHERE campaign_id=? ORDER BY id")
-        .bind(id)
-        .fetch_all(&mut *c)
-        .await
-        .map_err(storage)?
+    for r in sqlx::query(
+        "SELECT r.id,r.r_id,r.email,r.first_name,r.last_name,r.position,d.state AS delivery,d.due \
+         FROM results r LEFT JOIN ruphish_delivery d ON d.result_id=r.id \
+         WHERE r.campaign_id=? ORDER BY r.id",
+    )
+    .bind(id)
+    .fetch_all(&mut *c)
+    .await
+    .map_err(storage)?
     {
         results.push(RecipientResult {
             id: r.try_get("id").map_err(storage)?,
@@ -194,12 +198,12 @@ async fn load_aggregate(
                 last_name: text(&r, "last_name")?,
                 position: text(&r, "position")?,
             },
-            status: text(&r, "status")?,
+            // Every recipient has a delivery; a missing row is corrupt state, not history.
+            delivery: DeliveryState::from_stored(&text(&r, "delivery")?).ok_or(Error::Internal)?,
+            due: r.try_get("due").map_err(storage)?,
             ip: String::new(),
             latitude: 0.0,
             longitude: 0.0,
-            send_date: text(&r, "send_date")?,
-            modified_date: text(&r, "modified_date")?,
         });
     }
     let mut events = Vec::new();

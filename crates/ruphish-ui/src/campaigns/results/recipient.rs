@@ -152,7 +152,7 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
                                     .get()
                                     .map(|r| crate::localization::delivery_label(
                                         i18n,
-                                        r.delivery.map_or("historical", |s| s.as_str()),
+                                        r.delivery.as_str(),
                                     ))
                             }}
                         </span>

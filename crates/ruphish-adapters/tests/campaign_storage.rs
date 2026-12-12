@@ -6,7 +6,8 @@
 mod support;
 use ruphish_application::{
     auth::Identity,
-    campaign::{Create, DeliveryFailure, FailureKind, Selection, Stage},
+    campaign::{Create, DeliveryFailure, DeliveryState, FailureKind, Selection, Stage},
+    datetime,
 };
 use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use std::{
@@ -612,7 +613,7 @@ async fn retries_use_failure_time_and_failed_outcome_commit_never_changes_queue_
     let (fixture, path) = fixture().await;
     let db = prepared_database(&path, &fixture).await;
     let store = db.campaigns();
-    store
+    let campaign = store
         .create(caller(), input(&fixture), 1_900_000_000)
         .await
         .unwrap();
@@ -649,6 +650,13 @@ async fn retries_use_failure_time_and_failed_outcome_commit_never_changes_queue_
         .await
         .unwrap();
     assert!((1_900_010_121..=1_900_010_133).contains(&due));
+    let read = store.get(caller(), campaign.id).await.unwrap();
+    let retrying = &read.progress(1_900_010_001)[&claim.result_id];
+    assert_eq!(
+        (retrying.status, retrying.send_date, retrying.modified_date),
+        ("Retrying", due, Some(1_900_010_001)),
+        "a retry is dated by its next attempt and changed by its failure"
+    );
     let events: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM event_history WHERE message='Error Sending Email'",
     )
@@ -684,11 +692,12 @@ async fn schedule_and_result_snapshots_cover_immediate_future_mixed_and_overlap_
         request.launch = launch;
         request.send_by = end;
         let campaign = store.create(caller(), request, now).await.unwrap();
+        let progress = campaign.progress(now);
         assert_eq!(
             campaign
                 .results
                 .iter()
-                .map(|r| r.status.as_str())
+                .map(|r| progress[&r.id].status)
                 .collect::<Vec<_>>(),
             expected
         );
@@ -696,24 +705,39 @@ async fn schedule_and_result_snapshots_cover_immediate_future_mixed_and_overlap_
         if launch.is_none() {
             assert_eq!(campaign.launch, campaign.created);
         }
+        let second = |stamp: &str| datetime::parse_stored(stamp).unwrap().as_second();
         for row in &campaign.results {
-            assert_eq!(row.modified_date, campaign.created);
+            assert_eq!(row.delivery, DeliveryState::Ready);
+            assert_eq!(
+                progress[&row.id].modified_date,
+                Some(second(&campaign.created))
+            );
         }
         if end.is_none() {
             assert!(
                 campaign
                     .results
                     .iter()
-                    .all(|r| r.send_date == campaign.launch)
+                    .all(|r| progress[&r.id].send_date == second(&campaign.launch))
             );
         }
+        // The same delivery reads as sending once it is due.
+        assert!(
+            campaign
+                .progress(now + 600)
+                .values()
+                .all(|p| p.status == "Sending")
+        );
         assert_eq!(campaign.results[0].recipient.first_name, "Alice");
         for row in &campaign.results {
             assert_eq!(row.rid.len(), 32);
             assert!(row.rid.bytes().all(|b| b.is_ascii_hexdigit()));
         }
         if end == Some(now + 600) {
-            assert_eq!(campaign.results[1].send_date, "2030-03-17T17:51:40Z");
+            assert_eq!(
+                datetime::utc_seconds(progress[&campaign.results[1].id].send_date).unwrap(),
+                "2030-03-17T17:51:40Z"
+            );
         }
         store
             .complete(caller(), campaign.id, now + 1)
@@ -1010,7 +1034,12 @@ async fn ten_campaigns_keep_resources_and_credentials_isolated_under_bounded_fai
     assert_eq!(seen.len(), 20);
     for id in campaigns.keys() {
         let c = store.get(caller(), *id).await.unwrap();
-        assert!(c.results.iter().all(|r| r.status.as_str() == "Email Sent"));
+        let progress = c.progress(1_900_000_100);
+        assert!(
+            c.results
+                .iter()
+                .all(|r| progress[&r.id].status == "Email Sent")
+        );
         assert_eq!(
             c.events
                 .iter()
@@ -1021,7 +1050,9 @@ async fn ten_campaigns_keep_resources_and_credentials_isolated_under_bounded_fai
         for result in &c.results {
             assert!(c.events.iter().any(|e| e.message == "Email Sent"
                 && e.email == result.recipient.email
-                && e.time == result.send_date));
+                && datetime::parse_stored(&e.time).unwrap().as_second()
+                    == progress[&result.id].send_date
+                && progress[&result.id].modified_date == Some(progress[&result.id].send_date)));
         }
     }
     assert!(store.claim(1_900_000_100).await.unwrap().is_none());
@@ -1038,16 +1069,23 @@ async fn outcome_projection_preserves_engagement_and_deleted_campaigns_cannot_be
         .unwrap();
     let claim = store.claim(1_900_000_000).await.unwrap().unwrap();
     assert!(store.arm(&claim, 1_900_000_000).await.unwrap());
-    sqlx::query("UPDATE results SET status='Clicked Link' WHERE id=?")
+    // A click recorded before the acceptance is processed outranks the delivery outcome.
+    sqlx::query("INSERT INTO events(campaign_id,participant_id,time,kind,metadata,source) SELECT ?,participant_id,'2030-03-17T17:46:40Z','link_clicked','{}','public' FROM ruphish_participant_recipients WHERE result_id=?")
+        .bind(c.id)
         .bind(claim.result_id)
         .execute(&db.inspection_pool())
         .await
         .unwrap();
     store.finish(&claim, Ok(()), 1_900_000_001).await.unwrap();
+    let read = store.get(caller(), c.id).await.unwrap();
+    let clicked = read
+        .results
+        .iter()
+        .find(|r| r.id == claim.result_id)
+        .unwrap();
+    assert_eq!(clicked.delivery, DeliveryState::Accepted);
     assert_eq!(
-        store.get(caller(), c.id).await.unwrap().results[0]
-            .status
-            .as_str(),
+        read.progress(1_900_000_001)[&clicked.id].status,
         "Clicked Link"
     );
     let second = store.claim(1_900_000_002).await.unwrap().unwrap();

@@ -1013,8 +1013,8 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
     let client = client();
     seed(directory.path(), "UPDATE users SET password_change_required=0;
         INSERT INTO campaigns(id,user_id,name,url,status) VALUES(91,1,'Analysis selection','https://training.test','Completed'),(92,1,'Other campaign','https://training.test','Completed');
-        INSERT INTO results(id,campaign_id,user_id,r_id,email,status,reported) VALUES
-        (91,91,1,'r91','a@example.test','Email Sent',0),(92,91,1,'r92','b@example.test','Email Sent',0),(93,91,1,'r93','c@example.test','Email Sent',0),(94,92,1,'r94','outside@example.test','Email Sent',0);
+        INSERT INTO results(id,campaign_id,user_id,r_id,email,status,reported,send_date) VALUES
+        (91,91,1,'r91','a@example.test','Email Sent',0,'2026-10-01T14:00:00.123456789+02:00'),(92,91,1,'r92','b@example.test','Email Sent',0,NULL),(93,91,1,'r93','c@example.test','Email Sent',0,NULL),(94,92,1,'r94','outside@example.test','Email Sent',0,NULL);
         INSERT INTO events(campaign_id,email,time,kind,metadata) VALUES
         (91,'a@example.test','2026-10-01T12:00:01Z','email_opened','{}'),
         (91,'b@example.test','2026-10-02T12:00:42Z','link_clicked','{}'),
@@ -1022,7 +1022,7 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         (91,'a@example.test','2026-10-31T12:00:01Z','email_reported','{}'); UPDATE events SET recipient_id=(SELECT min(r.id) FROM results r WHERE r.campaign_id=events.campaign_id AND r.email=events.email HAVING count(*)=1) WHERE recipient_id IS NULL;");
     database(
         directory.path(),
-        "UPDATE results SET first_name='Alice',last_name='Example',position='=1+1',send_date='2026-10-01T14:00:00.123456789+02:00',modified_date='2026-10-02T01:00:00-03:00' WHERE id=91",
+        "UPDATE results SET first_name='Alice',last_name='Example',position='=1+1' WHERE id=91",
     );
     let by_name = get(
         &client,
@@ -1160,9 +1160,11 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         2,
         "download must include all selected recipients"
     );
+    // Send date is the delivery due time; modification is the latest recipient event.
     assert!(
+        rows[0].ends_with(",Alice,Example,'=1+1,2026-10-01T12:00:00Z,2026-10-31T12:00:01Z"),
+        "{}",
         rows[0]
-            .ends_with(",Alice,Example,'=1+1,2026-10-01T12:00:00.123456789Z,2026-10-02T04:00:00Z")
     );
     let excel = request(
         &client,
