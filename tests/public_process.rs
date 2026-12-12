@@ -58,8 +58,11 @@ impl Dns {
                                     0,
                                     RData::TXT(
                                         TXT::try_new(
-                                            [value[..split].as_bytes(), value[split..].as_bytes()]
-                                                .into_iter(),
+                                            [
+                                                &value.as_bytes()[..split],
+                                                &value.as_bytes()[split..],
+                                            ]
+                                            .into_iter(),
                                         )
                                         .unwrap(),
                                     ),
