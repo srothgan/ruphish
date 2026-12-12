@@ -62,7 +62,7 @@ fn product_root() -> Result<PathBuf, std::io::Error> {
         .canonicalize()
 }
 
-fn metadata(include_dependencies: bool) -> Result<Value, Box<dyn std::error::Error>> {
+fn metadata() -> Result<Value, Box<dyn std::error::Error>> {
     let mut command = Command::new(env!("CARGO"));
     command.current_dir(product_root()?).args([
         "metadata",
@@ -70,10 +70,8 @@ fn metadata(include_dependencies: bool) -> Result<Value, Box<dyn std::error::Err
         "1",
         "--locked",
         "--offline",
+        "--no-deps",
     ]);
-    if !include_dependencies {
-        command.arg("--no-deps");
-    }
     let output = command.output()?;
     assert!(
         output.status.success(),
@@ -85,7 +83,7 @@ fn metadata(include_dependencies: bool) -> Result<Value, Box<dyn std::error::Err
 
 #[test]
 fn workspace_dependencies_follow_boundaries_and_stay_inside_product() {
-    let metadata = metadata(false).expect("workspace metadata must load");
+    let metadata = metadata().expect("workspace metadata must load");
     let root = product_root().expect("product root exists");
     let policy: BTreeMap<_, _> = BOUNDARIES.iter().copied().collect();
     let packages = metadata["packages"].as_array().expect("workspace packages");
@@ -164,7 +162,7 @@ fn workspace_dependencies_follow_boundaries_and_stay_inside_product() {
 
 #[test]
 fn member_manifests_inherit_supported_toolchain_and_production_lints() {
-    let metadata = metadata(false).expect("workspace metadata must load");
+    let metadata = metadata().expect("workspace metadata must load");
     let root = product_root().expect("product root exists");
     let toolchain: toml::Value = toml::from_str(
         &fs::read_to_string(root.join("rust-toolchain.toml")).expect("toolchain file"),
@@ -220,17 +218,28 @@ fn member_manifests_inherit_supported_toolchain_and_production_lints() {
 }
 
 #[test]
-fn resolved_dependencies_retain_the_vendored_recovery_and_template_fixes() {
-    let metadata = metadata(true).expect("resolved dependency metadata must load");
+fn locked_dependencies_retain_the_vendored_recovery_and_template_fixes() {
     let root = product_root().expect("product root exists");
-    let packages = metadata["packages"].as_array().expect("resolved packages");
-    for (name, manifest) in [
-        ("sqlx-core", "vendor/sqlx-core/Cargo.toml"),
-        ("gtmpl-ng", "vendor/gtmpl-ng/Cargo.toml"),
+    let lock: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("Cargo.lock")).expect("lockfile exists"))
+            .expect("valid lockfile TOML");
+    let workspace: toml::Value = toml::from_str(
+        &fs::read_to_string(root.join("Cargo.toml")).expect("workspace manifest exists"),
+    )
+    .expect("valid workspace TOML");
+    // The lockfile records the resolved source without loading unrelated targets or fuzz crates.
+    let packages = lock["package"].as_array().expect("locked packages");
+    for (name, directory, patch_sources) in [
+        (
+            "sqlx-core",
+            "vendor/sqlx-core",
+            &["crates-io", "https://github.com/transact-rs/sqlx"][..],
+        ),
+        ("gtmpl-ng", "vendor/gtmpl-ng", &["crates-io"][..]),
     ] {
         let resolved: Vec<_> = packages
             .iter()
-            .filter(|package| package["name"] == name)
+            .filter(|package| package["name"].as_str() == Some(name))
             .collect();
         assert_eq!(
             resolved.len(),
@@ -238,21 +247,28 @@ fn resolved_dependencies_retain_the_vendored_recovery_and_template_fixes() {
             "{name} must resolve only to its patched implementation"
         );
         assert!(
-            resolved[0]["source"].is_null(),
+            resolved[0].get("source").is_none(),
             "{name} must retain its local patch"
         );
+        let vendor = root.join(directory).canonicalize().expect("vendor exists");
+        let manifest: toml::Value = toml::from_str(
+            &fs::read_to_string(vendor.join("Cargo.toml")).expect("vendor manifest exists"),
+        )
+        .expect("valid vendor TOML");
+        assert_eq!(manifest["package"]["name"].as_str(), Some(name));
         assert_eq!(
-            Path::new(
-                resolved[0]["manifest_path"]
-                    .as_str()
-                    .expect("manifest path")
-            )
-            .canonicalize()
-            .expect("resolved manifest exists"),
-            root.join(manifest)
-                .canonicalize()
-                .expect("patched manifest exists"),
-            "{name} must use the reviewed vendored source until its replacement issue is resolved"
+            resolved[0]["version"], manifest["package"]["version"],
+            "{name} locked version must match the reviewed vendored source"
         );
+        for source in patch_sources {
+            let path = workspace["patch"][source][name]["path"]
+                .as_str()
+                .expect("source must retain its path patch");
+            assert_eq!(
+                root.join(path).canonicalize().expect("patch path exists"),
+                vendor,
+                "{name} must use the reviewed vendored source until its replacement issue is resolved"
+            );
+        }
     }
 }
