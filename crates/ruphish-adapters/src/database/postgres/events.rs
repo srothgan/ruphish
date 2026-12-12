@@ -32,12 +32,12 @@ pub(super) async fn record(c: &mut PgConnection, event: &NewEvent<'_>) -> Result
     Ok(id)
 }
 
-/// Remove the outbox rows of a campaign's events before the events are deleted.
+/// Remove a campaign's events with their outbox rows and legacy attributions.
 pub(super) async fn remove_campaign(
     c: &mut PgConnection,
     campaign: i64,
 ) -> Result<(), sqlx::Error> {
-    for statement in crate::database::events::campaign_outbox(true) {
+    for statement in crate::database::events::campaign_removal(true) {
         sqlx::query(sqlx::AssertSqlSafe(statement))
             .bind(campaign)
             .execute(&mut *c)

@@ -173,12 +173,12 @@ async fn recipient_exports_preserve_audience_fields_and_stored_dates_across_page
     )
     .unwrap();
     for (address, expected) in [
-        ("K2", "Élise, \"E\""),
-        ("L2", "Müller"),
-        ("M2", "=1+1"),
-        ("N2", "2026-10-19T12:00:00.123456789Z"),
-        ("O2", "2026-10-20T04:00:00Z"),
-        ("M4", "Analyst"),
+        ("J2", "Élise, \"E\""),
+        ("K2", "Müller"),
+        ("L2", "=1+1"),
+        ("M2", "2026-10-19T12:00:00.123456789Z"),
+        ("N2", "2026-10-20T04:00:00Z"),
+        ("L4", "Analyst"),
     ] {
         let cell = sheet
             .split(&format!("r=\"{address}\" "))

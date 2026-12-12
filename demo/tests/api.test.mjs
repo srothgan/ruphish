@@ -705,7 +705,6 @@ test('recipient CSV downloads retain fields, stored dates and all selected pages
     'Click events',
     'Submission events',
     'Report events',
-    'Historical reported',
     'First Name',
     'Last Name',
     'Position',

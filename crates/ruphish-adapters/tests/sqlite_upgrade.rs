@@ -380,6 +380,17 @@ async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_par
             "SELECT count(*) FROM ruphish_campaign_policy WHERE campaign_id=3 AND reporting_mode='identified'",
             1,
         ),
+        // Event 7's address matches no recipient of its campaign, so only it keeps an attribution.
+        ("SELECT count(*) FROM ruphish_legacy_event_attributions", 1),
+        (
+            "SELECT count(*) FROM ruphish_legacy_event_attributions WHERE event_id=7 AND email='ada@example.test'",
+            1,
+        ),
+        // Readers resolve every identity through the view: link, attribution or none.
+        (
+            "SELECT count(*) FROM event_history WHERE (id=7 AND email='ada@example.test' AND recipient_id IS NULL) OR (id=8 AND email='grace@example.test' AND recipient_id=30) OR (id=9 AND email='linus@example.test' AND recipient_id=31) OR (id=10 AND email='' AND recipient_id IS NULL)",
+            4,
+        ),
     ] {
         assert_eq!(
             sqlx::query_scalar::<_, i64>(query)

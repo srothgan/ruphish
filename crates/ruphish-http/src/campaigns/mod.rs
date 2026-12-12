@@ -76,7 +76,10 @@ async fn slash(context: Context) -> Result<Response, Rejection> {
     )
         .into_response())
 }
-fn encode_result(r: &app::RecipientResult) -> details::Recipient {
+fn encode_result(
+    r: &app::RecipientResult,
+    evidence: &std::collections::HashMap<i64, ruphish_application::reporting::Observations>,
+) -> details::Recipient {
     details::Recipient {
         id: r.rid.clone(),
         recipient: crate::resources::recipient(&r.recipient),
@@ -84,7 +87,7 @@ fn encode_result(r: &app::RecipientResult) -> details::Recipient {
         ip: r.ip.clone(),
         latitude: r.latitude,
         longitude: r.longitude,
-        reported: r.reported,
+        reported: evidence.get(&r.id).is_some_and(|e| e.reported),
         send_date: date(&r.send_date),
         modified_date: date(&r.modified_date),
     }
@@ -148,7 +151,13 @@ fn encode_campaign(c: &app::Campaign, lookup: &Lookup) -> Result<details::Campai
         template: template.ok_or_else(|| error(Error::Internal))?,
         page: page.ok_or_else(|| error(Error::Internal))?,
         smtp: smtp.ok_or_else(|| error(Error::Internal))?,
-        results: c.results.iter().map(encode_result).collect(),
+        results: {
+            let evidence = c.evidence();
+            c.results
+                .iter()
+                .map(|r| encode_result(r, &evidence))
+                .collect()
+        },
         timeline: events(c),
         groups: None,
     })

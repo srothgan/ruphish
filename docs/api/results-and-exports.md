@@ -79,8 +79,7 @@ Example response:
         "clicked": 1,
         "submitted": 0,
         "reported": 0
-      },
-      "historical_reported": false
+      }
     }
   ],
   "events": [
@@ -197,7 +196,6 @@ Example response:
 | `name` | `string` | Administrator-supplied name. |
 | `delivery` | `DeliveryState or null` | Transport outcome, or null when no native delivery record exists. |
 | `counts` | `Counts` | Observed event counts. |
-| `historical_reported` | `boolean` | Legacy report state without an observed timestamp. |
 
 | Attribute | Type | Contract |
 | --- | --- | --- |

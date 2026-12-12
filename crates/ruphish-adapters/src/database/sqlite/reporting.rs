@@ -207,19 +207,14 @@ impl Snapshots for Reports {
         let rows=query!(format!(r#"
                 SELECT * FROM (
                 SELECT a.id,a.email,COALESCE(a.first_name,'')||' '||COALESCE(a.last_name,'') AS name,
-                    a.delivery,a.reported,
+                    a.delivery,
                     COALESCE(a.first_name,'') AS first_name,COALESCE(a.last_name,'') AS last_name,
                     COALESCE(a.position,'') AS position,a.send_date,a.modified_date,
                     sum(CASE WHEN e.message='Email Sent' THEN 1 ELSE 0 END) AS accepted,
                     sum(CASE WHEN e.message='Email Opened' THEN 1 ELSE 0 END) AS opened,
                     sum(CASE WHEN e.message='Clicked Link' THEN 1 ELSE 0 END) AS clicked,
                     sum(CASE WHEN e.message='Submitted Data' THEN 1 ELSE 0 END) AS submitted,
-                    sum(CASE WHEN e.message='Email Reported' THEN 1 ELSE 0 END) AS reports,
-                    NOT EXISTS(SELECT 1
-                FROM event_history h
-                WHERE h.campaign_id=?1
-                AND h.recipient_id=a.id
-                AND h.message='Email Reported') AS missing_report
+                    sum(CASE WHEN e.message='Email Reported' THEN 1 ELSE 0 END) AS reports
                 FROM selected a
                 LEFT JOIN observed e ON e.recipient_id=a.id
                 GROUP BY a.id
@@ -255,8 +250,6 @@ impl Snapshots for Reports {
                     r.try_get("submitted").map_err(storage)?,
                     r.try_get("reports").map_err(storage)?,
                 ],
-                historical_reported: r.try_get::<bool, _>("reported").map_err(storage)?
-                    && r.try_get::<bool, _>("missing_report").map_err(storage)?,
             });
         }
         let first = counts

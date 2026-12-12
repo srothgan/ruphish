@@ -24,6 +24,46 @@ CREATE TABLE ruphish_participant_recipients (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE INDEX ruphish_events_participant ON events (participant_id, id);
+CREATE UNIQUE INDEX ruphish_events_participant_create_key ON events (campaign_id, participant_id, create_key);
+
+-- A legacy event whose address matched no single recipient keeps that address as its only
+-- identity. Recipient events are identified through their participant instead.
+CREATE TABLE ruphish_legacy_event_attributions (
+  event_id BIGINT NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  PRIMARY KEY (event_id),
+  CHECK (email <> '')
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+-- Event identity is resolved only here: a recipient through its participant link, and the
+-- address of a legacy event that matched no single recipient through its attribution row.
+CREATE OR REPLACE VIEW event_history AS SELECT
+  e.id,
+  e.campaign_id,
+  COALESCE(r.email, a.email, '') AS email,
+  e.time,
+  CASE e.kind
+    WHEN 'campaign_created' THEN 'Campaign Created'
+    WHEN 'email_sent' THEN 'Email Sent'
+    WHEN 'email_error' THEN 'Error Sending Email'
+    WHEN 'email_opened' THEN 'Email Opened'
+    WHEN 'link_clicked' THEN 'Clicked Link'
+    WHEN 'form_submitted' THEN 'Submitted Data'
+    WHEN 'email_reported' THEN 'Email Reported'
+    WHEN 'delivery_reconciled' THEN 'Delivery reconciled'
+    ELSE e.kind
+  END AS message,
+  e.metadata AS details,
+  l.result_id AS recipient_id,
+  e.participant_id,
+  e.source,
+  e.edited,
+  e.revision,
+  e.client
+FROM events e
+LEFT JOIN ruphish_participant_recipients l ON l.participant_id = e.participant_id
+LEFT JOIN results r ON r.id = l.result_id
+LEFT JOIN ruphish_legacy_event_attributions a ON a.event_id = e.id;
 
 -- Data
 
@@ -47,3 +87,8 @@ UPDATE ruphish_participants SET reference = LOWER(HEX(RANDOM_BYTES(16)));
 UPDATE events e
 JOIN ruphish_participant_recipients l ON l.result_id = e.recipient_id
 SET e.participant_id = l.participant_id;
+
+INSERT INTO ruphish_legacy_event_attributions (event_id, email)
+SELECT id, email
+FROM events
+WHERE participant_id IS NULL AND email <> '';

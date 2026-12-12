@@ -302,8 +302,6 @@ pub struct ResultRecipient {
     pub delivery: Option<ruphish_domain::campaign::DeliveryState>,
     /// Observed event counts.
     pub counts: crate::reporting::Counts,
-    /// Legacy report state without an observed timestamp.
-    pub historical_reported: bool,
 }
 
 /// One effective observation; no participant-entered values.

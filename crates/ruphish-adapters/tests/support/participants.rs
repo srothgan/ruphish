@@ -1,4 +1,4 @@
-//! Participant allocation invariants each provider keeps after real launch, event,
+//! Participant allocation and event identity invariants each provider keeps after real launch, event,
 //! edit, recovery and deletion workflows.
 use super::query_work::Inspector;
 use ruphish_domain::reporting::ParticipantReference;
@@ -29,6 +29,14 @@ pub(super) async fn invariants(inspect: &mut Inspector) -> Vec<String> {
         (
             "campaign-wide events reference no participant",
             "SELECT count(*) FROM events WHERE recipient_id IS NULL AND participant_id IS NOT NULL",
+        ),
+        (
+            "only events without a participant carry a legacy attribution",
+            "SELECT count(*) FROM ruphish_legacy_event_attributions a JOIN events e ON e.id=a.event_id WHERE e.participant_id IS NOT NULL",
+        ),
+        (
+            "event deletion removes its legacy attribution",
+            "SELECT count(*) FROM ruphish_legacy_event_attributions a WHERE NOT EXISTS(SELECT 1 FROM events e WHERE e.id=a.event_id)",
         ),
         (
             "references are unique within a campaign",

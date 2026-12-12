@@ -126,6 +126,10 @@ fn statements(sql: &str) -> impl Iterator<Item = &str> {
 /// Whether the object a forward DDL statement creates already exists. Unrecognized
 /// statements are rejected: each must be atomic and detectable to be resumable.
 async fn present(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
+    // Replacing a view is idempotent, so a resumed migration simply replaces it again.
+    if ddl.starts_with("CREATE OR REPLACE VIEW ") {
+        return Ok(false);
+    }
     let word = |text: &str| {
         text.split_whitespace()
             .next()
@@ -481,15 +485,13 @@ async fn validate_current(c: &mut MySqlConnection) -> Result<(), Error> {
     }
 
     let definition: String = sqlx::query_scalar("SELECT VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='event_history'").fetch_one(&mut *c).await.map_err(storage_error)?;
-    let schema: String = sqlx::query_scalar("SELECT DATABASE()")
-        .fetch_one(&mut *c)
-        .await
-        .map_err(storage_error)?;
-    if !crate::observation_schema::matches(
-        &definition,
-        include_str!("../../../../migrations/mysql/1_baseline.sql"),
-        &schema,
-    ) {
+    // The session that created the view decides whether literals carry a charset introducer.
+    if definition
+        .replace(&format!("`{policy_schema}`."), "")
+        .replace("_utf8mb4'", "'")
+        .trim()
+        != include_str!("history_view.sql").trim()
+    {
         return Err(Error::UnsupportedSchema);
     }
     Ok(())

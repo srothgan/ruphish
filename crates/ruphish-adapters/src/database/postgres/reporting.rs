@@ -209,22 +209,17 @@ impl Snapshots for Reports {
         let rows=query!(format!(r#"
                 SELECT * FROM (
                 SELECT a.id,a.email,CONCAT(COALESCE(a.first_name,''),' ',COALESCE(a.last_name,'')) AS name,
-                    a.delivery,a.reported,
+                    a.delivery,
                     COALESCE(a.first_name,'') AS first_name,COALESCE(a.last_name,'') AS last_name,
                     COALESCE(a.position,'') AS position,a.send_date,a.modified_date,
                     CAST(sum(CASE WHEN e.message='Email Sent' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS accepted,
                     CAST(sum(CASE WHEN e.message='Email Opened' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS opened,
                     CAST(sum(CASE WHEN e.message='Clicked Link' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS clicked,
                     CAST(sum(CASE WHEN e.message='Submitted Data' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS submitted,
-                    CAST(sum(CASE WHEN e.message='Email Reported' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS reports,
-                    NOT EXISTS(SELECT 1
-                FROM event_history h
-                WHERE h.campaign_id=(SELECT campaign FROM parameters)
-                AND h.recipient_id=a.id
-                AND h.message='Email Reported') AS missing_report
+                    CAST(sum(CASE WHEN e.message='Email Reported' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS reports
                 FROM selected a
                 LEFT JOIN observed e ON e.recipient_id=a.id
-                GROUP BY a.id,a.email,a.first_name,a.last_name,a.delivery,a.reported,a.position,a.send_date,a.modified_date
+                GROUP BY a.id,a.email,a.first_name,a.last_name,a.delivery,a.position,a.send_date,a.modified_date
                 ) recipient_rows ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
             "#)).fetch_all(&mut *tx).await.map_err(storage)?;
         let mut recipients = Vec::with_capacity(rows.len());
@@ -257,8 +252,6 @@ impl Snapshots for Reports {
                     r.try_get("submitted").map_err(storage)?,
                     r.try_get("reports").map_err(storage)?,
                 ],
-                historical_reported: r.try_get::<bool, _>("reported").map_err(storage)?
-                    && r.try_get::<bool, _>("missing_report").map_err(storage)?,
             });
         }
         let first = counts

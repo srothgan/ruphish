@@ -1485,7 +1485,7 @@ fn campaign_context_and_recipient_history_are_complete_bounded_and_shared() {
     }
     // Independent persisted history includes more than either page bound and
     // another recipient's newer events, which must not displace Alice's history.
-    sql(
+    seed(
         directory.path(),
         &format!(
             r#"

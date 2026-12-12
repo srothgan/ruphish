@@ -280,6 +280,57 @@ pub(super) async fn exercise(
         "every application and participant event is published exactly once; operator additions are not"
     );
 
+    // Events are the only engagement authority: removing the report event removes the
+    // report everywhere, although the participant's report also set the stored result flag.
+    let reported = |campaign: &campaign::Campaign| campaign.evidence()[&recipient.id].reported;
+    assert!(reported(&saved));
+    let report = saved
+        .events
+        .iter()
+        .find(|e| e.message == "Email Reported")
+        .unwrap();
+    campaigns
+        .change_event(
+            actor,
+            created.id,
+            recipient.id,
+            ruphish_domain::events::edit::Change {
+                request_id: "event-writer-retract-report".into(),
+                event_id: Some(report.id),
+                revision: 0,
+                action: ruphish_domain::events::edit::Action::Delete,
+                value: None,
+            },
+            now + 1206,
+        )
+        .await
+        .unwrap();
+    let retracted = campaigns.get(actor, created.id).await.unwrap();
+    assert!(!reported(&retracted));
+    assert_eq!(retracted.progression()[4], 0);
+    let analysis = db
+        .reporting()
+        .analysis(
+            actor,
+            created.id,
+            reporting::Filter {
+                limit: 200,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(analysis.unique[4], 0);
+    assert_eq!(
+        analysis
+            .recipients
+            .iter()
+            .find(|r| r.id == recipient.id)
+            .unwrap()
+            .counts[4],
+        0
+    );
+
     campaigns.delete(actor, created.id).await.unwrap();
 
     // The mode is fixed with the audience and read back with the campaign.

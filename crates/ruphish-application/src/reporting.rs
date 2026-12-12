@@ -4,7 +4,7 @@ use crate::{auth::Identity, resources::Error};
 pub use ruphish_domain::{
     campaign::{CampaignStatus, DeliveryState},
     events::{Kind, RecordedKind},
-    reporting::{Mode, ParticipantReference, Source},
+    reporting::{Mode, Observations, ParticipantReference, Source},
 };
 
 /// One query owns filter semantics across tables, charts and exports.
@@ -118,8 +118,6 @@ pub struct Recipient {
     pub delivery: Option<DeliveryState>,
     /// Counts in the selected window: accepted, opened, clicked, submitted, reported.
     pub counts: [i64; 5],
-    /// Historical legacy reported state without observed evidence.
-    pub historical_reported: bool,
 }
 /// Time-bucketed observed event counts.
 pub struct Bucket {

@@ -131,11 +131,11 @@ async fn verify(c: &mut PgConnection) -> Result<(), Error> {
             .fetch_one(&mut *c)
             .await
             .map_err(storage_error)?;
-    if !crate::observation_schema::matches(
-        &definition,
-        include_str!("../../../../migrations/postgres/1_baseline.sql"),
-        "ruphish",
-    ) {
+    if !definition
+        .trim()
+        .lines()
+        .eq(include_str!("history_view.sql").trim().lines())
+    {
         return Err(Error::UnsupportedSchema);
     }
     let expected: serde_json::Value =

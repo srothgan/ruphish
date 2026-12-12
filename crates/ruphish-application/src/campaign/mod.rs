@@ -123,8 +123,6 @@ pub struct RecipientResult {
     pub latitude: f64,
     /// Last recorded longitude.
     pub longitude: f64,
-    /// Reported independently of progression.
-    pub reported: bool,
     /// Stored legacy timestamp.
     pub send_date: String,
     /// Stored modification timestamp.
@@ -184,22 +182,32 @@ pub struct Campaign {
     pub reporting: crate::reporting::Mode,
 }
 impl Campaign {
-    /// Derive summary counts from recorded events, never the lossy latest status.
+    /// Each recipient's evidence from its recorded events, the only engagement authority.
     /// Ambiguous historical addresses remain unassigned, as in analysis.
-    pub fn progression(&self) -> [i64; 5] {
-        use ruphish_domain::reporting::{Observations, Progression};
+    pub fn evidence(
+        &self,
+    ) -> std::collections::HashMap<i64, ruphish_domain::reporting::Observations> {
         let mut recipients: std::collections::HashMap<_, _> = self
             .results
             .iter()
-            .map(|result| (result.id, Observations::default()))
+            .map(|result| {
+                (
+                    result.id,
+                    ruphish_domain::reporting::Observations::default(),
+                )
+            })
             .collect();
         for event in &self.events {
             if let Some(evidence) = event.recipient_id.and_then(|id| recipients.get_mut(&id)) {
                 evidence.record(&event.message, false);
             }
         }
-        let mut summary = Progression::default();
-        for evidence in recipients.into_values() {
+        recipients
+    }
+    /// Summary counts derived from the same evidence as each result.
+    pub fn progression(&self) -> [i64; 5] {
+        let mut summary = ruphish_domain::reporting::Progression::default();
+        for evidence in self.evidence().into_values() {
             summary.include(evidence, 1);
         }
         summary.counts

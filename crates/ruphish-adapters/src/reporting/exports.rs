@@ -23,7 +23,6 @@ fn recipients(a: &Analysis) -> Vec<Vec<String>> {
             "Click events",
             "Submission events",
             "Report events",
-            "Historical reported",
             "First Name",
             "Last Name",
             "Position",
@@ -50,7 +49,6 @@ fn recipients(a: &Analysis) -> Vec<Vec<String>> {
                 count.to_string()
             }
         }));
-        v.push(r.historical_reported.to_string());
         v.extend([
             r.first_name.clone(),
             r.last_name.clone(),

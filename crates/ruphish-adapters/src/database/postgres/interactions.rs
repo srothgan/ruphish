@@ -170,7 +170,7 @@ impl Persistence for Interactions {
                 return Ok(());
             }
         }
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE recipient_id=$1")
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE participant_id=(SELECT participant_id FROM ruphish_participant_recipients WHERE result_id=$1)")
             .bind(result_id)
             .fetch_one(&mut *tx)
             .await

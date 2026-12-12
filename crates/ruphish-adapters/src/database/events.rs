@@ -72,10 +72,12 @@ const RECIPIENT: &str = "INSERT INTO events(campaign_id,email,time,kind,metadata
 const CAMPAIGN: &str = "INSERT INTO events(campaign_id,email,time,kind,metadata,source,client,create_key) SELECT c.id,'',?,?,?,?,?,? FROM campaigns c WHERE c.id=?";
 /// One job per active webhook, while the feature is enabled, for one published event.
 const OUTBOX: &str = "INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT w.id,s.revision,? FROM webhooks w JOIN ruphish_webhook_state s ON s.webhook_id=w.id WHERE w.is_active AND (SELECT webhooks_enabled FROM ruphish_settings WHERE id=1)";
-/// Outbox rows of a campaign's events, children first; run before its events are deleted.
-const CAMPAIGN_OUTBOX: [&str; 2] = [
+/// A campaign's events with everything that belongs to them, children first.
+const CAMPAIGN_REMOVAL: [&str; 4] = [
     "DELETE FROM ruphish_webhook_attempts WHERE job_id IN (SELECT j.id FROM ruphish_webhook_jobs j JOIN events e ON e.id=j.event_id WHERE e.campaign_id=?)",
     "DELETE FROM ruphish_webhook_jobs WHERE event_id IN (SELECT id FROM events WHERE campaign_id=?)",
+    "DELETE FROM ruphish_legacy_event_attributions WHERE event_id IN (SELECT id FROM events WHERE campaign_id=?)",
+    "DELETE FROM events WHERE campaign_id=?",
 ];
 
 /// Enqueue statement binding one event identity.
@@ -83,9 +85,9 @@ pub(crate) fn outbox(postgres: bool) -> String {
     crate::sql::placeholders(OUTBOX, postgres)
 }
 
-/// Campaign outbox removal statements, each binding the campaign identity.
-pub(crate) fn campaign_outbox(postgres: bool) -> [String; 2] {
-    CAMPAIGN_OUTBOX.map(|sql| crate::sql::placeholders(sql, postgres))
+/// Campaign event removal statements, each binding the campaign identity.
+pub(crate) fn campaign_removal(postgres: bool) -> [String; 4] {
+    CAMPAIGN_REMOVAL.map(|sql| crate::sql::placeholders(sql, postgres))
 }
 
 impl<'a> NewEvent<'a> {

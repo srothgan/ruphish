@@ -172,7 +172,6 @@ export function analysis(campaign, query, now, paginate = true) {
       modified_date: r.modified_date,
       delivery: r.state ?? null,
       counts: counts(eventMap.get(r.id) ?? []),
-      historical_reported: false,
     }));
   const rows = recipientOrder(unorderedRows, query);
   const sortedEvents = eventOrder(events, query);

@@ -954,7 +954,13 @@ fn reporting_api_shares_access_preserves_secrets_and_rejects_stale_and_malformed
         1
     );
     let analysis = get(&client, &base, "/api/campaigns/91/results");
-    assert_eq!(analysis["recipients"][0]["historical_reported"], true);
+    // A stored report flag without a report event is not a report: events are the authority.
+    assert_eq!(analysis["recipients"][0]["counts"]["reported"], 0);
+    assert!(
+        analysis["recipients"][0]
+            .get("historical_reported")
+            .is_none()
+    );
     assert_eq!(analysis["unique"]["reported"], 0);
     let mailbox_path = format!("{base}/api/reporting-mailboxes/{id}");
     for (key, revision, status) in [

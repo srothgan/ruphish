@@ -176,10 +176,6 @@ async fn load_aggregate(
             ip: String::new(),
             latitude: 0.0,
             longitude: 0.0,
-            reported: r
-                .try_get::<Option<bool>, _>("reported")
-                .map_err(storage)?
-                .unwrap_or(false),
             send_date: text(&r, "send_date")?,
             modified_date: text(&r, "modified_date")?,
         });
@@ -502,7 +498,6 @@ impl Repository for Campaigns {
             "DELETE FROM ruphish_campaign_domains WHERE campaign_id=$1",
             "DELETE FROM ruphish_campaign_policy WHERE campaign_id=$1",
             "DELETE FROM ruphish_campaign_groups WHERE campaign_id=$1",
-            "DELETE FROM events WHERE campaign_id=$1",
             "DELETE FROM results WHERE campaign_id=$1",
             "DELETE FROM mail_logs WHERE campaign_id=$1",
             "DELETE FROM campaigns WHERE id=$1",
