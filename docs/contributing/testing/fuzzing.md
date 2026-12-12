@@ -5,7 +5,7 @@ sidebar:
   order: 315
 ---
 
-Fuzzing explores combinations of input that example tests may miss. The isolated [fuzz package](../../../fuzz/Cargo.toml) calls production decoding, routing, importing, and rendering code with synthetic data. Its assertions check selected contracts in addition to crashes. It does not connect to databases, mailboxes, or external recipients, and does not start an application server.
+Fuzzing explores combinations of input that example tests may miss. The workspace [fuzz package](../../../fuzz/Cargo.toml) calls production decoding, routing, importing, and rendering code with synthetic data. Its assertions check selected contracts in addition to crashes. It does not connect to databases, mailboxes, or external recipients, and does not start an application server.
 
 ## Choose a target
 
@@ -26,7 +26,7 @@ Routing doubles record the actual arguments dispatched by Axum; they do not esta
 The harness library has ordinary tests for curated cases and assertion behavior. Run these from the repository root using the product toolchain:
 
 ```sh
-cargo +1.99.1 test --manifest-path fuzz/Cargo.toml --lib --locked
+cargo +1.99.1 test -p ruphish-fuzz --lib --locked
 ```
 
 This checks the harness and its deterministic cases; it does not perform coverage-guided exploration or enable a sanitizer. Existing product regressions remain the place for persisted effects, recovery, and protocol guarantees outside these boundaries.
@@ -45,7 +45,7 @@ cargo fuzz list
 
 The following fuzz commands run from `fuzz/`, so rustup selects the separate pinned nightly. Cargo-fuzz uses an optimized build with AddressSanitizer by default; this materially improves exploration throughput over `--dev` while retaining the target assertions and sanitizer checks. Use Linux for coverage-guided campaigns. Ordinary harness tests run on Windows, and upstream documents [native Windows fuzzing setup](https://rust-fuzz.github.io/book/cargo-fuzz/windows/setup.html), but local validation with this pinned toolchain did not produce a runnable Windows fuzz binary: the AddressSanitizer build lacked `clang_rt.asan_dynamic_runtime_thunk-x86_64.lib`, and disabling the sanitizer still left unresolved coverage-counter symbols. Ordinary harness-test success therefore does not establish Windows fuzzing support. CI keeps AddressSanitizer enabled on Linux.
 
-Cargo-fuzz 0.13.2 has no `--locked` build option. The ordinary harness tests also compare the separate manifest's patch declarations and shared locked package identities against the product lockfile; they do not establish identical resolved feature graphs. Fetch the checked-in resolution first, keep subsequent fuzz builds offline, and inspect lockfile changes. In PowerShell:
+The fuzz package shares the root `Cargo.lock` and dependency patches with the product workspace. Dependency updates resolve once through Cargo, including Dependabot updates. The harness stays outside `default-members`. Product CI explicitly excludes it when selecting all product crates, while the fuzz workflow selects it by package name. Cargo-fuzz 0.13.2 has no `--locked` build option. Fetch the checked-in resolution first, keep subsequent fuzz builds offline, and inspect lockfile changes. In PowerShell:
 
 ```powershell
 $env:CARGO_NET_OFFLINE = 'true'
@@ -57,7 +57,7 @@ In a POSIX shell:
 export CARGO_NET_OFFLINE=true
 ```
 
-Unset this variable when finished if later dependency work needs the network. The separate manifest must retain the product's patched dependencies, including SQLx and the temporary `gtmpl-ng` escape-decoder fix. Update dependencies through Cargo, review both lockfiles and patch declarations, and rerun the relevant harness tests after changing them. The template seed `utf8-escape-crash.txt` preserves the malformed Unicode escape found by scheduled fuzzing; the application template regressions also verify typed rejection and subsequent rendering.
+Unset this variable when finished if later dependency work needs the network. Root workspace patches apply to fuzzing, including SQLx and the temporary `gtmpl-ng` escape-decoder fix. Update dependencies through Cargo, review the shared lockfile, and rerun the relevant harness tests after changing them. The template seed `utf8-escape-crash.txt` preserves the malformed Unicode escape found by scheduled fuzzing; the application template regressions also verify typed rejection and subsequent rendering.
 
 ## Run a bounded campaign
 
@@ -74,10 +74,10 @@ Create `corpus/csv_import` with `mkdir -p corpus/csv_import` on a POSIX shell, o
 When done, return to the repository root and check that the build did not alter dependency resolution:
 
 ```sh
-git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
+git diff --exit-code -- Cargo.lock
 ```
 
-An empty diff establishes unchanged lockfiles, not sufficient behavioral coverage. Record the toolchain, target, command, elapsed budget, execution count, and any failures. A short clean run establishes only what that run exercised.
+An empty diff establishes an unchanged lockfile, not sufficient behavioral coverage. Record the toolchain, target, command, elapsed budget, execution count, and any failures. A short clean run establishes only what that run exercised.
 
 ## Reproduce and retain failures
 

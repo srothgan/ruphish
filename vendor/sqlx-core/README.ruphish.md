@@ -1,6 +1,6 @@
 # SQLx connection-return patch
 
-**WARNING: This is a temporary vendored backport of an unmerged upstream fix, not an upstream release. TODO: Replace it as soon as [SQLx PR #4350](https://github.com/transact-rs/sqlx/pull/4350) is merged, using an exact upstream Git revision containing the fix and the validation steps below.**
+This temporary vendored backport remains until a published SQLx release contains [SQLx PR #4350](https://github.com/transact-rs/sqlx/pull/4350) or an equivalent fix. [Ruphish issue #62](https://github.com/srothgan/ruphish/issues/62) tracks replacement. Merging the upstream PR alone does not unblock replacement.
 
 This directory contains the crates.io `sqlx-core` 0.9.0 source, with its original MIT and Apache-2.0 licenses. The published license-file links are expanded to the actual license texts from upstream revision `003b698e99e024f3621b8043a2426fde5b741171`. The normalized published `Cargo.toml` is used unchanged; `Cargo.toml.orig` and `.cargo_vcs_info.json` preserve upstream provenance. The registry package's lockfile and Cargo cache marker are not needed here.
 
@@ -12,4 +12,4 @@ Without this bound, cancelling a MySQL operation while the server is waiting for
 
 Ruphish tests this through its actual provider facade using a single-connection pool, verified TLS and a server-observed lock barrier in `crates/ruphish-adapters/tests/support/provider_regressions.rs`. No database reply or successful write is fabricated. The regression fails with the unmodified published crate.
 
-Once the PR is merged, replace the path-based crates.io patch with `git` and an exact `rev` pointing to an upstream commit containing the fix. Review that revision's changes and compatibility with the remaining SQLx crates, and add a narrowly scoped exception for the upstream Git source in `deny.toml`. Update the lockfile through Cargo and rerun the cancellation regressions, supported provider suites and dependency-policy checks. Then remove this directory and its workspace exclusion; remove the `vendor/**` CI input group if no vendored dependencies remain. When a compatible SQLx release includes the fix, return to crates.io and remove the Git patch and source exception.
+When a published SQLx release contains the fix, update through Cargo and rerun the cancellation regressions, supported provider suites, and dependency-policy checks. Remove this directory, its workspace exclusion, and its source overrides after the released implementation preserves pool recovery and shutdown. Keep the separate SQLite driver fix while it is needed. Use a published release for this replacement, as recorded in #62.

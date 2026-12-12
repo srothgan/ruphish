@@ -17,6 +17,8 @@ Start with the [architecture](architecture.md) and trace an existing operation s
 
 The contracts crate is the executable wire authority. The HTTP documentation describes it; it is not a second handwritten schema. Shared attachment/header values belong in `resources::fields`, not separate copies in each request type.
 
+Decode JSON object requests through `ruphish_contracts::common::decode_request`, supplying the route family's byte limit. Use the same constant for `DefaultBodyLimit` so HTTP reception and contract decoding enforce one budget. The decoder checks byte length and object shape before Serde validates the requested type. Application and domain validation enforce field values and permissions.
+
 ## Preserve authorization and concurrency
 
 Role permissions govern shared resources. Authenticate the caller, enforce the operation's permission, and recheck authorization and the revision inside the write transaction. Do not reinterpret creator attribution as private access scope. See [permissions](../../administration/team-administration/shared-access-and-permissions.md).

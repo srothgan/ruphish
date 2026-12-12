@@ -10,19 +10,6 @@ autobins = false
 [package.metadata]
 cargo-fuzz = true
 
-[workspace]
-resolver = "3"
-
-# Cargo ignores dependency-workspace patches. Keep these aligned with the product
-# workspace; the dependency_graph test checks the patches and shared lock entries.
-[patch.crates-io]
-gtmpl-ng = { path = "../vendor/gtmpl-ng" }
-sqlx-core = { path = "../vendor/sqlx-core" }
-sqlx-sqlite = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
-
-[patch."https://github.com/transact-rs/sqlx"]
-sqlx-core = { path = "../vendor/sqlx-core" }
-
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"
@@ -42,9 +29,6 @@ tokio = { version = "1.53.3", features = ["rt", "time", "sync"] }
 tower = { version = "0.5.3", features = ["util"] }
 url = "2"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
-[dev-dependencies]
-toml = "1"
 
 [[bin]]
 name = "submission_decode"

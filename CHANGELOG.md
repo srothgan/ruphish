@@ -4,6 +4,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 
 ## Unreleased
 
+- Update vulnerable mail and JSON dependencies and enforce bounded JSON object requests.
 - When a readiness probe returns `503`, the application log now records the reason in a `readiness_unavailable` warning. Both listeners share a limit of one warning per reason per minute.
 - Add CSV downloads for saved recipient groups (by [@pankaj-basnet](https://github.com/pankaj-basnet) in #139).
 

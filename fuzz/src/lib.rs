@@ -10,9 +10,6 @@ pub mod submission;
 pub mod template;
 
 #[cfg(test)]
-mod dependency_graph;
-
-#[cfg(test)]
 mod seeds {
     #[test]
     fn curated_inputs_replay_through_every_target() {

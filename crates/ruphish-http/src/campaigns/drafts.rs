@@ -21,7 +21,7 @@ fn draft_error(value: Error) -> Rejection {
     }
 }
 fn decode_body<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Rejection> {
-    serde_json::from_slice(body).map_err(|_| {
+    ruphish_contracts::common::decode_request(body, MAX_REQUEST_BYTES).map_err(|_| {
         failure(
             StatusCode::BAD_REQUEST,
             ErrorCode::DraftInvalid,

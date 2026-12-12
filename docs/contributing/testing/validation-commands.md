@@ -38,7 +38,7 @@ Choose the crate and test target for the changed rule; use a module or test-name
 
 ## Fuzzing
 
-For generated input exploration, see [fuzzing](fuzzing.md). Its isolated harness tests and bounded campaigns have separate toolchain and resource requirements; normal Cargo tests do not run the fuzz targets.
+For generated input exploration, see [fuzzing](fuzzing.md). Its explicitly selected harness tests and bounded campaigns have separate toolchain and resource requirements; normal Cargo tests do not run the fuzz targets.
 
 ## Executable workflows
 
@@ -180,8 +180,8 @@ npx --no-install prettier . --check
 npx --no-install eslint . --max-warnings=0
 cargo fmt --all -- --check
 leptosfmt --check crates/ruphish-ui/src crates/ruphish-ui/tests
-cargo clippy --workspace --exclude ruphish-ui --all-targets --locked -- -D warnings
-cargo test --workspace --exclude ruphish-ui --locked -- --nocapture
+cargo clippy --workspace --exclude ruphish-ui --exclude ruphish-fuzz --all-targets --locked -- -D warnings
+cargo test --workspace --exclude ruphish-ui --exclude ruphish-fuzz --locked -- --nocapture
 node --test crates/ruphish-ui/web/tests/*.test.mjs
 cargo test -p ruphish-ui --lib --tests --locked
 cargo clippy -p ruphish-ui --lib --locked -- -D warnings

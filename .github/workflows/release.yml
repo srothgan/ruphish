@@ -151,7 +151,7 @@ jobs:
       - run: npm ci --prefix crates/ruphish-ui/web
       - run: rustup target add ${{ matrix.target }}
       - name: Optimized native and executable tests
-        run: cargo test --release --workspace --exclude ruphish-ui --target ${{ matrix.target }} --features ruphish/embedded-assets --locked -- --nocapture
+        run: cargo test --release --workspace --exclude ruphish-ui --exclude ruphish-fuzz --target ${{ matrix.target }} --features ruphish/embedded-assets --locked -- --nocapture
       - name: Build standalone executable
         run: cargo build -p ruphish --release --target ${{ matrix.target }} --features embedded-assets --locked
       - name: Package and extract exact archive
