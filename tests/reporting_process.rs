@@ -19,7 +19,12 @@ fn request(
 }
 fn get(client: &reqwest::blocking::Client, base: &str, path: &str) -> Value {
     let response = request(client, base, reqwest::Method::GET, path, None);
-    assert_eq!(response.status(), 200, "{path}: {}", response.text().unwrap());
+    assert_eq!(
+        response.status(),
+        200,
+        "{path}: {}",
+        response.text().unwrap()
+    );
     let value: Value = response.json().unwrap();
     if path.split('?').next().unwrap_or(path).ends_with("/results") {
         let snapshot: ruphish_contracts::campaign::reads::Results =
@@ -102,8 +107,14 @@ fn engagement_corrections_never_change_delivery_failure_counts() {
         .iter()
         .map(|r| (r["id"].clone(), r["delivery"].clone()))
         .collect();
-    assert!(delivery.contains(&(json!(93), json!("failed"))), "{delivery:?}");
-    assert!(delivery.contains(&(json!(94), json!("accepted"))), "{delivery:?}");
+    assert!(
+        delivery.contains(&(json!(93), json!("failed"))),
+        "{delivery:?}"
+    );
+    assert!(
+        delivery.contains(&(json!(94), json!("accepted"))),
+        "{delivery:?}"
+    );
     process.stop();
 }
 
