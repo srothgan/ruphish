@@ -264,13 +264,11 @@ pub fn recipient_status(
         return "Email Opened";
     }
     match delivery {
+        _ if delivery.is_problem() => "Error",
         DeliveryState::Accepted => "Email Sent",
         DeliveryState::Retry => "Retrying",
-        DeliveryState::Failed | DeliveryState::Unknown | DeliveryState::Blocked => "Error",
-        DeliveryState::Ready
-        | DeliveryState::Preparing
-        | DeliveryState::Submitting
-        | DeliveryState::Cancelled => {
+        // Unsent, in-progress or cancelled work.
+        _ => {
             if due > now {
                 "Scheduled"
             } else {

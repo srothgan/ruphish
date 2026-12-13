@@ -42,13 +42,22 @@ macro_rules! repository {
             (
                 Option<ruphish_application::datetime::Timestamp>,
                 Option<ruphish_application::datetime::Timestamp>,
-                i64,
+                ruphish_application::reporting::Participant,
             ),
             Error,
         > {
             super::resources::authorize(c, caller, write).await?;
-            let row = query!("SELECT c.launch_date,c.created_date,c.completed_date,l.participant_id FROM campaigns c JOIN results r ON r.campaign_id=c.id JOIN ruphish_participant_recipients l ON l.result_id=r.id WHERE c.id=? AND r.id=?")
-                        .bind(campaign).bind(recipient).fetch_optional(c).await.map_err(storage)?.ok_or(Error::NotFound("Recipient"))?;
+            let row = query!("SELECT c.launch_date,c.created_date,c.completed_date FROM campaigns c JOIN results r ON r.campaign_id=c.id WHERE c.id=? AND r.id=?")
+                        .bind(campaign).bind(recipient).fetch_optional(&mut *c).await.map_err(storage)?.ok_or(Error::NotFound("Recipient"))?;
+            // Every write of this operation addresses the recipient through this participant.
+            let participant = super::participants::resolve(
+                c,
+                ruphish_domain::reporting::CampaignId::new(campaign),
+                ruphish_domain::reporting::RecipientId::new(recipient),
+            )
+                .await
+                .map_err(storage)?
+                .ok_or(Error::NotFound("Recipient"))?;
             let parse = |column| -> Option<ruphish_application::datetime::Timestamp> {
                 row.try_get::<Option<String>, _>(column)
                     .ok()
@@ -59,7 +68,7 @@ macro_rules! repository {
             Ok((
                 parse("launch_date").or_else(|| parse("created_date")),
                 parse("completed_date"),
-                row.try_get("participant_id").map_err(storage)?,
+                participant,
             ))
         }
         pub(super) async fn load(
@@ -104,15 +113,14 @@ macro_rules! repository {
                 if change.action == Action::Add {
                     let fact = value.ok_or(Error::Internal)?;
                     if let Some(id) = query!("SELECT id FROM events WHERE campaign_id=? AND participant_id=? AND create_key=?")
-                        .bind(campaign).bind(participant).bind(&change.request_id).fetch_optional(&mut *tx).await.map_err(storage)? {
+                        .bind(campaign).bind(participant.id().get()).bind(&change.request_id).fetch_optional(&mut *tx).await.map_err(storage)? {
                         let record = load(&mut tx, campaign, recipient, id.try_get("id").map_err(storage)?).await?;
                         if record.revision != 0 || !record.current.same_values(&fact) { return Err(Error::Changed); }
                         return Ok(Outcome { id: record.id, event: Some(record) });
                     }
                     let RecordedKind::Known(kind) = &fact.kind else { return Err(Error::Internal); };
                     let id = super::events::record(&mut tx, &crate::database::events::NewEvent {
-                        campaign,
-                        recipient: Some(recipient),
+                        subject: crate::database::events::Subject::Participant(participant),
                         time: &fact.time,
                         kind: *kind,
                         metadata: crate::event_edit::metadata(&fact),
@@ -144,7 +152,7 @@ macro_rules! repository {
                     query!("DELETE FROM ruphish_participant_receipts WHERE event_id=?")
                         .bind(id).execute(&mut *tx).await.map_err(storage)?;
                     query!("DELETE FROM events WHERE id=? AND campaign_id=? AND participant_id=?")
-                        .bind(id).bind(campaign).bind(participant).execute(&mut *tx).await.map_err(storage)?;
+                        .bind(id).bind(campaign).bind(participant.id().get()).execute(&mut *tx).await.map_err(storage)?;
                     commit(tx).await?;
                     return Ok(Outcome { id, event: None });
                 }
@@ -155,7 +163,7 @@ macro_rules! repository {
                 let metadata = crate::participant_privacy::encode(&crate::event_edit::metadata(&fact))
                     .map_err(|_| Error::Internal)?;
                 query!("UPDATE events SET time=?,kind=?,metadata=?,edited=TRUE,revision=? WHERE id=? AND campaign_id=? AND participant_id=?")
-                    .bind(&fact.time).bind(kind.key()).bind(metadata).bind(revision).bind(id).bind(campaign).bind(participant)
+                    .bind(&fact.time).bind(kind.key()).bind(metadata).bind(revision).bind(id).bind(campaign).bind(participant.id().get())
                     .execute(&mut *tx).await.map_err(storage)?;
                 // Do not send edited values through an as-yet-undelivered original job.
                 query!("DELETE FROM ruphish_webhook_attempts WHERE job_id IN (SELECT id FROM ruphish_webhook_jobs WHERE event_id=?)")

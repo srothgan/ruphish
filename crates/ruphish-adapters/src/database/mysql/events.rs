@@ -17,8 +17,8 @@ pub(super) async fn record(
         .bind(v.source)
         .bind(v.client)
         .bind(v.create_key);
-    if let Some(recipient) = v.recipient {
-        query = query.bind(recipient);
+    if let Some(participant) = v.participant {
+        query = query.bind(participant);
     }
     let done = query.bind(v.campaign).execute(&mut *c).await?;
     if done.rows_affected() != 1 {

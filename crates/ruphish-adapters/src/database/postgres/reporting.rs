@@ -223,46 +223,15 @@ impl Snapshots for Reports {
                 GROUP BY a.id,a.email,a.first_name,a.last_name,a.delivery,a.position,a.due
                 ) recipient_rows ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
             "#)).fetch_all(&mut *tx).await.map_err(storage)?;
-        let created = ruphish_application::datetime::parse_stored(
-            &campaign
+        let created = crate::reporting::created_second(
+            campaign
                 .try_get::<Option<String>, _>("created_date")
-                .map_err(storage)?
-                .unwrap_or_default(),
-        )
-        .ok()
-        .map(|time| time.as_second());
-        let mut recipients = Vec::with_capacity(rows.len());
-        for r in rows {
-            recipients.push(Recipient {
-                id: r.try_get("id").map_err(storage)?,
-                email: r.try_get("email").map_err(storage)?,
-                name: r
-                    .try_get::<String, _>("name")
-                    .map_err(storage)?
-                    .trim()
-                    .into(),
-                // Every recipient has a delivery; a missing row is corrupt state.
-                delivery: ruphish_domain::campaign::DeliveryState::from_stored(
-                    &r.try_get::<String, _>("delivery").map_err(storage)?,
-                )
-                .ok_or(Error::Internal)?,
-                first_name: r.try_get("first_name").map_err(storage)?,
-                last_name: r.try_get("last_name").map_err(storage)?,
-                position: r.try_get("position").map_err(storage)?,
-                send_date: r.try_get("due").map_err(storage)?,
-                modified_date: ruphish_domain::campaign::recipient_modified(
-                    r.try_get("latest").map_err(storage)?,
-                    created,
-                ),
-                counts: [
-                    r.try_get("accepted").map_err(storage)?,
-                    r.try_get("opened").map_err(storage)?,
-                    r.try_get("clicked").map_err(storage)?,
-                    r.try_get("submitted").map_err(storage)?,
-                    r.try_get("reports").map_err(storage)?,
-                ],
-            });
-        }
+                .map_err(storage)?,
+        );
+        let recipients = rows
+            .iter()
+            .map(|row| crate::reporting::recipient(row, created, storage))
+            .collect::<Result<Vec<_>, _>>()?;
         let first = counts
             .try_get::<Option<i64>, _>("first")
             .map_err(storage)?

@@ -169,7 +169,8 @@ fn encode_campaign(
 fn encode_summary(c: &app::Campaign, lookup: &Lookup, now: i64) -> details::Summary {
     let progress = c.progress(now);
     let [sent, opened, clicked, submitted, reported] = app::progression(&progress);
-    let failed = progress.values().filter(|p| p.status == "Error").count();
+    // Delivery problems stay counted when the recipient also has engagement events.
+    let failed = c.results.iter().filter(|r| r.delivery.is_problem()).count();
     details::Summary {
         metadata: metadata(c, lookup),
         stats: details::Counts {

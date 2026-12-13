@@ -270,6 +270,11 @@ fn progression_is_shared_across_summaries_without_inventing_recorded_events() {
         (10,2,1,'unsent','presence@test'),
         (11,3,2,'other','presence@test');"#,
     );
+    // A failed delivery stays an error when an operator records engagement for the recipient.
+    database(
+        dir.path(),
+        "UPDATE ruphish_delivery SET state='failed' WHERE result_id=10",
+    );
     observe(
         dir.path(),
         r#"VALUES
@@ -375,6 +380,7 @@ fn progression_is_shared_across_summaries_without_inventing_recorded_events() {
         assert_eq!(unsent["stats"]["sent"], 0);
         assert_eq!(unsent["stats"]["opened"], 1);
         assert_eq!(unsent["stats"]["clicked"], 1);
+        assert_eq!(unsent["stats"]["error"], 1);
         let before = ruphish_application::datetime::now().as_second();
         let other = read(&base, "/api/campaigns/1/results", Some("other-key"));
         assert_eq!(other.status(), 200);

@@ -1,5 +1,4 @@
 //! Host-bound landing rendering and atomic engagement observations.
-use ruphish_application::datetime;
 use ruphish_application::{
     delivery::MessageInput,
     interactions::*,
@@ -37,14 +36,21 @@ impl Persistence for Interactions {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        let row=sqlx::query("SELECT r.id AS result_id,l.participant_id,r.campaign_id,r.user_id,r.email,r.first_name,r.last_name,r.position,dl.due,c.url,c.page_id,c.smtp_id,c.template_id,cp.redirect_url,cp.learning_page_id,cp.track_opens,c.learning_public_id FROM results r JOIN ruphish_participant_recipients l ON l.result_id=r.id JOIN ruphish_delivery dl ON dl.result_id=r.id JOIN campaigns c ON c.id=r.campaign_id AND c.user_id=r.user_id JOIN ruphish_campaign_domains cd ON cd.campaign_id=c.id JOIN ruphish_domains d ON d.id=cd.domain_id JOIN ruphish_campaign_policy cp ON cp.campaign_id=c.id WHERE r.r_id=$1 AND c.status!='Completed' AND d.origin=$2 AND d.enabled=TRUE AND (SELECT serves FROM ruphish_domain_policy WHERE id=d.id)").bind(rid).bind(origin).fetch_all(&mut *tx).await.map_err(storage)?;
+        let row=sqlx::query("SELECT r.id AS result_id,r.campaign_id,r.user_id,r.email,r.first_name,r.last_name,r.position,dl.due,c.url,c.page_id,c.smtp_id,c.template_id,cp.redirect_url,cp.learning_page_id,cp.track_opens,c.learning_public_id FROM results r JOIN ruphish_delivery dl ON dl.result_id=r.id JOIN campaigns c ON c.id=r.campaign_id AND c.user_id=r.user_id JOIN ruphish_campaign_domains cd ON cd.campaign_id=c.id JOIN ruphish_domains d ON d.id=cd.domain_id JOIN ruphish_campaign_policy cp ON cp.campaign_id=c.id WHERE r.r_id=$1 AND c.status!='Completed' AND d.origin=$2 AND d.enabled=TRUE AND (SELECT serves FROM ruphish_domain_policy WHERE id=d.id)").bind(rid).bind(origin).fetch_all(&mut *tx).await.map_err(storage)?;
         if row.len() != 1 {
             return Err(missing());
         }
         let row = &row[0];
-        let result_id: i64 = row.try_get("result_id").map_err(storage)?;
-        let participant_id: i64 = row.try_get("participant_id").map_err(storage)?;
         let campaign_id: i64 = row.try_get("campaign_id").map_err(storage)?;
+        // The interaction's subject is resolved once here; recording uses only this participant.
+        let participant = crate::database::postgres::participants::resolve(
+            &mut tx,
+            ruphish_domain::reporting::CampaignId::new(campaign_id),
+            ruphish_domain::reporting::RecipientId::new(row.try_get("result_id").map_err(storage)?),
+        )
+        .await
+        .map_err(storage)?
+        .ok_or_else(missing)?;
         let text = |key: &str| {
             row.try_get::<Option<String>, _>(key)
                 .map(|v| v.unwrap_or_default())
@@ -106,9 +112,7 @@ impl Persistence for Interactions {
             .await
             .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;
         Ok(Snapshot {
-            result_id,
-            participant_id,
-            campaign_id,
+            participant,
             send_date,
             rendering,
         })
@@ -120,13 +124,8 @@ impl Persistence for Interactions {
         action: &Action,
         now: i64,
     ) -> Result<(), Error> {
-        let Snapshot {
-            result_id,
-            participant_id,
-            campaign_id,
-            ..
-        } = snapshot;
-        let (result_id, participant_id, campaign_id) = (*result_id, *participant_id, *campaign_id);
+        let participant = snapshot.participant;
+        let (participant_id, campaign_id) = (participant.id().get(), participant.campaign().get());
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
@@ -161,55 +160,7 @@ impl Persistence for Interactions {
                 return Ok(());
             }
         }
-        let Some(kind) = action.kind() else {
-            return Ok(());
-        };
-        let request_id = match action {
-            Action::Submit { event_id, .. } => Some(event_id.as_str()),
-            _ => None,
-        };
-        if let Some(request_id) = request_id {
-            let duplicate: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ruphish_participant_receipts WHERE participant_id=$1 AND request_id=$2)")
-                .bind(participant_id).bind(request_id).fetch_one(&mut *tx).await.map_err(storage)?;
-            if duplicate {
-                return Ok(());
-            }
-        }
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events WHERE participant_id=$1")
-            .bind(participant_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(storage)?;
-        check_event_capacity(count, false)?;
-        let metadata = ruphish_domain::events::Metadata {
-            password_present: match action {
-                Action::Submit {
-                    password_present, ..
-                } => Some(*password_present),
-                _ => None,
-            },
-            ..Default::default()
-        };
-        let stamp = datetime::utc_seconds(now).map_err(|_| Error::Internal)?;
-        let event_id = super::events::record(
-            &mut tx,
-            &crate::database::events::NewEvent {
-                campaign: campaign_id,
-                recipient: Some(result_id),
-                time: &stamp,
-                kind,
-                metadata,
-                source: ruphish_domain::reporting::Source::Public,
-                client: action.client(),
-                create_key: None,
-            },
-        )
-        .await
-        .map_err(storage)?;
-        if let Some(request_id) = request_id {
-            sqlx::query("INSERT INTO ruphish_participant_receipts(participant_id,request_id,event_id) VALUES($1,$2,$3)")
-                .bind(participant_id).bind(request_id).bind(event_id).execute(&mut *tx).await.map_err(storage)?;
-        }
+        crate::database::postgres::participants::observe(&mut tx, participant, action, now).await?;
         tx.commit()
             .await
             .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;

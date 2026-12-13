@@ -335,7 +335,7 @@ async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_par
         .run_direct(None, &mut connection, false)
         .await
         .unwrap();
-    sqlx::raw_sql("INSERT INTO webhooks(id,name,url,secret,is_active) VALUES(71,'Receiver','https://receiver.example.test/hook','secret',1); INSERT INTO ruphish_webhook_state(webhook_id,revision,owner_id) VALUES(71,1,NULL); UPDATE ruphish_settings SET webhooks_enabled=1; INSERT INTO events(id,campaign_id,email,time,kind,metadata,source) VALUES(7,3,'ada@example.test','2026-01-01T00:00:00Z','email_opened','','public'); INSERT INTO campaigns(id,user_id,name,status) VALUES(3,1,'Released','In progress'),(4,1,'Other','Completed'); INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(3,''); INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES(30,3,1,'r30','grace@example.test','Email Sent'),(31,3,1,'r31','linus@example.test','Clicked Link'),(40,4,1,'r40','ada@example.test','Email Sent'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(8,3,30,'grace@example.test','2026-01-01T00:00:01Z','email_sent','','application'),(9,3,31,'linus@example.test','2026-01-01T00:00:02Z','link_clicked','','public'),(10,3,NULL,'','2026-01-01T00:00:00Z','campaign_created','','application'); INSERT INTO ruphish_event_receipts(result_id,request_id,event_id) VALUES(31,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',9);")
+    sqlx::raw_sql("INSERT INTO webhooks(id,name,url,secret,is_active) VALUES(71,'Receiver','https://receiver.example.test/hook','secret',1); INSERT INTO ruphish_webhook_state(webhook_id,revision,owner_id) VALUES(71,1,NULL); UPDATE ruphish_settings SET webhooks_enabled=1; INSERT INTO events(id,campaign_id,email,time,kind,metadata,source) VALUES(7,3,'ada@example.test','2026-01-01T00:00:00Z','email_opened','','public'); INSERT INTO campaigns(id,user_id,name,status) VALUES(3,1,'Released','In progress'),(4,1,'Other','Completed'); INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(3,''); INSERT INTO results(id,campaign_id,user_id,r_id,email,status) VALUES(30,3,1,'r30','grace@example.test','Email Sent'),(31,3,1,'r31','linus@example.test','Clicked Link'),(40,4,1,'r40','ada@example.test','Email Sent'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(8,3,30,'grace@example.test','2026-01-01T00:00:01Z','email_sent','','application'),(9,3,31,'linus@example.test','2026-01-01T00:00:02Z','link_clicked','','public'),(10,3,NULL,'','2026-01-01T00:00:00Z','campaign_created','','application'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(11,3,40,'old@example.test','2026-01-01T00:00:03Z','email_opened','','public'); INSERT INTO ruphish_event_receipts(result_id,request_id,event_id) VALUES(31,'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',9),(40,'dddddddddddddddddddddddddddddddd',11);")
         .execute(&mut connection)
         .await
         .unwrap();
@@ -369,8 +369,8 @@ async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_par
             1,
         ),
         (
-            "SELECT count(*) FROM events WHERE id IN (7,10) AND participant_id IS NULL",
-            2,
+            "SELECT count(*) FROM events WHERE id IN (7,10,11) AND participant_id IS NULL",
+            3,
         ),
         (
             "SELECT count(*) FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id WHERE (e.id=8 AND l.result_id=30) OR (e.id=9 AND l.result_id=31)",
@@ -385,17 +385,23 @@ async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_par
             "SELECT count(*) FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id WHERE l.result_id=31 AND r.request_id='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' AND r.event_id=9",
             1,
         ),
-        ("SELECT count(*) FROM ruphish_participant_receipts", 1),
-        // Event 7's address matches no recipient of its campaign, so only it keeps an attribution.
-        ("SELECT count(*) FROM ruphish_legacy_event_attributions", 1),
+        // A receipt whose event belongs to another campaign keeps deduplicating without that event.
         (
-            "SELECT count(*) FROM ruphish_legacy_event_attributions WHERE event_id=7 AND email='ada@example.test'",
+            "SELECT count(*) FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id WHERE l.result_id=40 AND r.request_id='dddddddddddddddddddddddddddddddd' AND r.event_id IS NULL",
             1,
+        ),
+        ("SELECT count(*) FROM ruphish_participant_receipts", 2),
+        // Event 7's address matches no recipient of its campaign, and event 11's recipient belongs to
+        // another campaign, so only they keep their stored address as an attribution.
+        ("SELECT count(*) FROM ruphish_legacy_event_attributions", 2),
+        (
+            "SELECT count(*) FROM ruphish_legacy_event_attributions WHERE (event_id=7 AND email='ada@example.test') OR (event_id=11 AND email='old@example.test')",
+            2,
         ),
         // Readers resolve every identity through the view: link, attribution or none.
         (
-            "SELECT count(*) FROM event_history WHERE (id=7 AND email='ada@example.test' AND recipient_id IS NULL) OR (id=8 AND email='grace@example.test' AND recipient_id=30) OR (id=9 AND email='linus@example.test' AND recipient_id=31) OR (id=10 AND email='' AND recipient_id IS NULL)",
-            4,
+            "SELECT count(*) FROM event_history WHERE (id=7 AND email='ada@example.test' AND recipient_id IS NULL) OR (id=8 AND email='grace@example.test' AND recipient_id=30) OR (id=9 AND email='linus@example.test' AND recipient_id=31) OR (id=10 AND email='' AND recipient_id IS NULL) OR (id=11 AND email='old@example.test' AND recipient_id IS NULL)",
+            5,
         ),
     ] {
         assert_eq!(

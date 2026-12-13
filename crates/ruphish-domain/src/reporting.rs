@@ -153,6 +153,41 @@ impl Mode {
     }
 }
 
+/// Distinct stored identities that reporting keeps apart, so the compiler rejects passing one
+/// where another is expected. Each wraps the storage key it was read from.
+macro_rules! identity {
+    ($($(#[$doc:meta])* $name:ident;)*) => {$(
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(i64);
+        impl $name {
+            /// Wrap a stored key of this identity.
+            pub const fn new(value: i64) -> Self {
+                Self(value)
+            }
+            /// The stored key, for binding.
+            pub const fn get(self) -> i64 {
+                self.0
+            }
+        }
+    )*};
+}
+identity! {
+    /// A campaign.
+    CampaignId;
+    /// A campaign recipient: the audience row that delivery and identified results address.
+    RecipientId;
+    /// A reporting participant, the only identity recipient events are stored with. A recipient
+    /// identity is never accepted in its place:
+    ///
+    /// ```compile_fail
+    /// use ruphish_domain::reporting::{ParticipantId, RecipientId};
+    /// fn record(_: ParticipantId) {}
+    /// record(RecipientId::new(1));
+    /// ```
+    ParticipantId;
+}
+
 /// Unpredictable, campaign-scoped participant identity: 32 lowercase hexadecimal characters.
 /// It is generated once and stored, never derived from recipient data or other tokens.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

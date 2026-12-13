@@ -39,21 +39,16 @@ impl Queue for Campaigns {
         let lost: Vec<(i64, i64)> = sqlx::query_as("SELECT campaign_id,result_id FROM ruphish_delivery WHERE state='submitting' AND lease_until<=? ORDER BY result_id").bind(now).fetch_all(&mut *tx).await.map_err(storage)?;
         let time = stamp(now)?;
         for (campaign, result) in lost {
-            events::record(
+            let subject = crate::database::sqlite::participants::subject(
                 &mut tx,
-                &NewEvent {
-                    campaign,
-                    recipient: Some(result),
-                    time: &time,
-                    kind: EventKind::EmailError,
-                    metadata: crate::database::events::outcome_unknown(),
-                    source: Source::Application,
-                    client: None,
-                    create_key: None,
-                },
+                ruphish_domain::reporting::CampaignId::new(campaign),
+                ruphish_domain::reporting::RecipientId::new(result),
             )
             .await
             .map_err(storage)?;
+            events::record(&mut tx, &NewEvent::outcome_unknown(subject, &time))
+                .await
+                .map_err(storage)?;
         }
         sqlx::query("UPDATE ruphish_delivery SET state='unknown',code='delivery_outcome_unknown' WHERE state='submitting' AND lease_until<=?").bind(now).execute(&mut *tx).await.map_err(storage)?;
         let active: i64 = sqlx::query_scalar(
@@ -229,22 +224,16 @@ impl Queue for Campaigns {
         if cooldown {
             sqlx::query("INSERT INTO ruphish_profile_cooldown VALUES(?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET until_time=max(until_time,excluded.until_time),revision=excluded.revision,blocked=excluded.blocked").bind(row.try_get::<i64,_>("smtp_id").map_err(storage)?).bind(next).bind(text(&row,"profile_revision")?).bind(state == DeliveryState::Blocked).execute(&mut *tx).await.map_err(storage)?;
         }
+        let subject = crate::database::sqlite::participants::subject(
+            &mut tx,
+            ruphish_domain::reporting::CampaignId::new(claim.campaign_id),
+            ruphish_domain::reporting::RecipientId::new(claim.result_id),
+        )
+        .await
+        .map_err(storage)?;
         events::record(
             &mut tx,
-            &NewEvent {
-                campaign: claim.campaign_id,
-                recipient: Some(claim.result_id),
-                time: &stamp(now)?,
-                kind: if outcome.is_ok() {
-                    EventKind::EmailSent
-                } else {
-                    EventKind::EmailError
-                },
-                metadata: crate::database::events::delivery(outcome.is_err().then_some(code)),
-                source: Source::Application,
-                client: None,
-                create_key: None,
-            },
+            &NewEvent::delivery(subject, &stamp(now)?, outcome.is_err().then_some(code)),
         )
         .await
         .map_err(storage)?;

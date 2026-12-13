@@ -19,7 +19,7 @@ fn request(
 }
 fn get(client: &reqwest::blocking::Client, base: &str, path: &str) -> Value {
     let response = request(client, base, reqwest::Method::GET, path, None);
-    assert_eq!(response.status(), 200, "{}", response.text().unwrap());
+    assert_eq!(response.status(), 200, "{path}: {}", response.text().unwrap());
     let value: Value = response.json().unwrap();
     if path.split('?').next().unwrap_or(path).ends_with("/results") {
         let snapshot: ruphish_contracts::campaign::reads::Results =
@@ -27,6 +27,84 @@ fn get(client: &reqwest::blocking::Client, base: &str, path: &str) -> Value {
         assert_eq!(serde_json::to_value(snapshot).unwrap(), value);
     }
     value
+}
+
+#[test]
+fn engagement_corrections_never_change_delivery_failure_counts() {
+    let directory = workspace();
+    write_config(directory.path(), &configuration());
+    let mut process = Process::start(directory.path(), "admin");
+    let base = format!("http://{}", process.ready()["admin"].as_str().unwrap());
+    super::auth_process::setup(&super::auth_process::browser(), &base);
+    seed(
+        directory.path(),
+        "INSERT INTO campaigns(id,user_id,name,status,launch_date) VALUES(93,1,'Failed delivery','In progress','2026-01-01T00:00:00Z'); INSERT INTO results(id,campaign_id,user_id,r_id,email) VALUES(93,93,1,'failed-delivery','failed@example.test'),(94,93,1,'accepted-delivery','accepted@example.test');",
+    );
+    database(
+        directory.path(),
+        r#"UPDATE campaigns SET frozen_content='{"template":{"id":1,"name":"Email","revision":1,"modified_date":"","content":{"subject":"","text":"Training","html":"","envelope_sender":"","attachments":[]}},"page":{"id":1,"name":"Page","revision":1,"modified_date":"","content":{"html":"<p>Training</p>","redirect_url":""}},"sender":{"id":1,"name":"Sender","revision":1,"modified_date":"","content":{"from_address":"training@example.test","headers":[]}},"learning_html":null}' WHERE id=93;"#,
+    );
+    database(
+        directory.path(),
+        "UPDATE ruphish_delivery SET state='failed' WHERE result_id=93; UPDATE ruphish_delivery SET state='accepted' WHERE result_id=94; INSERT INTO events(id,campaign_id,participant_id,time,kind,metadata,source) VALUES(931,93,(SELECT participant_id FROM ruphish_participant_recipients WHERE result_id=93),'2026-06-01T00:00:00Z','email_error','','application'),(932,93,(SELECT participant_id FROM ruphish_participant_recipients WHERE result_id=93),'2026-06-01T00:00:01Z','link_clicked','{}','public');",
+    );
+    let api = client();
+    let failures = |api: &reqwest::blocking::Client| {
+        let summary = get(api, &base, "/api/campaigns/93/summary");
+        let listed = get(api, &base, "/api/campaigns/summary")["campaigns"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == 93)
+            .unwrap()["stats"]["error"]
+            .clone();
+        let overview = get(api, &base, "/api/overview")["attention"]["delivery_problems"].clone();
+        (summary["stats"]["error"].clone(), listed, overview)
+    };
+    assert_eq!(failures(&api), (json!(1), json!(1), json!(1)));
+    let path = "/api/campaigns/93/recipients/93/events";
+    for change in [
+        // Engagement is recorded for the failed recipient and the accepted one alike.
+        json!({"request_id":"failure-add-submission","event_id":null,"revision":0,"action":"add","value":{"kind":"form_submitted","time":"2026-06-02T00:00:00Z","presence":{"password_present":true}}}),
+        json!({"request_id":"failure-edit-engagement","event_id":932,"revision":0,"action":"edit","value":{"kind":"email_reported","time":"2026-06-02T00:00:01Z","presence":{}}}),
+        json!({"request_id":"failure-add-open","event_id":null,"revision":0,"action":"add","value":{"kind":"email_opened","time":"2026-06-02T00:00:02Z","presence":{}}}),
+    ] {
+        let response = request(&api, &base, reqwest::Method::POST, path, Some(&change));
+        assert_eq!(response.status(), 200, "{}", response.text().unwrap());
+    }
+    // The delivery outcome's own event is read-only; corrections cannot remove the failure.
+    let erase = json!({"request_id":"failure-delete-outcome","event_id":931,"revision":0,"action":"delete","value":null});
+    assert_eq!(
+        request(&api, &base, reqwest::Method::POST, path, Some(&erase)).status(),
+        400
+    );
+    let accepted = json!({"request_id":"accepted-add-submission","event_id":null,"revision":0,"action":"add","value":{"kind":"form_submitted","time":"2026-06-02T00:00:00Z","presence":{}}});
+    assert_eq!(
+        request(
+            &api,
+            &base,
+            reqwest::Method::POST,
+            "/api/campaigns/93/recipients/94/events",
+            Some(&accepted)
+        )
+        .status(),
+        200
+    );
+    assert_eq!(
+        failures(&api),
+        (json!(1), json!(1), json!(1)),
+        "engagement corrections never change delivery failure counts"
+    );
+    let results = get(&api, &base, "/api/campaigns/93/results");
+    let delivery: Vec<_> = results["recipients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["id"].clone(), r["delivery"].clone()))
+        .collect();
+    assert!(delivery.contains(&(json!(93), json!("failed"))), "{delivery:?}");
+    assert!(delivery.contains(&(json!(94), json!("accepted"))), "{delivery:?}");
+    process.stop();
 }
 
 #[test]

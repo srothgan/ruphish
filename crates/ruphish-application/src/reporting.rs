@@ -4,8 +4,33 @@ use crate::{auth::Identity, resources::Error};
 pub use ruphish_domain::{
     campaign::{CampaignStatus, DeliveryState},
     events::{Kind, RecordedKind},
-    reporting::{Mode, Observations, ParticipantReference, Source},
+    reporting::{
+        CampaignId, Mode, Observations, ParticipantId, ParticipantReference, RecipientId, Source,
+    },
 };
+
+/// A campaign participant's stored identity, as the storage provider resolved it from the
+/// recipient association. An operation on a recipient resolves it once and uses it for every
+/// write, so it never addresses the participant through the audience row again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Participant {
+    campaign: CampaignId,
+    id: ParticipantId,
+}
+impl Participant {
+    /// The participant `id` of `campaign`, read from the recipient association.
+    pub const fn resolved(campaign: CampaignId, id: ParticipantId) -> Self {
+        Self { campaign, id }
+    }
+    /// Owning campaign.
+    pub const fn campaign(self) -> CampaignId {
+        self.campaign
+    }
+    /// Stored participant identity.
+    pub const fn id(self) -> ParticipantId {
+        self.id
+    }
+}
 
 /// One query owns filter semantics across tables, charts and exports.
 #[derive(Clone)]

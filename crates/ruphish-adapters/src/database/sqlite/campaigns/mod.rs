@@ -16,10 +16,7 @@ use ruphish_application::{
     campaign::*,
     resources::{Content, Error, Kind, Page, Profile, Recipient, Resource, Template},
 };
-use ruphish_domain::{
-    events::Kind as EventKind,
-    reporting::{Mode as ReportingMode, Source},
-};
+use ruphish_domain::{events::Kind as EventKind, reporting::Mode as ReportingMode};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 
 /// Campaign adapter shares the startup-owned database pool.
@@ -739,28 +736,26 @@ impl Repository for Campaigns {
             .await
             .map_err(storage)?;
         let time = stamp(now)?;
-        let metadata =
-            crate::database::events::reconciliation(action, caller.id).ok_or(Error::Internal)?;
-        let event = |kind| NewEvent {
-            campaign,
-            recipient: Some(result),
-            time: &time,
-            kind,
-            metadata: metadata.clone(),
-            source: Source::Application,
-            client: None,
-            create_key: None,
+        let subject = crate::database::sqlite::participants::subject(
+            &mut tx,
+            ruphish_domain::reporting::CampaignId::new(campaign),
+            ruphish_domain::reporting::RecipientId::new(result),
+        )
+        .await
+        .map_err(storage)?;
+        let event = |kind| {
+            NewEvent::reconciliation(subject, &time, kind, action, caller.id).ok_or(Error::Internal)
         };
         if target == DeliveryState::Accepted {
             let sent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM event_history WHERE campaign_id=? AND recipient_id=? AND message='Email Sent')")
                 .bind(campaign).bind(result).fetch_one(&mut *tx).await.map_err(storage)?;
             if !sent {
-                events::record(&mut tx, &event(EventKind::EmailSent))
+                events::record(&mut tx, &event(EventKind::EmailSent)?)
                     .await
                     .map_err(storage)?;
             }
         }
-        events::record(&mut tx, &event(EventKind::DeliveryReconciled))
+        events::record(&mut tx, &event(EventKind::DeliveryReconciled)?)
             .await
             .map_err(storage)?;
         tx.commit().await.map_err(storage)?;
@@ -855,16 +850,7 @@ impl Campaigns {
             .map_err(storage)?;
         events::record(
             &mut tx,
-            &NewEvent {
-                campaign: id,
-                recipient: None,
-                time: &created,
-                kind: EventKind::CampaignCreated,
-                metadata: Default::default(),
-                source: Source::Application,
-                client: None,
-                create_key: None,
-            },
+            &NewEvent::campaign_created(ruphish_domain::reporting::CampaignId::new(id), &created),
         )
         .await
         .map_err(storage)?;
@@ -881,10 +867,15 @@ impl Campaigns {
             };
             let result=sqlx::query("INSERT INTO results(campaign_id,user_id,r_id,email,first_name,last_name,position) VALUES(?,?,?,?,?,?,?)").bind(id).bind(caller.id).bind(rid).bind(&r.email).bind(&r.first_name).bind(&r.last_name).bind(&r.position).execute(&mut *tx).await.map_err(storage)?.last_insert_rowid();
             sqlx::query("INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) VALUES(?,?,'ready',?)").bind(result).bind(id).bind(due).execute(&mut *tx).await.map_err(storage)?;
-            audience.push(result);
+            audience.push(ruphish_domain::reporting::RecipientId::new(result));
         }
         // Reporting identities exist before any send or observation can reference them.
-        crate::database::sqlite::participants::allocate(&mut tx, id, &audience).await?;
+        crate::database::sqlite::participants::allocate(
+            &mut tx,
+            ruphish_domain::reporting::CampaignId::new(id),
+            &audience,
+        )
+        .await?;
         if let Some(request) = &input.idempotency {
             idempotency::remember(&mut tx, caller.id, Operation::Campaign, request, id).await?;
         }

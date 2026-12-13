@@ -2007,16 +2007,32 @@ async fn sqlite_provider_contract() {
     db.close().await;
 }
 
+/// The startup lock bound of contract checks that two startups serialize.
+const SERIALIZED_STARTUP_SECONDS: u32 = 120;
+
 #[tokio::test]
 #[ignore = "Requires the canonical MySQL acceptance service and RUPHISH_MYSQL_TEST_PORT"]
 async fn mysql_provider_contract() {
     let (inspector, config) = fixture().await;
+    // Concurrent startups serialize on the migration lock. This checks serialization, not the
+    // wait bound: a cold migration on a server stalled by redo-log pressure can outlast the
+    // production bound, so the waiting startup gets a bound no stall plausibly exceeds.
+    let mut startup = config.clone();
+    startup.lock_timeout_seconds = SERIALIZED_STARTUP_SECONDS;
     let (first, second) = tokio::join!(
-        database::open(Config::MySql(config.clone()), Policy::default()),
-        database::open(Config::MySql(config.clone()), Policy::default())
+        database::open(Config::MySql(startup.clone()), Policy::default()),
+        database::open(Config::MySql(startup), Policy::default())
     );
-    let db = first.unwrap();
-    let peer = second.unwrap();
+    first.unwrap().close().await;
+    second.unwrap().close().await;
+    let (db, peer) = (
+        database::open(Config::MySql(config.clone()), Policy::default())
+            .await
+            .unwrap(),
+        database::open(Config::MySql(config.clone()), Policy::default())
+            .await
+            .unwrap(),
+    );
     session_history::check(&db.sessions(), &peer.sessions()).await;
     let mut inspect = Inspector::Mysql(inspector);
     workflows(&db, &mut inspect).await;
@@ -2886,6 +2902,28 @@ async fn mysql_rejects_schema_drift_dirty_history_and_unknown_versions_without_r
         );
         sqlx::raw_sql("DELETE FROM _sqlx_migrations; INSERT INTO _sqlx_migrations SELECT * FROM fixture_history; DROP TEMPORARY TABLE fixture_history").execute(&mut inspector).await.unwrap();
     }
+    // A forward migration recorded with a foreign checksum is rejected before its pending
+    // removal resumes: the interrupted removal's objects and its progress marker survive.
+    sqlx::raw_sql("CREATE TEMPORARY TABLE fixture_history AS SELECT * FROM _sqlx_migrations; UPDATE _sqlx_migrations SET checksum=UNHEX(REPEAT('00',48)) WHERE version=2; CREATE TABLE ruphish_event_receipts (result_id BIGINT NOT NULL, request_id VARCHAR(255) NOT NULL, event_id BIGINT, PRIMARY KEY (result_id, request_id)) ENGINE=InnoDB; ALTER TABLE events ADD COLUMN email VARCHAR(255), ADD COLUMN recipient_id BIGINT; CREATE TABLE _ruphish_migration_progress (version BIGINT NOT NULL PRIMARY KEY, phase VARCHAR(16) NOT NULL) ENGINE=InnoDB; INSERT INTO _ruphish_migration_progress VALUES(2,'removal')")
+        .execute(&mut inspector)
+        .await
+        .unwrap();
+    assert!(matches!(
+        database::open(Config::MySql(config.clone()), Policy::default()).await,
+        Err(database::Error::UnsupportedSchema)
+    ));
+    let untouched: i64 = sqlx::query_scalar("SELECT (SELECT count(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ruphish_event_receipts')+(SELECT count(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='events' AND COLUMN_NAME IN ('email','recipient_id'))+(SELECT count(*) FROM _ruphish_migration_progress WHERE version=2 AND phase='removal')")
+        .fetch_one(&mut inspector)
+        .await
+        .unwrap();
+    assert_eq!(
+        untouched, 4,
+        "pending removal objects and the marker survive a rejected history"
+    );
+    sqlx::raw_sql("DELETE FROM _sqlx_migrations; INSERT INTO _sqlx_migrations SELECT * FROM fixture_history; DROP TEMPORARY TABLE fixture_history; DROP TABLE ruphish_event_receipts; ALTER TABLE events DROP COLUMN email, DROP COLUMN recipient_id; DROP TABLE _ruphish_migration_progress")
+        .execute(&mut inspector)
+        .await
+        .unwrap();
     for (change, restore) in [
         (
             "ALTER TABLE ruphish_webhook_jobs ALTER COLUMN state SET DEFAULT 'accepted'",
@@ -2994,20 +3032,26 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
     .run_direct(None, &mut inspector, false)
     .await
     .unwrap();
-    sqlx::raw_sql("INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) VALUES(1,'owner','owner-key',1,FALSE,FALSE); INSERT INTO ruphish_auth_state VALUES(1,0); INSERT INTO campaigns(id,user_id,name,status) VALUES(10,1,'Interrupted','In progress'); INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(10,''); INSERT INTO results(id,campaign_id,user_id,r_id,email,status,send_date) VALUES(11,10,1,'r11','alice@example.test','Clicked Link','2026-01-01T00:00:00Z'),(12,10,1,'r12','bob@example.test','Error','2026-01-01T00:00:00Z'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(101,10,11,'alice@example.test','2026-06-01T00:00:00Z','link_clicked','{}','public'),(102,10,NULL,'ghost@example.test','2026-06-01T00:00:01Z','email_opened','','legacy'); INSERT INTO ruphish_event_receipts(result_id,request_id,event_id) VALUES(11,'cccccccccccccccccccccccccccccccc',NULL);")
+    sqlx::raw_sql("INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) VALUES(1,'owner','owner-key',1,FALSE,FALSE); INSERT INTO ruphish_auth_state VALUES(1,0); INSERT INTO campaigns(id,user_id,name,status) VALUES(10,1,'Interrupted','In progress'),(20,1,'Other','Completed'); INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(10,''),(20,''); INSERT INTO results(id,campaign_id,user_id,r_id,email,status,send_date) VALUES(11,10,1,'r11','alice@example.test','Clicked Link','2026-01-01T00:00:00Z'),(12,10,1,'r12','bob@example.test','Error','2026-01-01T00:00:00Z'),(21,20,1,'r21','carol@example.test','Email Sent','2026-01-01T00:00:00Z'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(101,10,11,'alice@example.test','2026-06-01T00:00:00Z','link_clicked','{}','public'),(102,10,NULL,'ghost@example.test','2026-06-01T00:00:01Z','email_opened','','legacy'),(103,10,21,'old@example.test','2026-06-01T00:00:02Z','email_opened','','public'); INSERT INTO ruphish_event_receipts(result_id,request_id,event_id) VALUES(11,'cccccccccccccccccccccccccccccccc',NULL),(21,'dddddddddddddddddddddddddddddddd',103);")
         .execute(&mut inspector)
         .await
         .unwrap();
-    // MySQL commits each DDL statement, so a stopped migration 2 leaves some objects and no history row.
-    for ddl in include_str!("../migrations/mysql/2_reporting_participants.sql")
-        .lines()
-        .filter(|line| line.starts_with("ALTER TABLE ") && line.contains(" ADD COLUMN "))
-    {
-        sqlx::raw_sql(sqlx::AssertSqlSafe(ddl.to_owned()))
-            .execute(&mut inspector)
-            .await
-            .unwrap();
-    }
+    // Objects of migration 2 that no started migration created are schema drift, not progress.
+    let partial = "ALTER TABLE ruphish_campaign_policy ADD COLUMN reporting_mode VARCHAR(16) NOT NULL DEFAULT 'identified' CHECK (reporting_mode IN ('identified', 'pseudonymous')); ALTER TABLE events ADD COLUMN participant_id BIGINT";
+    sqlx::raw_sql(partial)
+        .execute(&mut inspector)
+        .await
+        .unwrap();
+    assert!(matches!(
+        database::open(Config::MySql(config.clone()), Policy::default()).await,
+        Err(database::Error::UnsupportedSchema)
+    ));
+    // MySQL commits each DDL statement, so a start stopped in migration 2's schema phase leaves
+    // its progress marker, some objects and no history row.
+    sqlx::raw_sql("CREATE TABLE _ruphish_migration_progress (version BIGINT NOT NULL PRIMARY KEY, phase VARCHAR(16) NOT NULL) ENGINE=InnoDB; INSERT INTO _ruphish_migration_progress VALUES(2,'schema')")
+        .execute(&mut inspector)
+        .await
+        .unwrap();
     let db = database::open(Config::MySql(config.clone()), Policy::default())
         .await
         .unwrap();
@@ -3024,7 +3068,7 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
         (
             "every recipient is a participant",
             "SELECT count(*) FROM ruphish_participant_recipients",
-            2,
+            3,
         ),
         (
             "the recipient's event references its participant",
@@ -3034,6 +3078,16 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
         (
             "an unmatched event keeps its address",
             "SELECT count(*) FROM ruphish_legacy_event_attributions WHERE event_id=102 AND email='ghost@example.test'",
+            1,
+        ),
+        (
+            "an event of another campaign's recipient keeps its address",
+            "SELECT count(*) FROM events e JOIN ruphish_legacy_event_attributions a ON a.event_id=e.id WHERE e.id=103 AND e.participant_id IS NULL AND a.email='old@example.test'",
+            1,
+        ),
+        (
+            "a receipt keeps deduplicating without another campaign's event",
+            "SELECT count(*) FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id WHERE l.result_id=21 AND r.request_id='dddddddddddddddddddddddddddddddd' AND r.event_id IS NULL",
             1,
         ),
         (
@@ -3050,15 +3104,25 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
     ] {
         assert_eq!(inspect.scalar(query).await, expected, "{guarantee}");
     }
+    let marker = "SELECT count(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='_ruphish_migration_progress'";
+    assert_eq!(
+        inspect.scalar(marker).await,
+        0,
+        "a completed migration drops its marker"
+    );
     let references = participants::invariants(&mut inspect).await;
-    // A removal stopped by a crash leaves the objects it had not dropped; the next start drops them.
-    inspect.execute("CREATE TABLE ruphish_event_receipts (result_id BIGINT NOT NULL, request_id VARCHAR(255) NOT NULL, event_id BIGINT, PRIMARY KEY (result_id, request_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin; ALTER TABLE results ADD COLUMN status VARCHAR(255), ADD COLUMN reported BOOLEAN DEFAULT 0, ADD COLUMN send_date VARCHAR(40), ADD COLUMN modified_date VARCHAR(40), ADD COLUMN ip VARCHAR(255), ADD COLUMN latitude DOUBLE, ADD COLUMN longitude DOUBLE").await;
+    // A start stopped in the removal phase leaves its marker and the objects it had not dropped.
+    let superseded = "CREATE TABLE ruphish_event_receipts (result_id BIGINT NOT NULL, request_id VARCHAR(255) NOT NULL, event_id BIGINT, PRIMARY KEY (result_id, request_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin; ALTER TABLE results ADD COLUMN status VARCHAR(255), ADD COLUMN reported BOOLEAN DEFAULT 0, ADD COLUMN send_date VARCHAR(40), ADD COLUMN modified_date VARCHAR(40), ADD COLUMN ip VARCHAR(255), ADD COLUMN latitude DOUBLE, ADD COLUMN longitude DOUBLE";
+    let removal = "CREATE TABLE _ruphish_migration_progress (version BIGINT NOT NULL PRIMARY KEY, phase VARCHAR(16) NOT NULL) ENGINE=InnoDB; INSERT INTO _ruphish_migration_progress VALUES(2,'removal')";
+    inspect.execute(superseded).await;
+    inspect.execute(removal).await;
     for _ in 0..2 {
         let db = database::open(Config::MySql(config.clone()), Policy::default())
             .await
             .unwrap();
         db.close().await;
         assert_eq!(inspect.scalar(removed).await, 0, "removal resumes");
+        assert_eq!(inspect.scalar(marker).await, 0, "resumed removal completes");
         assert_eq!(
             participants::invariants(&mut inspect).await,
             references,
@@ -3066,10 +3130,25 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
         );
         assert_eq!(inspect.scalar(receipts).await, 1);
     }
+    // After completion, a superseded object that reappears is drift: startup rejects it and
+    // never removes it.
+    inspect.execute(superseded).await;
+    assert!(matches!(
+        database::open(Config::MySql(config.clone()), Policy::default()).await,
+        Err(database::Error::UnsupportedSchema)
+    ));
+    assert_eq!(
+        inspect
+            .scalar("SELECT count(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ruphish_event_receipts'")
+            .await,
+        1,
+        "drift is preserved"
+    );
     // Columns of one atomic removal statement cannot be found only partly removed.
     inspect
-        .execute("ALTER TABLE results ADD COLUMN status VARCHAR(255)")
+        .execute("DROP TABLE ruphish_event_receipts; ALTER TABLE results DROP COLUMN reported, DROP COLUMN send_date, DROP COLUMN modified_date, DROP COLUMN ip, DROP COLUMN latitude, DROP COLUMN longitude")
         .await;
+    inspect.execute(removal).await;
     assert!(matches!(
         database::open(Config::MySql(config.clone()), Policy::default()).await,
         Err(database::Error::UnsupportedSchema)
@@ -3179,14 +3258,104 @@ async fn mysql_legacy_queue_quarantines_ambiguity_and_retains_service_configurat
 
 #[tokio::test]
 #[ignore = "Requires canonical PostgreSQL fixture and RUPHISH_POSTGRES_TEST_PORT"]
+async fn postgres_participant_migration_backfills_campaign_scoped_identity() {
+    use sqlx::migrate::{Migration, MigrationType, Migrator};
+    use std::borrow::Cow;
+    let (mut admin, config) = postgres_fixture().await;
+    let mut inspector = postgres_inspect(&config).await;
+    // A 0.1.0 database: the released baseline alone, recorded with its own checksum.
+    sqlx::raw_sql("CREATE SCHEMA ruphish")
+        .execute(&mut inspector)
+        .await
+        .unwrap();
+    Migrator {
+        migrations: Cow::Owned(vec![Migration::new(
+            1,
+            Cow::Borrowed("release baseline"),
+            MigrationType::Simple,
+            sqlx::SqlSafeStr::into_sql_str(include_str!("../migrations/postgres/1_baseline.sql")),
+            false,
+        )]),
+        locking: false,
+        ..Migrator::DEFAULT
+    }
+    .run_direct(None, &mut inspector, false)
+    .await
+    .unwrap();
+    sqlx::raw_sql("INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) VALUES(1,'owner','owner-key',1,FALSE,FALSE); INSERT INTO ruphish_auth_state VALUES(1,0); INSERT INTO campaigns(id,user_id,name,status) VALUES(10,1,'Released','In progress'),(20,1,'Other','Completed'); INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(10,''),(20,''); INSERT INTO results(id,campaign_id,user_id,r_id,email,status,send_date) VALUES(11,10,1,'r11','alice@example.test','Clicked Link','2026-01-01T00:00:00Z'),(21,20,1,'r21','carol@example.test','Email Sent','2026-01-01T00:00:00Z'); INSERT INTO events(id,campaign_id,recipient_id,email,time,kind,metadata,source) VALUES(101,10,11,'alice@example.test','2026-06-01T00:00:00Z','link_clicked','{}','public'),(102,10,NULL,'ghost@example.test','2026-06-01T00:00:01Z','email_opened','','legacy'),(103,10,21,'old@example.test','2026-06-01T00:00:02Z','email_opened','','public'); INSERT INTO ruphish_event_receipts(result_id,request_id,event_id) VALUES(11,'cccccccccccccccccccccccccccccccc',101),(21,'dddddddddddddddddddddddddddddddd',103);")
+        .execute(&mut inspector)
+        .await
+        .unwrap();
+    let db = database::open(Config::Postgres(config.clone()), Policy::default())
+        .await
+        .unwrap();
+    db.close().await;
+    let mut inspect = Inspector::Postgres(inspector);
+    for (guarantee, query, expected) in [
+        (
+            "the migration is recorded",
+            "SELECT count(*) FROM _sqlx_migrations WHERE version=2 AND success",
+            1,
+        ),
+        (
+            "the recipient's event references its participant",
+            "SELECT count(*) FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id WHERE e.id=101 AND l.result_id=11",
+            1,
+        ),
+        (
+            "an unmatched event keeps its address",
+            "SELECT count(*) FROM ruphish_legacy_event_attributions WHERE event_id=102 AND email='ghost@example.test'",
+            1,
+        ),
+        (
+            "an event of another campaign's recipient keeps its address",
+            "SELECT count(*) FROM events e JOIN ruphish_legacy_event_attributions a ON a.event_id=e.id WHERE e.id=103 AND e.participant_id IS NULL AND a.email='old@example.test'",
+            1,
+        ),
+        (
+            "history resolves every event within its own campaign",
+            "SELECT count(*) FROM event_history WHERE (id=101 AND email='alice@example.test' AND recipient_id=11) OR (id=102 AND email='ghost@example.test' AND recipient_id IS NULL) OR (id=103 AND email='old@example.test' AND recipient_id IS NULL)",
+            3,
+        ),
+        (
+            "the recipient's receipt keeps its event",
+            "SELECT count(*) FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id WHERE l.result_id=11 AND r.request_id='cccccccccccccccccccccccccccccccc' AND r.event_id=101",
+            1,
+        ),
+        (
+            "a receipt keeps deduplicating without another campaign's event",
+            "SELECT count(*) FROM ruphish_participant_receipts r JOIN ruphish_participant_recipients l ON l.participant_id=r.participant_id WHERE l.result_id=21 AND r.request_id='dddddddddddddddddddddddddddddddd' AND r.event_id IS NULL",
+            1,
+        ),
+    ] {
+        assert_eq!(inspect.scalar(query).await, expected, "{guarantee}");
+    }
+    participants::invariants(&mut inspect).await;
+    drop(inspect);
+    postgres_cleanup(&mut admin, &config).await;
+}
+
+#[tokio::test]
+#[ignore = "Requires canonical PostgreSQL fixture and RUPHISH_POSTGRES_TEST_PORT"]
 async fn postgres_provider_contract() {
     let (mut inspector, config) = postgres_fixture().await;
+    // Concurrent startups serialize on the migration lock. This checks serialization, not the
+    // wait bound: a cold migration under load can outlast the fixture's short wait, so the
+    // waiting startup gets a bound no stall plausibly exceeds.
+    let mut startup = config.clone();
+    startup.lock_timeout_seconds = SERIALIZED_STARTUP_SECONDS;
     let (first, second) = tokio::join!(
-        database::open(Config::Postgres(config.clone()), Policy::default()),
-        database::open(Config::Postgres(config.clone()), Policy::default())
+        database::open(Config::Postgres(startup.clone()), Policy::default()),
+        database::open(Config::Postgres(startup), Policy::default())
     );
-    let db = first.unwrap();
-    let peer = second.unwrap();
+    first.unwrap().close().await;
+    second.unwrap().close().await;
+    let db = database::open(Config::Postgres(config.clone()), Policy::default())
+        .await
+        .unwrap();
+    let peer = database::open(Config::Postgres(config.clone()), Policy::default())
+        .await
+        .unwrap();
     session_history::check(&db.sessions(), &peer.sessions()).await;
     let mut previous = Inspector::Postgres(postgres_inspect(&config).await);
     workflows(&db, &mut previous).await;

@@ -14,8 +14,8 @@ pub(super) async fn record(c: &mut PgConnection, event: &NewEvent<'_>) -> Result
         .bind(v.source)
         .bind(v.client)
         .bind(v.create_key);
-    if let Some(recipient) = v.recipient {
-        query = query.bind(recipient);
+    if let Some(participant) = v.participant {
+        query = query.bind(participant);
     }
     let id = query
         .bind(v.campaign)

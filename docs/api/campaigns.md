@@ -409,8 +409,8 @@ The response also includes [attribution](conventions.md#attribution). `template`
 | `id` | `string` | Opaque public recipient identifier. |
 | `status` | `string` | Gophish-compatible status derived from the recipient's delivery state and recorded events: `Submitted Data`, `Clicked Link` or `Email Opened` when such an event exists, otherwise `Email Sent` (accepted), `Retrying`, `Error` (failed, blocked or uncertain outcome), or `Scheduled` until unsent or cancelled work is due and `Sending` after. |
 | `reported` | `boolean` | Whether a report event is recorded. |
-| `send_date` | `string or null` | Delivery due time: scheduled, next retry, or last outcome; null when unknown. |
-| `modified_date` | `string or null` | Latest recorded event for the recipient, or the campaign creation time without one; null when unknown. |
+| `send_date` | `string or null` | Delivery due time in whole UTC seconds: scheduled, next retry, or last outcome; null when unknown. |
+| `modified_date` | `string or null` | Latest recorded event for the recipient, or the campaign creation time without one, in whole UTC seconds; null when unknown. The event itself keeps its recorded precision in the timeline. |
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
@@ -992,7 +992,7 @@ Example response:
 | `clicked` | `integer` | Cumulative clicks. |
 | `submitted_data` | `integer` | Recorded submissions. |
 | `email_reported` | `integer` | Independent reports. |
-| `error` | `integer` | Failed recipients. |
+| `error` | `integer` | Recipients whose delivery failed, is blocked, or has an uncertain outcome, counted even when they have engagement events. |
 
 These summary counts represent recipient progression: a submission contributes to clicked and opened counts, and a click contributes to opened. SMTP acceptance is never inferred. Use [results](results-and-exports.md) for separate observed totals and unique counts.
 

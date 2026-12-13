@@ -292,18 +292,16 @@ impl MailboxQueue for Integrations {
             if let Some((result, campaign)) = &result {
                 let stamp =
                     ruphish_application::datetime::utc(ruphish_application::datetime::now());
+                let subject = crate::database::sqlite::participants::subject(
+                    &mut tx,
+                    ruphish_domain::reporting::CampaignId::new(*campaign),
+                    ruphish_domain::reporting::RecipientId::new(*result),
+                )
+                .await
+                .map_err(|_| "mailbox_storage_failed")?;
                 crate::database::sqlite::events::record(
                     &mut tx,
-                    &crate::database::events::NewEvent {
-                        campaign: *campaign,
-                        recipient: Some(*result),
-                        time: &stamp,
-                        kind: ruphish_domain::events::Kind::EmailReported,
-                        metadata: Default::default(),
-                        source: ruphish_domain::reporting::Source::Mailbox,
-                        client: None,
-                        create_key: None,
-                    },
+                    &crate::database::events::NewEvent::reported(subject, &stamp),
                 )
                 .await
                 .map_err(|_| "mailbox_storage_failed")?;

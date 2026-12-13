@@ -757,20 +757,27 @@ async fn every_creation_write_boundary_rolls_back_the_whole_launch() {
     let (fixture, path) = fixture().await;
     let db = prepared_database(&path, &fixture).await;
     let store = db.campaigns();
-    for table in [
-        "campaigns",
-        "ruphish_campaign_policy",
-        "ruphish_campaign_groups",
-        "events",
-        "results",
-        "ruphish_delivery",
-        "ruphish_campaign_creation",
+    // A participant reference collision fails only the second allocation, after the first
+    // participant and its recipient association were written in the launch transaction.
+    let collision =
+        "WHEN EXISTS (SELECT 1 FROM ruphish_participants WHERE campaign_id=NEW.campaign_id)";
+    for (table, condition) in [
+        ("campaigns", ""),
+        ("ruphish_campaign_policy", ""),
+        ("ruphish_campaign_groups", ""),
+        ("events", ""),
+        ("results", ""),
+        ("ruphish_delivery", ""),
+        ("ruphish_participants", ""),
+        ("ruphish_participants", collision),
+        ("ruphish_participant_recipients", ""),
+        ("ruphish_campaign_creation", ""),
     ] {
         let before: i64 = sqlx::query_scalar("SELECT count(*) FROM campaigns")
             .fetch_one(&db.inspection_pool())
             .await
             .unwrap();
-        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER reject_write BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT,'injected'); END;"))).execute(&db.inspection_pool()).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("CREATE TRIGGER reject_write BEFORE INSERT ON {table} {condition} BEGIN SELECT RAISE(ABORT,'UNIQUE constraint failed: {table}'); END;"))).execute(&db.inspection_pool()).await.unwrap();
         let mut request = input(&fixture);
         request.idempotency = Some(("atomic".into(), "digest".into()));
         assert!(
@@ -778,7 +785,7 @@ async fn every_creation_write_boundary_rolls_back_the_whole_launch() {
                 .create(caller(), request, 1_900_000_000)
                 .await
                 .is_err(),
-            "{table}"
+            "{table} {condition}"
         );
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM campaigns")
@@ -793,6 +800,7 @@ async fn every_creation_write_boundary_rolls_back_the_whole_launch() {
             "events",
             "results",
             "ruphish_delivery",
+            "ruphish_participants",
         ] {
             let query = format!(
                 "SELECT count(*) FROM {child} WHERE campaign_id NOT IN (SELECT id FROM campaigns)"
@@ -803,9 +811,19 @@ async fn every_creation_write_boundary_rolls_back_the_whole_launch() {
                     .await
                     .unwrap(),
                 0,
-                "{table}: {child}"
+                "{table} {condition}: {child}"
             );
         }
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT count(*) FROM ruphish_participant_recipients WHERE participant_id NOT IN (SELECT id FROM ruphish_participants) OR result_id NOT IN (SELECT id FROM results)"
+            )
+            .fetch_one(&db.inspection_pool())
+            .await
+            .unwrap(),
+            0,
+            "{table} {condition}: no recipient association outlives its participant"
+        );
         // Creation receipts outlive deleted campaigns, so check this failed
         // operation directly rather than treating receipts as campaign children.
         assert_eq!(
@@ -817,13 +835,25 @@ async fn every_creation_write_boundary_rolls_back_the_whole_launch() {
             .await
             .unwrap(),
             0,
-            "{table}: failed launch must not retain a creation receipt"
+            "{table} {condition}: failed launch must not retain a creation receipt"
         );
         sqlx::raw_sql("DROP TRIGGER reject_write")
             .execute(&db.inspection_pool())
             .await
             .unwrap();
     }
+    // The collision case reached a second allocation: this audience has several recipients.
+    let launched = store
+        .create(caller(), input(&fixture), 1_900_000_000)
+        .await
+        .unwrap();
+    let participants: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM ruphish_participants WHERE campaign_id=?")
+            .bind(launched.id)
+            .fetch_one(&db.inspection_pool())
+            .await
+            .unwrap();
+    assert!(participants >= 2, "{participants}");
     db.close().await;
 }
 #[tokio::test]

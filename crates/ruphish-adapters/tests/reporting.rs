@@ -121,7 +121,7 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
         .execute(&pool)
         .await
         .unwrap();
-    sqlx::query("INSERT INTO events(campaign_id,participant_id,time,kind,metadata,source) SELECT ?,participant_id,'2026-10-20T01:00:00-03:00','email_opened','{}','public' FROM ruphish_participant_recipients WHERE result_id=9001")
+    sqlx::query("INSERT INTO events(campaign_id,participant_id,time,kind,metadata,source) SELECT ?,participant_id,'2026-10-20T01:00:00.123456789-03:00','email_opened','{}','public' FROM ruphish_participant_recipients WHERE result_id=9001")
         .bind(campaign)
         .execute(&pool)
         .await
@@ -168,7 +168,7 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
     assert_eq!(
         cell(0, "Modified Date (UTC)"),
         "2026-10-20T04:00:00Z",
-        "the latest recipient event is the modification time"
+        "the latest recipient event is the modification time, in whole UTC seconds"
     );
     assert_eq!(
         cell(0, "Accepted events"),

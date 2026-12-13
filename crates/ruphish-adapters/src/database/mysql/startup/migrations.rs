@@ -6,9 +6,11 @@ use crate::database::{Error, MySqlConfig, migrations::MySqlSchema};
 use sha2::{Digest, Sha256};
 use sqlx::{
     Connection, MySqlConnection, Row, SqlSafeStr,
-    migrate::{Migration, MigrationType, Migrator},
+    migrate::{Migrate, Migration, MigrationType, Migrator},
 };
 use std::{borrow::Cow, collections::BTreeSet};
+
+use super::forward::{Effect, FORWARD, Forward, Object};
 
 pub(in crate::database::mysql) const BASELINE: &str =
     include_str!("../../../../migrations/mysql/1_baseline.sql");
@@ -26,38 +28,23 @@ fn baseline() -> Migration {
     )
 }
 
-/// Forward migrations after the baseline: version, description and embedded SQL.
-const FORWARD: [(i64, &str, &str); 1] = [(
-    2,
-    "reporting participants",
-    include_str!("../../../../migrations/mysql/2_reporting_participants.sql"),
-)];
-/// The line separating statements applied when their object is absent from the
-/// transactional data.
-const DATA: &str = "\n-- Data\n";
-/// The line separating the transactional data from statements that remove superseded
-/// objects once the data no longer needs them.
-const REMOVAL: &str = "\n-- Removal\n";
-
-/// A forward migration's schema statements, transactional data and removal statements.
-fn sections(sql: &str) -> Result<(&str, &str, &str), Error> {
-    let (schema, rest) = sql.split_once(DATA).ok_or(Error::UnsupportedSchema)?;
-    let (data, removal) = rest.split_once(REMOVAL).unwrap_or((rest, ""));
-    Ok((schema, data, removal))
+fn migration(forward: &Forward) -> Migration {
+    Migration::new(
+        forward.version,
+        Cow::Borrowed(forward.description),
+        MigrationType::Simple,
+        sqlx::AssertSqlSafe(forward.text()).into_sql_str(),
+        false,
+    )
 }
 
 fn migrator() -> Migrator {
-    let forward = FORWARD.iter().map(|(version, description, sql)| {
-        Migration::new(
-            *version,
-            Cow::Borrowed(*description),
-            MigrationType::Simple,
-            sql.into_sql_str(),
-            false,
-        )
-    });
     Migrator {
-        migrations: Cow::Owned(std::iter::once(baseline()).chain(forward).collect()),
+        migrations: Cow::Owned(
+            std::iter::once(baseline())
+                .chain(FORWARD.iter().map(migration))
+                .collect(),
+        ),
         locking: false,
         ..Migrator::DEFAULT
     }
@@ -65,27 +52,38 @@ fn migrator() -> Migrator {
 
 /// Bring a recognized schema to the current version.
 ///
-/// SQLx applies only the baseline and verifies every recorded version and checksum.
-/// MySQL commits DDL implicitly, so SQLx would record an interrupted forward migration
-/// as dirty and permanently unopenable. Forward migrations instead apply each absent
-/// schema object, then commit their data together with the history row, then remove
-/// each superseded object still present. Removal follows the recorded data, so every
-/// startup finishes a removal an earlier one was interrupted in.
+/// SQLx applies only the baseline and rejects dirty and unknown versions; it compares
+/// checksums only up to that target, so every recorded checksum is verified before any
+/// forward step runs. MySQL commits DDL implicitly, so SQLx would record an interrupted
+/// forward migration as dirty and permanently unopenable. Forward migrations instead run
+/// their explicit steps under a durable progress marker (see `forward`).
 async fn apply(c: &mut MySqlConnection) -> Result<(), Error> {
     let migrator = migrator();
     migrator
         .run_direct(Some(1), &mut *c, false)
         .await
         .map_err(|_| Error::UnsupportedSchema)?;
-    for (version, description, sql) in FORWARD {
-        let migration = Migration::new(
-            version,
-            Cow::Borrowed(description),
-            MigrationType::Simple,
-            sql.into_sql_str(),
-            false,
-        );
-        forward(c, &migration, sql).await?;
+    let applied = c
+        .list_applied_migrations(&migrator.table_name)
+        .await
+        .map_err(|_| Error::UnsupportedSchema)?;
+    if !applied.iter().all(|applied| {
+        migrator
+            .iter()
+            .any(|known| known.version == applied.version && known.checksum == applied.checksum)
+    }) {
+        return Err(Error::UnsupportedSchema);
+    }
+    let marker = progress(c).await?;
+    for step in &FORWARD {
+        let recorded = applied
+            .iter()
+            .any(|applied| applied.version == step.version);
+        let phase = marker
+            .as_ref()
+            .filter(|(version, _)| *version == step.version)
+            .map(|(_, phase)| phase.as_str());
+        forward(c, step, recorded, phase).await?;
     }
     migrator
         .run_direct(None, &mut *c, false)
@@ -93,34 +91,106 @@ async fn apply(c: &mut MySqlConnection) -> Result<(), Error> {
         .map_err(|_| Error::UnsupportedSchema)
 }
 
-async fn forward(c: &mut MySqlConnection, migration: &Migration, sql: &str) -> Result<(), Error> {
-    let recorded: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version=?)")
-            .bind(migration.version)
-            .fetch_one(&mut *c)
+/// The durable progress of the one forward migration in flight. It is created before the
+/// migration's first DDL step and dropped once its last removal step is done, so a complete
+/// schema has no marker and its objects are never re-evaluated.
+const PROGRESS: &str = "_ruphish_migration_progress";
+
+/// The in-flight forward migration and its phase, `schema` or `removal`; none when every
+/// recorded migration is complete. A marker table without a row was created by a start
+/// stopped before the migration's first step.
+async fn progress(c: &mut MySqlConnection) -> Result<Option<(i64, String)>, Error> {
+    if !names(c).await?.contains(PROGRESS) {
+        return Ok(None);
+    }
+    let rows: Vec<(i64, String)> =
+        sqlx::query_as("SELECT version,phase FROM _ruphish_migration_progress")
+            .fetch_all(&mut *c)
             .await
             .map_err(storage_error)?;
-    let (schema, data, removal) = sections(sql)?;
-    if !recorded {
-        for ddl in statements(schema) {
-            if !present(c, ddl).await? {
-                statement(c, ddl.to_owned()).await?;
-            }
-        }
-        record(c, migration, data).await?;
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => Ok(Some(row.clone())),
+        _ => Err(Error::UnsupportedSchema),
     }
-    for ddl in statements(removal) {
-        if remaining(c, ddl).await? {
-            statement(c, ddl.to_owned()).await?;
+}
+
+/// Run one forward migration from its recorded state:
+///
+/// - not recorded and not started: none of the objects it creates may exist yet; the marker
+///   enters the schema phase before the first DDL step;
+/// - schema phase: an interrupted start; steps whose objects exist are skipped;
+/// - the data, the history row and the move to the removal phase commit together;
+/// - removal phase: removal steps whose objects are gone are skipped, then the marker is
+///   dropped, completing the migration;
+/// - recorded without a marker: complete, so nothing is evaluated again. An object it
+///   removed that reappears is schema drift, which validation rejects.
+async fn forward(
+    c: &mut MySqlConnection,
+    step: &Forward,
+    recorded: bool,
+    phase: Option<&str>,
+) -> Result<(), Error> {
+    match (recorded, phase) {
+        (true, None) => return Ok(()),
+        (true, Some("removal")) => {}
+        (false, None) => {
+            for ddl in step.schema {
+                if let Effect::Create(objects) = ddl.effect
+                    && presence(c, objects).await? != Presence::Absent
+                {
+                    return Err(Error::UnsupportedSchema);
+                }
+            }
+            statement(c, format!("CREATE TABLE IF NOT EXISTS {PROGRESS} (version BIGINT NOT NULL PRIMARY KEY, phase VARCHAR(16) NOT NULL) ENGINE=InnoDB")).await?;
+            sqlx::query(
+                "INSERT INTO _ruphish_migration_progress(version,phase) VALUES(?,'schema')",
+            )
+            .bind(step.version)
+            .execute(&mut *c)
+            .await
+            .map_err(storage_error)?;
+            schema(c, step).await?;
+            record(c, step).await?;
+        }
+        (false, Some("schema")) => {
+            schema(c, step).await?;
+            record(c, step).await?;
+        }
+        _ => return Err(Error::UnsupportedSchema),
+    }
+    for ddl in step.removal {
+        let Effect::Remove(objects) = ddl.effect else {
+            return Err(Error::UnsupportedSchema);
+        };
+        if presence(c, objects).await? == Presence::All {
+            statement(c, ddl.sql.to_owned()).await?;
+        }
+    }
+    statement(c, format!("DROP TABLE {PROGRESS}")).await
+}
+
+/// Apply each schema step whose objects do not exist yet.
+async fn schema(c: &mut MySqlConnection, step: &Forward) -> Result<(), Error> {
+    for ddl in step.schema {
+        let pending = match ddl.effect {
+            Effect::Create(objects) => presence(c, objects).await? == Presence::Absent,
+            Effect::Replace => true,
+            Effect::Remove(_) => return Err(Error::UnsupportedSchema),
+        };
+        if pending {
+            statement(c, ddl.sql.to_owned()).await?;
         }
     }
     Ok(())
 }
 
-/// Commit a forward migration's data together with its history row.
-async fn record(c: &mut MySqlConnection, migration: &Migration, data: &str) -> Result<(), Error> {
+/// Commit a forward migration's data together with its history row and the move to its
+/// removal phase.
+async fn record(c: &mut MySqlConnection, step: &Forward) -> Result<(), Error> {
+    let migration = migration(step);
     let mut tx = c.begin().await.map_err(storage_error)?;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(data.to_owned()))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(step.data))
         .execute(&mut *tx)
         .await
         .map_err(storage_error)?;
@@ -131,75 +201,48 @@ async fn record(c: &mut MySqlConnection, migration: &Migration, data: &str) -> R
         .execute(&mut *tx)
         .await
         .map_err(storage_error)?;
+    let moved = sqlx::query(
+        "UPDATE _ruphish_migration_progress SET phase='removal' WHERE version=? AND phase='schema'",
+    )
+    .bind(step.version)
+    .execute(&mut *tx)
+    .await
+    .map_err(storage_error)?;
+    if moved.rows_affected() != 1 {
+        return Err(Error::UnsupportedSchema);
+    }
     tx.commit().await.map_err(|_| Error::UncertainCommit)
 }
 
-/// Statements of embedded migration SQL, without comment lines.
-fn statements(sql: &str) -> impl Iterator<Item = &str> {
-    sql.split(';').map(str::trim).filter_map(|chunk| {
-        let start = chunk
-            .lines()
-            .position(|line| !line.trim_start().starts_with("--"))?;
-        let offset: usize = chunk.lines().take(start).map(|line| line.len() + 1).sum();
-        chunk.get(offset..).map(str::trim).filter(|s| !s.is_empty())
-    })
+/// How many of one step's objects exist.
+#[derive(PartialEq, Eq)]
+enum Presence {
+    All,
+    Absent,
 }
 
-/// Whether the object a forward DDL statement creates already exists. Unrecognized
-/// statements are rejected: each must be atomic and detectable to be resumable.
-async fn present(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
-    // Replacing a view is idempotent, so a resumed migration simply replaces it again.
-    if ddl.starts_with("CREATE OR REPLACE VIEW ") {
-        return Ok(false);
+/// Whether all or none of one step's objects exist. MySQL applies a statement as a whole,
+/// so finding only some of them is rejected.
+async fn presence(c: &mut MySqlConnection, objects: &[Object]) -> Result<Presence, Error> {
+    let mut found = 0;
+    for object in objects {
+        let (query, binds): (&str, &[&str]) = match object {
+            Object::Table(table) => (TABLE, &[table]),
+            Object::Column(table, column) => (COLUMN, &[table, column]),
+            Object::Index(table, index) => (INDEX, &[table, index]),
+        };
+        let mut query = sqlx::query_scalar::<_, bool>(query);
+        for bind in binds {
+            query = query.bind(*bind);
+        }
+        if query.fetch_one(&mut *c).await.map_err(storage_error)? {
+            found += 1;
+        }
     }
-    if let Some(table) = ddl.strip_prefix("CREATE TABLE ") {
-        return exists(c, TABLE, &[name(table)?]).await;
-    }
-    if let Some((table, column)) = ddl
-        .strip_prefix("ALTER TABLE ")
-        .and_then(|rest| rest.split_once(" ADD COLUMN "))
-    {
-        return exists(c, COLUMN, &[name(table)?, name(column)?]).await;
-    }
-    if let Some((index, table)) = ddl
-        .strip_prefix("CREATE INDEX ")
-        .or_else(|| ddl.strip_prefix("CREATE UNIQUE INDEX "))
-        .and_then(|rest| rest.split_once(" ON "))
-    {
-        return exists(c, INDEX, &[name(table)?, name(index)?]).await;
-    }
-    Err(Error::UnsupportedSchema)
-}
-
-/// Whether any part of the object a removal statement drops still exists. A statement
-/// dropping several columns is atomic, so finding only some of them is rejected.
-async fn remaining(c: &mut MySqlConnection, ddl: &str) -> Result<bool, Error> {
-    if let Some(table) = ddl.strip_prefix("DROP TABLE ") {
-        return exists(c, TABLE, &[name(table)?]).await;
-    }
-    if let Some((index, table)) = ddl
-        .strip_prefix("DROP INDEX ")
-        .and_then(|rest| rest.split_once(" ON "))
-    {
-        return exists(c, INDEX, &[name(table)?, name(index)?]).await;
-    }
-    let (table, columns) = ddl
-        .strip_prefix("ALTER TABLE ")
-        .and_then(|rest| rest.split_once(' '))
-        .ok_or(Error::UnsupportedSchema)?;
-    let table = name(table)?;
-    let mut found = Vec::new();
-    for clause in columns.split(',') {
-        let column = clause
-            .trim()
-            .strip_prefix("DROP COLUMN ")
-            .ok_or(Error::UnsupportedSchema)?;
-        found.push(exists(c, COLUMN, &[table.clone(), name(column)?]).await?);
-    }
-    match (found.iter().all(|f| *f), found.iter().any(|f| *f)) {
-        (true, _) => Ok(true),
-        (false, false) => Ok(false),
-        (false, true) => Err(Error::UnsupportedSchema),
+    match found {
+        0 => Ok(Presence::Absent),
+        n if n == objects.len() => Ok(Presence::All),
+        _ => Err(Error::UnsupportedSchema),
     }
 }
 
@@ -207,52 +250,12 @@ const TABLE: &str = "SELECT EXISTS(SELECT 1 FROM information_schema.TABLES WHERE
 const COLUMN: &str = "SELECT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?)";
 const INDEX: &str = "SELECT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME=?)";
 
-/// The object name a DDL fragment starts with.
-fn name(text: &str) -> Result<String, Error> {
-    text.split_whitespace()
-        .next()
-        .map(|name| name.trim_matches('`').to_owned())
-        .ok_or(Error::UnsupportedSchema)
-}
-
-/// Whether the catalog `query` finds the object named by `binds`.
-async fn exists(
-    c: &mut MySqlConnection,
-    query: &'static str,
-    binds: &[String],
-) -> Result<bool, Error> {
-    let mut query = sqlx::query_scalar::<_, bool>(query);
-    for bind in binds {
-        query = query.bind(bind);
-    }
-    query.fetch_one(c).await.map_err(storage_error)
-}
-
-/// Table names a forward migration section creates or drops.
-fn named<'a>(section: &'a str, prefix: &'a str) -> impl Iterator<Item = String> + 'a {
-    section
-        .lines()
-        .filter_map(move |line| line.strip_prefix(prefix))
-        .filter_map(|line| line.split([' ', ';']).next())
-        .map(|name| name.trim_matches('`').to_owned())
-}
-
-/// Tables created by forward migrations; Gophish conversion stages only the baseline.
-fn forward_tables() -> impl Iterator<Item = String> {
-    FORWARD.into_iter().flat_map(|(_, _, sql)| {
-        let schema = sections(sql).map_or(sql, |(schema, _, _)| schema);
-        named(schema, "CREATE TABLE ").collect::<Vec<_>>()
-    })
-}
-
 /// Tables forward migrations remove once their data has moved.
 fn removed_tables() -> BTreeSet<String> {
     FORWARD
-        .into_iter()
-        .flat_map(|(_, _, sql)| {
-            let removal = sections(sql).map_or("", |(_, _, removal)| removal);
-            named(removal, "DROP TABLE ").collect::<Vec<_>>()
-        })
+        .iter()
+        .flat_map(Forward::removed_tables)
+        .map(str::to_owned)
         .collect()
 }
 
@@ -510,7 +513,12 @@ fn current_tables() -> BTreeSet<String> {
     let removed = removed_tables();
     tables()
         .into_iter()
-        .chain(forward_tables())
+        .chain(
+            FORWARD
+                .iter()
+                .flat_map(Forward::created_tables)
+                .map(str::to_owned),
+        )
         .filter(|name| !removed.contains(name))
         .chain(["event_history".into(), "ruphish_domain_policy".into()])
         .collect()

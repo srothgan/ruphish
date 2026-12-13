@@ -84,22 +84,28 @@ SELECT p.id, r.id
 FROM results r
 JOIN ruphish_participants p ON p.campaign_id = r.campaign_id AND p.reference = lpad(to_hex(r.id), 32, '0');
 
--- Submission receipts deduplicate per participant, so they never reference an audience row.
-INSERT INTO ruphish_participant_receipts (participant_id, request_id, event_id)
-SELECT l.participant_id, r.request_id, r.event_id
-FROM ruphish_event_receipts r
-JOIN ruphish_participant_recipients l ON l.result_id = r.result_id;
-
 UPDATE ruphish_participants SET reference = md5(gen_random_uuid()::text);
 
+-- An event resolves to the participant of its recipient only within its own campaign. An
+-- event whose recipient belongs to another campaign keeps its stored address as a legacy
+-- attribution instead of taking that campaign's identity.
 UPDATE events e SET participant_id = l.participant_id
 FROM ruphish_participant_recipients l
-WHERE l.result_id = e.recipient_id;
+JOIN ruphish_participants p ON p.id = l.participant_id
+WHERE l.result_id = e.recipient_id AND p.campaign_id = e.campaign_id;
 
 INSERT INTO ruphish_legacy_event_attributions (event_id, email)
 SELECT id, email
 FROM events
 WHERE participant_id IS NULL AND email <> '';
+
+-- Submission receipts deduplicate per participant, so they never reference an audience row.
+-- A receipt keeps its event only when that event resolved to the same participant.
+INSERT INTO ruphish_participant_receipts (participant_id, request_id, event_id)
+SELECT l.participant_id, r.request_id,
+  CASE WHEN EXISTS (SELECT 1 FROM events e WHERE e.id = r.event_id AND e.participant_id = l.participant_id) THEN r.event_id END
+FROM ruphish_event_receipts r
+JOIN ruphish_participant_recipients l ON l.result_id = r.result_id;
 
 -- Every recipient's delivery state is owned by ruphish_delivery. A recipient imported without
 -- queued work receives the outcome its stored status records: accepted once sent or engaged,
