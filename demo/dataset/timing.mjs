@@ -1,5 +1,6 @@
 // Pure, reproducible demo timing. The scenario calendar is Monday–Friday, 09–17 UTC.
-export const DAY = 86400;
+import { DAY } from './common.mjs';
+
 const HOUR = 3600;
 const dayStart = (at) => Math.floor(at / DAY) * DAY;
 const weekday = (at) => ![0, 6].includes(new Date(at * 1000).getUTCDay());

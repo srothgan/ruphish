@@ -15,6 +15,11 @@
 !assets/
 !assets/website-demo/
 !assets/website-demo/**
+!demo/
+!demo/dataset/
+!demo/dataset/**
+!demo/seed/
+!demo/seed/**
 **/node_modules
 **/generated
 **/target

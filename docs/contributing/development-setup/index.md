@@ -5,72 +5,54 @@ sidebar:
   order: 100
 ---
 
-This procedure builds the native server and its WebAssembly interface from source. It uses a separate local SQLite database and loopback listeners. To edit only documentation, use [the website workflow](../development-guides/documentation-and-website.md#preview-your-changes).
+Build Ruphish from source and run it locally with sample data. To edit only documentation, use [the website workflow](../development-guides/documentation-and-website.md#preview-your-changes).
 
 ## Prepare your tools
 
-Install Git, [rustup](https://rustup.rs/), and Node.js. Product CI uses Node **26.8.1**; website development uses **24.x**, as declared in `website/package.json`. Select the appropriate Node version before installing dependencies.
+Install:
 
-Native Rust compilation also needs a platform linker. On Windows, install Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. On macOS, install the Xcode command-line tools. On Linux, install your distribution's C/C++ build tools. Docker with Linux containers and Compose v2 is needed only for the [acceptance fixture](../testing/local-acceptance-fixture.md) and server-database tests.
+- Git and [rustup](https://rustup.rs/). `rust-toolchain.toml` selects the Rust version and components.
+- Node.js **26**. CI uses 26.8.1. Only the website needs 24.x.
+- A platform linker: on Windows, Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK; on macOS, the Xcode command-line tools; on Linux, your distribution's C/C++ build tools.
 
-Clone your fork, or clone the upstream repository to inspect and build it:
+Docker with Linux containers and Compose v2 is needed only for the [acceptance fixture](../testing/local-acceptance-fixture.md) and server-database tests. [Fuzzing](../testing/fuzzing.md#prepare-fuzzing-tools) has its own optional tools.
+
+## Run with sample data
+
+From a fresh clone of the repository or your fork:
 
 ```sh
 git clone https://github.com/srothgan/ruphish.git
 cd ruphish
-```
-
-Run the remaining commands from this directory, which contains `Cargo.toml` and `Trunk.toml`. `rust-toolchain.toml` selects the Rust toolchain, rustfmt, Clippy, and the `wasm32-unknown-unknown` target. Let rustup install these pinned components:
-
-```sh
-rustup show
-node --version
-npm --version
-cargo install trunk --version 0.21.14 --locked --profile dev
+cargo install trunk --version 0.21.14 --locked
 npm ci --prefix crates/ruphish-ui/web
-```
-
-The browser dependencies supply editor assets and test utilities. Node is a build/test dependency; the native application does not need it at runtime.
-
-Input fuzzing has its own optional [toolchain and setup](../testing/fuzzing.md#prepare-fuzzing-tools). It does not change the product toolchain or require the administration interface to be built.
-
-## Build the interface
-
-Set `NO_COLOR` before invoking Trunk. In PowerShell:
-
-```powershell
-$env:NO_COLOR = 'true'
-```
-
-In a POSIX shell:
-
-```sh
-export NO_COLOR=true
-```
-
-Then build:
-
-```sh
 trunk build --locked
+node demo/local.mjs
 ```
 
-Trunk generates the JavaScript/CSS inputs, compiles the Leptos interface to WASM, and publishes the complete distribution to `dist/admin/`. `dist/.stage/` is temporary staging. A successful build includes the manifest the server uses to verify its assets; do not edit or copy individual generated files.
+Trunk builds the interface into `dist/admin/`. `Trunk.toml` requires this exact version, which is also the one CI uses. After compiling, Trunk packages the interface without further output; wait until the command returns.
 
-## Create local configuration
+`node demo/local.mjs` builds the server, creates the sample data on its first run, starts the server, and prints the address and login. It keeps running; stop it with **Ctrl+C**.
 
-Create a `data` directory if it does not exist. PowerShell:
+| To | Run |
+| --- | --- |
+| Start again, or use changed server code | `node demo/local.mjs` |
+| Use changed interface code | `trunk build --locked`, then `node demo/local.mjs` |
+| Discard your changes and get sample data with current dates | `node demo/local.mjs --reset` |
 
-```powershell
-New-Item -ItemType Directory -Force data
-```
+This is the normal application, not the demo mode: changes are stored, permissions apply, and campaigns are sent. The data matches the [public demo](../development-guides/public-demo.md), plus two pseudonymous campaigns. The interface does not show their results yet; use the API or the exports.
 
-POSIX shell:
+- **Login:** `dev` with the printed password. The other sample accounts use the same password, for example `Casey Brooks` with the `Viewer` role.
+- **Files:** the SQLite database, configuration, and password are in `data/demo/`, which Git ignores.
+- **Ports:** 3333 for administration and 8081 for participant pages. Change them in `data/demo/config.json`. After changing the participant port, reset the sample data.
 
-```sh
-mkdir -p data
-```
+### Send campaigns
 
-Save the following as `data/development.json`. The directory is ignored by Git. Use a different filename and database path if you already have development data you want to preserve.
+The sample sending profiles and recipients do not exist, so sending with them fails. To send real messages, add a [sending profile](../../user-guide/resources/sending-profiles.md) for your mail server and a group with recipients you control, then launch a campaign with both. Do not edit the sample profiles: the scheduled sample campaign uses one of them.
+
+## Run an empty installation
+
+To test the first start or use other settings, build the interface as above and save the following as `data/development.json`. Git ignores the `data` directory. Use a different filename and database path to preserve existing development data.
 
 ```json
 {
@@ -93,7 +75,7 @@ Save the following as `data/development.json`. The directory is ignored by Git. 
 
 This configuration uses HTTP on loopback for local development. With an explicit `--config` path, relative file paths resolve from the process working directory, not from the configuration file. Keep running from the repository root. Environment overrides still apply; check for previously configured overrides such as `DB_PATH` or `ADMIN_SERVER_LISTEN_URL` if the effective settings differ. See [configuration](../../administration/hosting-and-maintenance/configuration-reference.md) for the complete contract.
 
-## Start and sign in
+Then start the server:
 
 ```sh
 cargo run -p ruphish --locked -- --config data/development.json
@@ -113,7 +95,7 @@ Use synthetic recipients and the [controlled acceptance fixture](../testing/loca
 
 ## Make a change and restart
 
-Stop the server with **Ctrl+C**. For Rust server changes, rerun the same `cargo run` command. For UI, JavaScript, CSS, or browser dependency changes, rebuild with `trunk build --locked` before starting the server again. Refresh the browser after restart.
+Stop the server with **Ctrl+C**. For Rust server changes, rerun the start command. For UI, JavaScript, CSS, or browser dependency changes, rebuild with `trunk build --locked` before starting the server again. Refresh the browser after restart.
 
 The ordinary development server loads `dist/admin/` from the checkout. `trunk serve` alone does not provide the server's authentication or API. The separate [public demo](../development-guides/public-demo.md) uses simulated responses. Release binaries embed the UI through the `embedded-assets` feature; see [releases](../maintenance/releases.md).
 

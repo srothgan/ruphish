@@ -1,15 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve, join } from 'node:path';
+import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
-import { dataset } from '../../assets/website-demo/dataset.mjs';
-import { seed } from '../../assets/website-demo/seed.mjs';
+import { dataset } from '../dataset/dataset.mjs';
+import { initializeDatabase, startApplication } from '../seed/application.mjs';
+import { seed } from '../seed/sqlite.mjs';
 import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
+
+// Everything a real installation can hold, including the campaigns the public demo leaves out.
+const complete = () => dataset(1793016000, { pseudonymous: true });
 
 test('the sole dataset seeds installed SQLite schema, survives reopen, and disables outbound integrations', async () => {
   const state = await mkdtemp(join(tmpdir(), 'ruphish-demo-seed-'));
@@ -20,65 +23,31 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
   await new Promise((resolve) => listener.close(resolve));
   const database = join(state, 'demo.db');
   const config = join(state, 'config.json');
-  const executable = resolve(
-    process.env.CARGO_TARGET_DIR ?? 'target',
-    'debug',
-    process.platform === 'win32' ? 'ruphish.exe' : 'ruphish',
-  );
-  let child;
-  let closed;
+  let application;
   async function stop() {
-    if (!child) {
-      return;
-    }
-    child.kill();
-    await closed;
-    child = undefined;
+    await application?.stop();
+    application = undefined;
   }
   async function start() {
-    child = spawn(executable, ['--config', config, '--mode', 'admin', '--disable-mailer'], {
-      cwd: resolve('.'),
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, GOPHISH_INITIAL_ADMIN_PASSWORD: 'Synthetic-Seed-Test-Only-942!' },
-    });
-    closed = once(child, 'close');
-    // Observe readiness without relaying bootstrap credentials into test output.
-    child.stdout.resume();
-    child.stderr.setEncoding('utf8');
-    await new Promise((resolve, reject) => {
-      let output = '';
-      const read = (chunk) => {
-        output = (output + chunk).slice(-4096);
-        if (/RUPHISH_READY \{[^\n]*\}/.test(output)) {
-          child.stderr.off('data', read);
-          child.stderr.resume();
-          resolve();
-        }
-      };
-      child.stderr.on('data', read);
-      child.once('error', reject);
-      child.once('exit', () =>
-        reject(new Error('Disposable seed application exited before readiness')),
-      );
-    });
+    application = await startApplication(config, 'unused-after-setup');
   }
   try {
     await writeFile(
       config,
       JSON.stringify({
         admin_server: { listen_url: `127.0.0.1:${port}`, use_tls: false },
+        phish_server: { listen_url: '127.0.0.1:0', use_tls: false },
         db_name: 'sqlite3',
         db_path: database,
         logging: { level: 'warn', filename: join(state, 'app.log') },
       }),
     );
-    await start();
-    await stop();
+    await initializeDatabase(config, 'Synthetic-Seed-Test-Only-942!');
     let db = new DatabaseSync(database);
     let apiKey;
     let formerColleagueId;
     try {
-      seed(db, 1793016000);
+      seed(db, complete());
       apiKey = db.prepare("SELECT api_key FROM users WHERE username='demo'").get().api_key;
       formerColleagueId = db
         .prepare("SELECT id FROM ruphish_deleted_accounts WHERE username='Morgan Brooks'")
@@ -113,7 +82,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
         assert.ok(Number.isFinite(Date.parse(value.edited_at)));
       }
       if (path === '/api/overview') {
-        assert.equal(value.recent.length, 4);
+        assert.equal(value.recent.length, 5);
       }
       if (path === '/api/campaigns/3/delivery') {
         assert.equal(value.campaign.send_by_date, '2026-10-23T13:00:00Z');
@@ -134,7 +103,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
         // Fixed historical deliveries must not age out as the server's real clock advances.
         assert.equal(value.window, 'all');
         assert.equal(value.since, null);
-        assert.equal(value.delivered, 1337); // 400 baseline + 617 benefits + 320 delivery.
+        assert.equal(value.delivered, 1737); // 400 baseline + 617 benefits + 320 delivery + 240 + 160 pseudonymous.
       }
     }
     const memory = new Map();
@@ -266,7 +235,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
     try {
       const count = (table) => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
       const events = db.prepare('SELECT id,kind,source,client FROM events ORDER BY id').all();
-      const expectedEvents = dataset(1793016000).campaigns.flatMap((c) =>
+      const expectedEvents = complete().campaigns.flatMap((c) =>
         c.results.flatMap((r) => r.events),
       );
       assert.deepEqual(
@@ -290,14 +259,21 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
         events.some((e) => e.source === 'public' && e.kind === 'link_clicked' && e.client === null),
         'older click observations retain unavailable client information',
       );
-      assert.equal(count('users'), 6);
-      assert.equal(count('campaigns'), 4);
+      assert.equal(count('users'), 7);
+      assert.equal(count('campaigns'), 6);
       assert.deepEqual(
         db
           .prepare('SELECT completed_date FROM campaigns ORDER BY id')
           .all()
           .map((r) => r.completed_date),
-        ['2026-09-11T17:00:00.000Z', '2026-10-12T17:00:00.000Z', '', ''],
+        [
+          '2026-09-11T17:00:00.000Z',
+          '2026-10-12T17:00:00.000Z',
+          '',
+          '',
+          '2026-09-25T17:00:00.000Z',
+          '',
+        ],
       );
       const observed = (kind) =>
         db
@@ -338,11 +314,11 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       );
       assert.equal(
         db.prepare("SELECT count(*) AS n FROM ruphish_delivery WHERE state='failed'").get().n,
-        12,
+        16,
       );
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-      assert.throws(() => seed(db), /fresh disposable administrator/);
-      assert.equal(count('campaigns'), 4);
+      assert.throws(() => seed(db, complete()), /fresh disposable administrator/);
+      assert.equal(count('campaigns'), 6);
     } finally {
       db.close();
     }

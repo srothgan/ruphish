@@ -1,6 +1,6 @@
 import { starterCatalog } from '../../../ruphish-http/src/starter_templates/catalog.mjs';
 // Browser-only simulation of the existing wire contracts. No HTTP fallback or persistent resources.
-import { dataset, DAY, iso, policy, features } from '../../../../assets/website-demo/dataset.mjs';
+import { dataset, DAY, iso, policy, features } from '../../../../demo/dataset/dataset.mjs';
 import { exportResponse } from './export.mjs';
 import { namedCounts, eventKinds, recordedKind, eventLabel } from './reporting.mjs';
 import { reviewCsv } from './csv.mjs';

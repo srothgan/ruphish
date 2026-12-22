@@ -1,9 +1,17 @@
-// The SQL consumer of the same complete dataset used by the public browser demo.
+// Writes the shared sample data into a fresh SQLite database of a real installation.
 import { randomBytes } from 'node:crypto';
-import { dataset, iso, features } from './dataset.mjs';
+import { iso, features } from '../dataset/dataset.mjs';
 
-export function seed(db, now = Math.floor(Date.now() / 1000)) {
-  const data = dataset(now);
+/**
+ * Insert `data`, a result of `dataset`, into an initialized database without other content.
+ *
+ * `administrator` names the first account, which keeps the password it was initialized with; the
+ * other accounts share it. A `participantOrigin` prepares the database for launching campaigns: it
+ * registers that address as an enabled domain, uses it in the drafts, and does not require domain
+ * verification, which a local address cannot pass. Without it, every domain is disabled.
+ */
+export function seed(db, data, { administrator = 'demo', participantOrigin } = {}) {
+  const now = data.now;
   db.exec('BEGIN IMMEDIATE');
   try {
     const admin = db.prepare("SELECT * FROM users WHERE username='admin'").get();
@@ -27,18 +35,16 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
       'ruphish_mailboxes',
     ]) {
       if (db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n !== 0) {
-        throw new Error(
-          'The recorder requires a fresh database; existing data will not be changed.',
-        );
+        throw new Error('Seeding requires a fresh database; existing data will not be changed.');
       }
     }
     const owner = admin.id;
     const run = (sql, ...values) => db.prepare(sql).run(...values);
     const insert = (sql, ...values) => Number(run(sql, ...values).lastInsertRowid);
-    // Preserve the recorder's random bootstrap password; never use public demo credentials on a server.
+    // Preserve the bootstrap password; never use public demo credentials on a server.
     run(
       'UPDATE users SET username=?,password_change_required=0,last_login=? WHERE id=?',
-      data.users[0].username,
+      administrator,
       data.users[0].last_login,
       owner,
     );
@@ -59,9 +65,9 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
       );
     }
     const authorIds = new Map(
-      data.users.map((user) => [
+      data.users.map((user, i) => [
         user.id,
-        db.prepare('SELECT id FROM users WHERE username=?').get(user.username).id,
+        i === 0 ? owner : db.prepare('SELECT id FROM users WHERE username=?').get(user.username).id,
       ]),
     );
     const deletedAuthor = data.authors.find((author) => author.deleted);
@@ -79,14 +85,14 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
     run('DELETE FROM users WHERE id=?', deletedId);
     authorIds.set(deletedAuthor.id, deletedId);
     for (const d of data.domains) {
-      // Historical state only. Individual domains stay disabled in the recorder.
       run(
-        'INSERT INTO ruphish_domains(id,owner_id,name,origin,hostname,enabled,challenge,challenge_expires,checked_at,verified_until,control,dns,routing,tls,code) VALUES(?,?,?,?,?,0,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO ruphish_domains(id,owner_id,name,origin,hostname,enabled,challenge,challenge_expires,checked_at,verified_until,control,dns,routing,tls,code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         d.id,
         owner,
         d.name,
         d.origin,
         d.hostname,
+        Number(participantOrigin !== undefined && d.enabled),
         randomBytes(32).toString('hex'),
         0,
         d.checked_at,
@@ -96,6 +102,17 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
         Number(d.routing),
         Number(d.tls),
         d.code,
+      );
+    }
+    if (participantOrigin !== undefined) {
+      run(
+        'INSERT INTO ruphish_domains(owner_id,name,origin,hostname,enabled,challenge,challenge_expires,created_at) VALUES(?,?,?,?,1,?,0,?)',
+        owner,
+        'Local participant pages',
+        participantOrigin,
+        new URL(participantOrigin).hostname,
+        randomBytes(32).toString('hex'),
+        iso(now),
       );
     }
     for (const s of data.smtp) {
@@ -248,9 +265,10 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
         JSON.stringify(snapshot),
       );
       run(
-        'INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) VALUES(?,?)',
+        'INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,reporting_mode) VALUES(?,?,?)',
         c.id,
         c.policy.redirect_url,
+        c.reporting_mode,
       );
       run(
         'INSERT INTO ruphish_campaign_domains(campaign_id,domain_id) VALUES(?,?)',
@@ -265,6 +283,20 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
           group.id,
         );
       }
+      // As at launch, participants are numbered in a random order that hides the audience order.
+      const participants = new Map(
+        results
+          .map((r) => ({ id: r.id, reference: randomBytes(16).toString('hex') }))
+          .sort((a, b) => (a.reference < b.reference ? -1 : 1))
+          .map(({ id, reference }) => [
+            id,
+            insert(
+              'INSERT INTO ruphish_participants(campaign_id,reference) VALUES(?,?)',
+              c.id,
+              reference,
+            ),
+          ]),
+      );
       for (const r of results) {
         run(
           'INSERT INTO results(id,campaign_id,user_id,r_id,email,first_name,last_name,position) VALUES(?,?,?,?,?,?,?,?)',
@@ -277,12 +309,8 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
           r.last_name,
           r.position,
         );
-        // Each audience row reaches its events through one participant, as a launch allocates it.
-        const participant = insert(
-          'INSERT INTO ruphish_participants(campaign_id,reference) VALUES(?,?)',
-          c.id,
-          randomBytes(16).toString('hex'),
-        );
+        // Each audience row reaches its events through one participant.
+        const participant = participants.get(r.id);
         run(
           'INSERT INTO ruphish_participant_recipients(participant_id,result_id) VALUES(?,?)',
           participant,
@@ -337,13 +365,17 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
       }
     }
     for (const draft of data.drafts) {
+      const configuration = {
+        ...draft.configuration,
+        url: participantOrigin ?? draft.configuration.url,
+      };
       run(
         'INSERT INTO ruphish_campaign_drafts(id,owner_id,revision,name,configuration,schema_version,step,created,modified) VALUES(?,?,?,?,?,1,?,?,?)',
         draft.id,
         owner,
         draft.revision,
-        draft.configuration.name,
-        JSON.stringify(draft.configuration),
+        configuration.name,
+        JSON.stringify(configuration),
         draft.step,
         Date.parse(draft.created) / 1000,
         Date.parse(draft.modified) / 1000,
@@ -442,11 +474,11 @@ export function seed(db, now = Math.floor(Date.now() / 1000)) {
     }
     // Legacy recipient provenance follows its campaign creator; access is shared.
     run('UPDATE results SET user_id=(SELECT user_id FROM campaigns WHERE id=results.campaign_id)');
-    // Migrations ran before these resources existed. Apply the same installation
-    // features as the browser demo; individual outbound integrations stay inactive.
+    // Migrations ran before these resources existed. Apply the installation features of the
+    // sample data; individual outbound integrations stay inactive.
     run(
       'UPDATE ruphish_settings SET verification_enabled=?,reporting_mailboxes_enabled=?,webhooks_enabled=?,sending_profile_test_required=?,revision=revision+1,updated_at=?,updated_by=? WHERE id=1',
-      Number(features.verification_enabled),
+      Number(participantOrigin === undefined && features.verification_enabled),
       Number(features.reporting_mailboxes_enabled),
       Number(features.webhooks_enabled),
       Number(features.sending_profile_test_required),

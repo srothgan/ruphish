@@ -143,8 +143,8 @@ jobs:
         run: cargo clippy --workspace --exclude ruphish-ui --exclude ruphish-fuzz --all-targets --locked -- -D warnings
       - name: Complete native and executable functionality
         run: cargo test --workspace --exclude ruphish-ui --exclude ruphish-fuzz --locked -- --nocapture
-      - name: Shared demo dataset against the real SQLite executable
-        run: node --test demo/tests/seed.test.mjs
+      - name: Shared sample data against the real SQLite executable
+        run: node --test demo/tests/seed.test.mjs demo/tests/local.test.mjs
       - name: Bounded audience performance measurement
         if: inputs.full
         run: cargo test -p ruphish-adapters --test campaign_storage measure_launch_read_claim_and_compose_at_legacy_audience_sizes --locked -- --ignored --exact --nocapture

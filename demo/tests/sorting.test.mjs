@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
-import { dataset } from '../../assets/website-demo/dataset.mjs';
+import { dataset } from '../dataset/dataset.mjs';
 
 const now = 1793016000;
 async function setup(customize = () => {}) {
