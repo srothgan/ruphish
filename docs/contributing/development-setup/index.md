@@ -56,6 +56,30 @@ trunk build --locked
 
 Trunk generates the JavaScript/CSS inputs, compiles the Leptos interface to WASM, and publishes the complete distribution to `dist/admin/`. `dist/.stage/` is temporary staging. A successful build includes the manifest the server uses to verify its assets; do not edit or copy individual generated files.
 
+## Start with sample data
+
+To work with a filled installation, build the server and create one with the sample data of the [public demo](../development-guides/public-demo.md):
+
+```sh
+cargo build -p ruphish --locked
+node demo/local.mjs
+```
+
+The command creates an SQLite installation in `data/demo/`, which Git ignores, and prints the start command and the login. The username is `dev`; the password is generated once and stored in `data/demo/password`. The other sample accounts use the same password, for example `Casey Brooks` with the `Viewer` role.
+
+This is the normal application, not the demo mode: permissions apply and your changes are stored. In addition to the demo's data, it contains two pseudonymous campaigns. The administration interface does not display their results yet; use the API or the exports.
+
+Campaign dates are relative to the day you run the command. To get current dates again, or to discard your changes, stop the server and rerun it. This replaces the database and keeps `data/demo/config.json` and the password. Change the listener addresses in that file if the default ports are in use.
+
+The printed command starts the server with `--disable-mailer`, so launched campaigns stay unsent. To test sending, connect your own mail server:
+
+1. Start the server without `--disable-mailer`.
+2. Add a new [sending profile](../../user-guide/resources/sending-profiles.md) for your mail server. Do not edit the sample profiles: the scheduled sample campaign uses one of them.
+3. Add a group with recipients you control. The sample recipients use addresses that do not exist.
+4. Launch a campaign with this profile and group. Sample drafts already use the local participant address.
+
+To start with an empty installation instead, continue with the next section.
+
 ## Create local configuration
 
 Create a `data` directory if it does not exist. PowerShell:

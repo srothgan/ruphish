@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 import jsdomUtils from 'jsdom/lib/generated/idl/utils.js';
 import whatwgURL from 'whatwg-url';
 import { createDemoApi, preferences } from '../../demo/api.mjs';
-import { dataset } from '../../../../../assets/website-demo/dataset.mjs';
+import { dataset } from '../../../../../demo/dataset/dataset.mjs';
 
 const scenario = process.argv[2];
 const dashboardTabs = scenario.startsWith('dashboard-');

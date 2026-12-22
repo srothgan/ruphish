@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
-import { dataset } from '../../assets/website-demo/dataset.mjs';
-import { addWorkingTime, recipientHistory } from '../../assets/website-demo/timing.mjs';
+import { dataset } from '../dataset/dataset.mjs';
+import { addWorkingTime, recipientHistory } from '../dataset/timing.mjs';
 import { startRequestWith } from '../../crates/ruphish-ui/web/http.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -1431,7 +1431,7 @@ test('no network fallback, including external operations, errors and binary down
 
 test('one dataset has complete references and safe participant history', () => {
   const data = dataset(now);
-  assert.equal(data.users.length, 6);
+  assert.equal(data.users.length, 7);
   assert.equal(data.webhooks.length, 3);
   assert.equal(data['reporting-mailboxes'].length, 2);
   for (const c of data.campaigns) {

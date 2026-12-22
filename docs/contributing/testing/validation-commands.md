@@ -137,12 +137,12 @@ cargo test -p ruphish-ui --test demo_contracts --features demo --locked
 cargo clippy -p ruphish-ui --test demo_contracts --features demo --locked -- -D warnings
 ```
 
-When the disposable SQLite seeder's behavior needs verification, its test needs the real normal distribution and executable, and Node 26 for `node:sqlite`. Reuse current artifacts; build missing or stale ones:
+When the behavior of the SQLite seeder or the local sample installation needs verification, their tests need the real normal distribution and executable, and Node 26 for `node:sqlite`. Reuse current artifacts; build missing or stale ones:
 
 ```sh
 trunk build --locked
 cargo build -p ruphish --locked
-node --test demo/tests/seed.test.mjs
+node --test demo/tests/seed.test.mjs demo/tests/local.test.mjs
 ```
 
 For demo browser output, select from these commands according to the output or contract needed:
