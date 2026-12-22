@@ -36,7 +36,7 @@ Normal production tests retain their assertions and run without `demo`. Dedicate
 
 ## One dataset
 
-[`demo/dataset/`](../../../demo/dataset/) is the only sample dataset. The browser demo, the screenshot recorder, and the [local sample installation](../development-setup/index.md#start-with-sample-data) all use it; extend it instead of introducing another one. Each area has a JSON file with the sample values and a module that materializes them:
+[`demo/dataset/`](../../../demo/dataset/) is the only sample dataset. The browser demo, the screenshot recorder, and the [local sample installation](../development-setup/index.md#run-with-sample-data) all use it; extend it instead of introducing another one. Each area has a JSON file with the sample values and a module that materializes them:
 
 | Files | Content |
 | --- | --- |
@@ -103,7 +103,7 @@ Temporary campaign drafts preserve the normal UI save-and-redirect behavior with
 
 - `demo/dataset/`: the single sample dataset.
 - `demo/seed/`: SQLite seeder and server startup for installations with sample data.
-- `demo/local.mjs`: creates and resets the local sample installation.
+- `demo/local.mjs`: creates, starts, and resets the local sample installation.
 - `assets/website-demo/`: screenshot recorder.
 - `crates/ruphish-ui/web/demo/api.mjs`: explicit demo endpoints, read projections, and nonpersistent responses.
 - `crates/ruphish-ui/web/demo/http.mjs` and `build-demo.mjs`: browser-only request executor and generated bundle.

@@ -1,4 +1,4 @@
-// Runs the built server briefly, to initialize or inspect a sample installation.
+// Runs the built server for a sample installation.
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 
@@ -26,18 +26,24 @@ export async function initializeDatabase(config, password) {
   await application.stop();
 }
 
-/** Start the administration server without sending, and wait until it is ready. */
+/** Start the administration server and wait until it is ready. */
 export function startApplication(config, password) {
   return start(config, password, 'admin');
 }
 
+/** Start the complete server, writing its log to this terminal, and wait until it is ready. */
+export function serveApplication(config, password) {
+  return start(config, password, 'all', process.stderr);
+}
+
 // The output can hold credentials, so only the last lines before a failed start are reported.
-async function start(config, password, mode) {
-  const child = spawn(executable, ['--config', config, '--mode', mode, '--disable-mailer'], {
+async function start(config, password, mode, log) {
+  const child = spawn(executable, ['--config', config, '--mode', mode], {
     cwd: root,
     stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...inherited(), GOPHISH_INITIAL_ADMIN_PASSWORD: password },
   });
+  /** Settles with the exit code once the server has stopped. */
   const closed = new Promise((done) => child.once('close', done));
   const stop = async () => {
     child.kill();
@@ -47,6 +53,7 @@ async function start(config, password, mode) {
   let output = '';
   const ready = new Promise((done, fail) => {
     child.stderr.on('data', (chunk) => {
+      log?.write(chunk);
       output = (output + chunk).slice(-4096);
       if (/RUPHISH_READY \{[^\n]*\}/.test(output)) {
         done();
@@ -66,5 +73,5 @@ async function start(config, password, mode) {
     }
     throw error;
   }
-  return { stop };
+  return { stop, closed };
 }

@@ -1,12 +1,13 @@
-// Creates or resets the local development installation with the shared sample data.
+// Runs the application locally with the shared sample data: node demo/local.mjs [--reset]
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { connect } from 'node:net';
-import { join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { dataset } from './dataset/dataset.mjs';
-import { executable, initializeDatabase } from './seed/application.mjs';
+import { initializeDatabase, serveApplication } from './seed/application.mjs';
 import { seed } from './seed/sqlite.mjs';
 
 export const administrator = 'dev';
@@ -49,16 +50,8 @@ async function removeDatabase(path) {
   }
 }
 
-/**
- * Prepare the installation in `directory`, replacing its database with sample data as of `now`.
- *
- * The configuration and password are created once and kept. The previous database stays in place
- * until the new one is complete.
- */
-export async function prepare(directory, now = Math.floor(Date.now() / 1000)) {
-  if (!(await exists(executable))) {
-    throw new Error('Build the server first: cargo build -p ruphish --locked');
-  }
+/** The installation's configuration and password, created once and kept afterwards. */
+async function installation(directory) {
   await mkdir(directory, { recursive: true });
   const config = join(directory, 'config.json');
   const database = join(directory, 'ruphish.db');
@@ -79,11 +72,20 @@ export async function prepare(directory, now = Math.floor(Date.now() / 1000)) {
   );
   const password = await keep(join(directory, 'password'), () => randomBytes(12).toString('hex'));
   const admin = settings.admin_server.listen_url;
-  // A server that still uses the database would keep writing to the replaced file.
+  // A running server would keep writing to a replaced database, and a second one could not start.
   if (await listening(admin)) {
-    throw new Error(`Stop the server on ${admin} first, then run this command again.`);
+    throw new Error(`Something is already running on ${admin}. Stop it first, then try again.`);
   }
+  return { config, database, settings, password, address: `http://${admin}` };
+}
 
+/**
+ * Prepare the installation in `directory`, replacing its database with sample data as of `now`.
+ *
+ * The previous database stays in place until the new one is complete.
+ */
+export async function prepare(directory, now = Math.floor(Date.now() / 1000)) {
+  const { config, database, settings, password, address } = await installation(directory);
   const next = join(directory, 'next.db');
   const initial = join(directory, 'next.json');
   await removeDatabase(next);
@@ -113,24 +115,55 @@ export async function prepare(directory, now = Math.floor(Date.now() / 1000)) {
     await removeDatabase(next);
     await rm(initial, { force: true });
   }
-  return { config, password, address: `http://${admin}` };
+  return { config, password, address };
+}
+
+function build() {
+  const { status, error } = spawnSync('cargo', ['build', '-p', 'ruphish', '--locked'], {
+    cwd: root,
+    stdio: 'inherit',
+  });
+  if (error || status !== 0) {
+    throw new Error(`The server could not be built.${error ? ` ${error.message}` : ''}`);
+  }
+}
+
+async function run(options) {
+  if (options.some((option) => option !== '--reset')) {
+    throw new Error('Usage: node demo/local.mjs [--reset]');
+  }
+  // The public demo builds into the same directory, and its interface never calls the server.
+  const page = await readFile(join(root, 'dist', 'admin', 'index.html'), 'utf8').catch(() => '');
+  if (!page || page.includes('<title>Ruphish Demo</title>')) {
+    throw new Error('Build the normal interface first: trunk build --locked');
+  }
+  const directory = join(root, 'data', 'demo');
+  const { config, database, password, address } = await installation(directory);
+  build();
+  if (options.includes('--reset') || !(await exists(database))) {
+    await prepare(directory);
+    console.log('Created the sample data with dates relative to today.');
+  }
+  console.log('Starting the server. This can take up to a minute.');
+  // Ctrl+C reaches the server too; keep running until it has stopped.
+  process.on('SIGINT', () => {});
+  const application = await serveApplication(config, password);
+  process.once('SIGTERM', application.stop);
+  console.log(`
+Ruphish is running with sample data. Your changes are kept.
+
+  Open      ${address}
+  Username  ${administrator}
+  Password  ${password}
+
+Stop it with Ctrl+C. To restore the sample data with current dates: node demo/local.mjs --reset
+`);
+  process.exitCode = (await application.closed) ?? 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const { config, password, address } = await prepare(join(root, 'data', 'demo'));
-    const path = relative(root, config).replaceAll('\\', '/');
-    console.log(`Created a local installation with sample data as of today.
-
-Start it from the repository root:
-  cargo run -p ruphish --locked -- --config ${path} --disable-mailer
-
-Then open ${address} and sign in:
-  Username: ${administrator}
-  Password: ${password}
-
-To connect your own mail server, see docs/contributing/development-setup/index.md.
-Run this command again to discard your changes and restore the sample data.`);
+    await run(process.argv.slice(2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

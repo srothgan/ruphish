@@ -141,7 +141,7 @@ test('a prepared installation is a normal application with current sample data t
     assert.equal(launched.status, 201, launched.text);
 
     // A running server blocks a reset. Once it has stopped, its changes are still there.
-    await assert.rejects(prepare(directory), /Stop the server/);
+    await assert.rejects(prepare(directory), /already running/);
     await application.stop();
     application = undefined;
     const stored = (table, name) =>
