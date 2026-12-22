@@ -6,7 +6,6 @@ use super::pseudonymous_reporting::{
 };
 use super::query_work::Inspector;
 use super::*;
-use receiver::webhook_receiver::Receiver;
 use ruphish_application::{
     campaign::{Audience, DeliveryView, ParticipantEvent},
     event_edit::{Action, Change, Presence, Value},
@@ -17,18 +16,17 @@ use ruphish_domain::{
     campaign::DeliveryState,
     events::{Kind as EventKind, RecordedKind},
 };
-use std::{collections::BTreeMap, sync::atomic::Ordering, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::{Read, Write},
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+use webhook_receiver::Receiver;
 
 /// The executable tests' receiver, which verifies every signature over the exact wire body.
-mod receiver {
-    use super::super::connection;
-    use std::{
-        io::{Read, Write},
-        sync::Arc,
-    };
-    #[path = "../../../../../tests/support/webhook_receiver.rs"]
-    pub(super) mod webhook_receiver;
-}
+#[path = "../../../../tests/support/webhook_receiver.rs"]
+mod webhook_receiver;
 
 /// One campaign of the pair and its operational delivery view.
 struct Launched {
