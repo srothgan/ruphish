@@ -165,7 +165,7 @@ pub async fn download(
         .map_err(|_| {
             leptos_i18n::td_string!(
                 crate::localization::current_locale(),
-                ui.the_export_failed_or_timed_out_narrow_the_filters_and_try_again
+                ui.the_export_failed_or_timed_out_try_again
             )
         })?;
     let serialized = js_sys::JSON::stringify(&value)
