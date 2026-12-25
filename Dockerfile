@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Packages an already built Linux executable; compilation is a separate step.
 # Build with embedded-assets on a Bookworm-compatible Linux builder.
-FROM debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl libgcc-s1 \

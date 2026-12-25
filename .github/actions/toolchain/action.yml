@@ -26,9 +26,9 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
-        node-version: '26.8.1'
+        node-version: '26.15.1'
         package-manager-cache: false
     - name: Select pinned Rust toolchain
       shell: bash
@@ -67,7 +67,7 @@ runs:
       if: inputs.browser == 'true'
       shell: bash
       run: |
-        if ! command -v wasm-bindgen-test-runner >/dev/null; then cargo install wasm-bindgen-cli --version 0.2.129 --locked --profile dev --root .ci-tools; fi
+        if ! command -v wasm-bindgen-test-runner >/dev/null; then cargo install wasm-bindgen-cli --version 0.2.130 --locked --profile dev --root .ci-tools; fi
     - name: Install formatter if missing
       if: inputs.format-ui == 'true'
       shell: bash

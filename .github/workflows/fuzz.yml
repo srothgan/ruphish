@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - name: Install pinned toolchains
         run: |
-          rustup toolchain install 1.99.1 --profile minimal --component rustfmt
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           rustup show
       - name: Read enforced cache access
         id: cache
@@ -75,12 +75,12 @@ jobs:
           key: ${{ hashFiles('fuzz/rust-toolchain.toml') }}
           save-if: ${{ steps.cache.outputs.save == 'true' }}
       - name: Install cargo-fuzz
-        run: cargo +1.99.1 install cargo-fuzz --version 0.13.2 --locked --profile dev
+        run: cargo +1.100.1 install cargo-fuzz --version 0.13.2 --locked --profile dev
       - name: Fetch locked inputs and test harness assertions
         run: |
-          cargo +1.99.1 fetch --locked
-          cargo +1.99.1 fmt --all -- --check
-          cargo +1.99.1 test -p ruphish-fuzz --lib --locked
+          cargo +1.100.1 fetch --locked
+          cargo +1.100.1 fmt --all -- --check
+          cargo +1.100.1 test -p ruphish-fuzz --lib --locked
       - name: Restore exploration corpus
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:

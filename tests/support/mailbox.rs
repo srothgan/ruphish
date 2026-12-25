@@ -35,17 +35,21 @@ impl Mailbox {
         Self::configured("127.0.0.1", false, false)
     }
     pub fn configured(name: &str, expired: bool, starttls: bool) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let material = super::tls_fixture::server_certificate_expiry(&[name], expired);
         let certificate = material.cert.pem();
         let key = rustls::pki_types::PrivatePkcs8KeyDer::from(material.signing_key.serialize_der());
         let config = Arc::new(
-            rustls::ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(vec![material.cert.der().clone()], key.into())
-                .unwrap(),
+            rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![material.cert.der().clone()], key.into())
+            .unwrap(),
         );
         let state = Arc::new(Mutex::new(State {
             validity: 41,

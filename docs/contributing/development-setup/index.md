@@ -12,7 +12,7 @@ Build Ruphish from source and run it locally with sample data. To edit only docu
 Install:
 
 - Git and [rustup](https://rustup.rs/). `rust-toolchain.toml` selects the Rust version and components.
-- Node.js **26**. CI uses 26.8.1. Only the website needs 24.x.
+- Node.js **26**. CI uses 26.15.1. Only the website needs 24.x.
 - A platform linker: on Windows, Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK; on macOS, the Xcode command-line tools; on Linux, your distribution's C/C++ build tools.
 
 Docker with Linux containers and Compose v2 is needed only for the [acceptance fixture](../testing/local-acceptance-fixture.md) and server-database tests. [Fuzzing](../testing/fuzzing.md#prepare-fuzzing-tools) has its own optional tools.
@@ -115,7 +115,7 @@ Install only the additional tools required by your work:
 
 ```sh
 cargo install leptosfmt --version 0.1.33 --locked --profile dev
-cargo install wasm-bindgen-cli --version 0.2.129 --locked --profile dev
+cargo install wasm-bindgen-cli --version 0.2.130 --locked --profile dev
 npm ci --ignore-scripts
 cargo install cargo-deny --version 0.19.9 --locked --profile dev
 ```

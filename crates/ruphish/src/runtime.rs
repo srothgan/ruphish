@@ -75,7 +75,7 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         } else {
             None
         };
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let admin_tls = if arguments.mode.admin() {
         prepare_tls(&config.admin)
             .await

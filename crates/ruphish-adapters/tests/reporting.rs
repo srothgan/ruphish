@@ -20,7 +20,7 @@ fn caller() -> Identity {
     Identity { id: 1, epoch: 0 }
 }
 async fn fixture() -> (tempfile::TempDir, DatabaseFixture) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("reporting.db");
     std::fs::copy(

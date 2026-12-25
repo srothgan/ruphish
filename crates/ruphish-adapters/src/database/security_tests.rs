@@ -239,7 +239,7 @@ impl WebhookQueue for CancelBeforeSend {
 
 #[tokio::test]
 async fn deleted_webhooks_do_not_connect_after_claiming() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (_dir, db, pool) = fixture().await;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
