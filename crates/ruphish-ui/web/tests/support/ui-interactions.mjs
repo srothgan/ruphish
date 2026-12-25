@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import jsdomUtils from 'jsdom/lib/generated/idl/utils.js';
+import jsdomUtils from 'jsdom/lib/generated/idl/webidl2js-internals.js';
 import { installTopLayer } from './top-layer.mjs';
 import whatwgURL from 'whatwg-url';
 import { createDemoApi, preferences } from '../../demo/api.mjs';
