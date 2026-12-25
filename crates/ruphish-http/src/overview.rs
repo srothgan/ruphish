@@ -50,6 +50,7 @@ async fn snapshot(context: Context) -> Result<Response, Rejection> {
                     id: c.id,
                     name: c.name,
                     status: c.status,
+                    reporting_mode: c.reporting,
                     launch: crate::response::stored_date(&c.launch),
                     recipients: c.recipients,
                     outcomes: counts(c.outcomes),

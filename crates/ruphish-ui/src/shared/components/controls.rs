@@ -95,7 +95,8 @@ pub(crate) fn ActionMenu(
     }
 }
 
-/// Labelled checkbox with the brand accent. The label text follows the control.
+/// Labelled checkbox with the brand accent. The label text follows the control. `switch` presents
+/// it as an on/off setting instead of an item to select.
 #[component]
 pub(crate) fn Checkbox(
     #[prop(into)] label: Signal<String>,
@@ -104,11 +105,13 @@ pub(crate) fn Checkbox(
     on_toggle: Callback<bool>,
     #[prop(into, optional)] disabled: Signal<bool>,
     #[prop(default = false)] compact: bool,
+    #[prop(default = false)] switch: bool,
 ) -> impl IntoView {
     view! {
-        <label class="checkbox-label" class:compact=compact>
+        <label class="checkbox-label" class:compact=compact class:switch=switch>
             <input
                 type="checkbox"
+                role=switch.then_some("switch")
                 aria-label=move || (!aria_label.get().is_empty()).then(|| aria_label.get())
                 prop:checked=move || checked.get()
                 disabled=move || disabled.get()

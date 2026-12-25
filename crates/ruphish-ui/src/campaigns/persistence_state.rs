@@ -145,7 +145,7 @@ mod tests {
             "id":41,"revision":3,"configuration":{
                 "name":"colleague","url":"","selection":{
                     "groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}
-                },"policy":null,"launch_local":null,"send_by_local":null
+                },"policy":null,"launch_local":null,"send_by_local":null,"reporting_mode":"identified"
             },"step":1,
             "created":null,"modified":null,"campaign_id":null,"status":"draft",
             "created_at":null,"created_by":null,"edited_at":null,"edited_by":null

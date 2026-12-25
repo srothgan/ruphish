@@ -12,7 +12,7 @@ use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use ruphish_contracts::campaign::reads;
 use ruphish_domain::{
     campaign::{CampaignStatus, DeliveryState},
-    reporting::SortDirection,
+    reporting::{Mode, SortDirection},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -33,6 +33,24 @@ pub(crate) fn array(value: &Value, key: &str) -> Vec<Value> {
 }
 pub(crate) fn editable() -> bool {
     use_context::<ResourceAccess>().is_some_and(|v| v.0)
+}
+
+/// Mark a pseudonymous campaign beside its name. Identified campaigns stay unmarked.
+pub(crate) fn reporting_badge(mode: Mode) -> Option<impl IntoView> {
+    (mode == Mode::Pseudonymous).then(|| {
+        view! {
+            " "
+            <StatusBadge tone=StatusTone::Neutral>{tr!(ui.pseudonymous)}</StatusBadge>
+        }
+    })
+}
+
+/// Whether results are pseudonymized, worded like the other campaign choices.
+fn pseudonymize_state(mode: Mode) -> impl IntoView {
+    match mode {
+        Mode::Identified => tr!(ui.disabled).into_any(),
+        Mode::Pseudonymous => tr!(ui.enabled).into_any(),
+    }
 }
 
 pub(crate) fn list(api: Api, token: String) -> impl IntoView {
@@ -251,6 +269,9 @@ pub(crate) fn list(api: Api, token: String) -> impl IntoView {
                                                     name
                                                 }}
                                             </a>
+                                            {serde_json::from_value(r["reporting_mode"].clone())
+                                                .ok()
+                                                .and_then(reporting_badge)}
                                         </th>
                                         <td>
                                             {if draft {
@@ -784,7 +805,7 @@ pub(crate) fn CreateCampaign(
         .min(3) as usize;
     let draft = RwSignal::new(Draft {
         generation,
-        value: initial.unwrap_or_else(||json!({"name":"","url":"","selection":{"groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":{"redirect_url":"", "track_opens":true}})),
+        value: initial.unwrap_or_else(||json!({"name":"","url":"","selection":{"groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":{"redirect_url":"", "track_opens":true},"reporting_mode":Mode::Identified})),
         ..Default::default()
     });
     let resource_read = CampaignQueries::resources(true);
@@ -1240,85 +1261,108 @@ pub(crate) fn CreateCampaign(
                     <section class="detail-section" hidden=move || step.get() != 0>
                         <h2>{tr!(ui.audience)}</h2>
                         {input(draft, "name", trs!(ui.campaign_name))}
-                        <ValidationAnchor field="selection.groups" />
-                        <p>
-                            {tr!(
-                                ui.choose_recipient_groups_overlaps_are_counted_once_by_exact_email_address_the_fir
-                            )}
-                        </p>
-                        {move || {
-                            array(&resources.get(), "groups")
-                                .into_iter()
-                                .map(|r| {
-                                    let id = r["id"].as_i64().unwrap_or(0);
-                                    view! {
-                                        <Checkbox
-                                            label=leptos_i18n::t_string!(
-                                                i18n, messages.group_count, name = text(&r,"name"), count = r["num_targets"].to_string()
-                                            )
-                                            checked=Signal::derive(move || {
-                                                draft
-                                                    .with(|d| {
-                                                        array(&d.value["selection"], "groups")
-                                                            .iter()
-                                                            .any(|r| r["id"] == id)
-                                                    })
-                                            })
-                                            on_toggle=Callback::new(move |checked| {
-                                                validation.edited("selection.groups");
-                                                draft
-                                                    .update(|d| {
-                                                        d.edit(|v| {
-                                                            let mut groups = array(&v["selection"], "groups");
-                                                            groups.retain(|r| r["id"] != id);
-                                                            if checked {
-                                                                groups.push(json!({"id":id}));
-                                                            }
-                                                            v["selection"]["groups"] = json!(groups);
+                        <section class="resource-section">
+                            <ValidationAnchor field="selection.groups" />
+                            <p>
+                                {tr!(
+                                    ui.choose_recipient_groups_overlaps_are_counted_once_by_exact_email_address_the_fir
+                                )}
+                            </p>
+                            {move || {
+                                array(&resources.get(), "groups")
+                                    .into_iter()
+                                    .map(|r| {
+                                        let id = r["id"].as_i64().unwrap_or(0);
+                                        view! {
+                                            <Checkbox
+                                                label=leptos_i18n::t_string!(
+                                                    i18n, messages.group_count, name = text(&r,"name"), count = r["num_targets"].to_string()
+                                                )
+                                                checked=Signal::derive(move || {
+                                                    draft
+                                                        .with(|d| {
+                                                            array(&d.value["selection"], "groups")
+                                                                .iter()
+                                                                .any(|r| r["id"] == id)
                                                         })
-                                                    })
-                                            })
-                                        />
-                                    }
-                                })
-                                .collect_view()
-                        }}
-                        {move || {
-                            array(&draft.get().value["selection"], "groups")
-                                .into_iter()
-                                .filter(|selected| {
-                                    resources_known.get() && !loading.get()
-                                        && !array(&resources.get(), "groups")
-                                            .iter()
-                                            .any(|r| r["id"] == selected["id"])
-                                })
-                                .map(|selected| {
-                                    let id = selected["id"].as_i64().unwrap_or(0);
-                                    view! {
-                                        <Checkbox
-                                            label=leptos_i18n::t_string!(
-                                                i18n,messages.unavailable_draft_group,id=id.to_string()
-                                            )
-                                            checked=true
-                                            on_toggle=Callback::new(move |_: bool| {
-                                                validation.edited("selection.groups");
-                                                draft
-                                                    .update(|d| {
-                                                        d.edit(|v| {
-                                                            let mut groups = array(&v["selection"], "groups");
-                                                            groups.retain(|r| r["id"] != id);
-                                                            v["selection"]["groups"] = json!(groups);
+                                                })
+                                                on_toggle=Callback::new(move |checked| {
+                                                    validation.edited("selection.groups");
+                                                    draft
+                                                        .update(|d| {
+                                                            d.edit(|v| {
+                                                                let mut groups = array(&v["selection"], "groups");
+                                                                groups.retain(|r| r["id"] != id);
+                                                                if checked {
+                                                                    groups.push(json!({"id":id}));
+                                                                }
+                                                                v["selection"]["groups"] = json!(groups);
+                                                            })
                                                         })
-                                                    })
-                                            })
-                                        />
-                                    }
+                                                })
+                                            />
+                                        }
+                                    })
+                                    .collect_view()
+                            }}
+                            {move || {
+                                array(&draft.get().value["selection"], "groups")
+                                    .into_iter()
+                                    .filter(|selected| {
+                                        resources_known.get() && !loading.get()
+                                            && !array(&resources.get(), "groups")
+                                                .iter()
+                                                .any(|r| r["id"] == selected["id"])
+                                    })
+                                    .map(|selected| {
+                                        let id = selected["id"].as_i64().unwrap_or(0);
+                                        view! {
+                                            <Checkbox
+                                                label=leptos_i18n::t_string!(
+                                                    i18n,messages.unavailable_draft_group,id=id.to_string()
+                                                )
+                                                checked=true
+                                                on_toggle=Callback::new(move |_: bool| {
+                                                    validation.edited("selection.groups");
+                                                    draft
+                                                        .update(|d| {
+                                                            d.edit(|v| {
+                                                                let mut groups = array(&v["selection"], "groups");
+                                                                groups.retain(|r| r["id"] != id);
+                                                                v["selection"]["groups"] = json!(groups);
+                                                            })
+                                                        })
+                                                })
+                                            />
+                                        }
+                                    })
+                                    .collect_view()
+                            }}
+                            <a href="/groups/new" target="_blank" rel="noopener">
+                                {tr!(ui.create_a_group_in_a_new_tab)}
+                            </a>
+                        </section>
+                        <section class="resource-section">
+                            <Checkbox
+                                switch=true
+                                label=trs!(ui.pseudonymize_results)
+                                checked=Signal::derive(move || {
+                                    draft
+                                        .with(|d| {
+                                            d.value["reporting_mode"] == json!(Mode::Pseudonymous)
+                                        })
                                 })
-                                .collect_view()
-                        }}
-                        <a href="/groups/new" target="_blank" rel="noopener">
-                            {tr!(ui.create_a_group_in_a_new_tab)}
-                        </a>
+                                on_toggle=Callback::new(move |checked| {
+                                    let mode = if checked {
+                                        Mode::Pseudonymous
+                                    } else {
+                                        Mode::Identified
+                                    };
+                                    draft.update(|d| d.edit(|v| v["reporting_mode"] = json!(mode)));
+                                })
+                            />
+                            <p class="resource-usage">{tr!(ui.pseudonymize_results_help)}</p>
+                        </section>
                     </section>
                     <section class="detail-section" hidden=move || step.get() != 1>
                         <h2>{tr!(ui.content_and_destination)}</h2>
@@ -1629,6 +1673,9 @@ pub(crate) fn CreateCampaign(
                                                     <DetailField label=trs!(
                                                         ui.recipient_conflicts
                                                     )>{r.conflict_count}</DetailField>
+                                                    <DetailField label=trs!(
+                                                        ui.pseudonymize_results
+                                                    )>{pseudonymize_state(r.reporting_mode)}</DetailField>
                                                 </DetailGrid>
                                                 {(r.conflict_count > 0)
                                                     .then(|| {
@@ -2146,6 +2193,18 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                     i18n,
                     context.data.with(|c| c.as_ref().map(|c| c.status.as_str()).unwrap_or_default()),
                 ))
+                mark=Signal::derive(move || {
+                    if context
+                        .data
+                        .with(|c| {
+                            c.as_ref().is_some_and(|c| c.reporting_mode == Mode::Pseudonymous)
+                        })
+                    {
+                        leptos_i18n::t_string!(i18n, ui.pseudonymous).to_owned()
+                    } else {
+                        String::new()
+                    }
+                })
             >
                 <RefreshButton
                     fetching=header_loading
@@ -2698,6 +2757,10 @@ fn campaign_setup(c: &reads::Header) -> impl IntoView + use<> {
                 <div>
                     <dt>{tr!(ui.recipients)}</dt>
                     <dd>{c.total}</dd>
+                </div>
+                <div>
+                    <dt>{tr!(ui.pseudonymize_results)}</dt>
+                    <dd>{pseudonymize_state(c.reporting_mode)}</dd>
                 </div>
                 <div>
                     <dt>{tr!(ui.scheduled_launch)}</dt>

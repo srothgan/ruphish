@@ -1,9 +1,9 @@
 import { starterCatalog } from '../../../ruphish-http/src/starter_templates/catalog.mjs';
 // Browser-only simulation of the existing wire contracts. No HTTP fallback or persistent resources.
-import { dataset, DAY, iso, policy, features } from '../../../../assets/website-demo/dataset.mjs';
+import { dataset, DAY, iso, policy, features } from '../../../../demo/dataset/dataset.mjs';
 import { exportResponse } from './export.mjs';
 import { namedCounts, eventKinds, recordedKind, eventLabel } from './reporting.mjs';
-import { reviewCsv } from './csv.mjs';
+import { groupResponse, reviewCsv } from './csv.mjs';
 import { recipientOrder, eventOrder, keyset } from './sorting.mjs';
 
 const kinds = ['Email Sent', 'Email Opened', 'Clicked Link', 'Submitted Data', 'Email Reported'];
@@ -37,6 +37,8 @@ const counts = (events) => kinds.map((kind) => events.filter((e) => e.kind === k
 const sum = (rows) => rows.reduce((a, b) => a.map((v, i) => v + b[i]), [0, 0, 0, 0, 0]);
 const byTime = (a, b) => a.time.localeCompare(b.time) || a.id - b.id;
 
+const pseudonymous = (campaign) => campaign.header.reporting_mode === 'pseudonymous';
+
 const eventFact = (e) => ({
   time: e.time,
   kind: recordedKind(e.kind),
@@ -45,8 +47,8 @@ const eventFact = (e) => ({
     password_present: e.password_present ?? null,
   },
 });
-const eventRecord = (e) => ({
-  client: e.client ?? null,
+const eventRecord = (e, campaign) => ({
+  client: pseudonymous(campaign) ? null : (e.client ?? null),
   id: e.id,
   source: e.source,
   revision: e.revision ?? 0,
@@ -77,14 +79,18 @@ export function overview(data) {
     .sort((a, b) => a.launch_date.localeCompare(b.launch_date));
   return {
     as_of: data.now,
-    recent: [...data.campaigns].reverse().map((c) => ({
-      id: c.header.id,
-      name: c.header.name,
-      status: c.header.status,
-      launch: c.header.launch_date,
-      recipients: c.results.length,
-      outcomes: posture(c.results),
-    })),
+    recent: [...data.campaigns]
+      .reverse()
+      .slice(0, 5)
+      .map((c) => ({
+        id: c.header.id,
+        name: c.header.name,
+        status: c.header.status,
+        reporting_mode: c.header.reporting_mode,
+        launch: c.header.launch_date,
+        recipients: c.results.length,
+        outcomes: posture(c.results),
+      })),
     inventory: {
       templates: data.templates.length,
       pages: data.pages.length,
@@ -115,6 +121,31 @@ export function overview(data) {
   };
 }
 
+/** The people a results request selects, by the identity its campaign reports. */
+function selectedPeople(campaign, query) {
+  const hidden = pseudonymous(campaign);
+  const [one, many] = hidden ? ['participant', 'participants'] : ['recipient', 'recipients'];
+  const [otherOne, otherMany] = hidden
+    ? ['recipient', 'recipients']
+    : ['participant', 'participants'];
+  if (query.get(otherOne) || query.get(otherMany)) {
+    throw new Error('Selector of the other reporting mode');
+  }
+  const identity = (r) => (hidden ? r.participant.reference : String(r.id));
+  const selected = new Set((query.get(many) ?? '').split(',').filter(Boolean));
+  const search = (query.get('search') ?? '').toLocaleLowerCase();
+  const searched = (r) =>
+    hidden
+      ? `${r.participant.label} ${r.participant.reference}`
+      : `${r.email} ${r.first_name} ${r.last_name}`;
+  return campaign.results.filter(
+    (r) =>
+      (!query.has(one) || identity(r) === query.get(one)) &&
+      (!selected.size || selected.has(identity(r))) &&
+      (!search || searched(r).toLocaleLowerCase().includes(search)),
+  );
+}
+
 export function analysis(campaign, query, now, paginate = true) {
   const selectedEvents = (query.get('event') || '').split(',').filter(Boolean);
   if (selectedEvents.some((kind) => !Object.values(eventKinds).includes(kind))) {
@@ -128,14 +159,9 @@ export function analysis(campaign, query, now, paginate = true) {
   }
   const from = Number(query.get('from') ?? 0);
   const until = Number(query.get('until') ?? now);
-  const selected = new Set((query.get('recipients') ?? '').split(',').filter(Boolean).map(Number));
-  const search = (query.get('search') ?? '').toLocaleLowerCase();
-  const results = campaign.results.filter(
-    (r) =>
-      (!query.has('recipient') || r.id === Number(query.get('recipient'))) &&
-      (!selected.size || selected.has(r.id)) &&
-      (!search || `${r.email} ${r.first_name} ${r.last_name}`.toLocaleLowerCase().includes(search)),
-  );
+  const hidden = pseudonymous(campaign);
+  const results = selectedPeople(campaign, query);
+  const participants = new Map(results.map((r) => [r.id, r.participant]));
   const eligibleEvents = results
     .flatMap((r) => r.events)
     .filter((e) => {
@@ -168,6 +194,7 @@ export function analysis(campaign, query, now, paginate = true) {
       first_name: r.first_name,
       last_name: r.last_name,
       position: r.position,
+      participant: r.participant,
       // Derived as in production: the delivery's due time, and the recipient's latest event
       // whatever the selected window, or the campaign's creation without one.
       send_date: r.due,
@@ -177,7 +204,7 @@ export function analysis(campaign, query, now, paginate = true) {
       delivery: r.state,
       counts: counts(eventMap.get(r.id) ?? []),
     }));
-  const rows = recipientOrder(unorderedRows, query);
+  const rows = recipientOrder(unorderedRows, query, campaign.header.reporting_mode);
   const sortedEvents = eventOrder(events, query);
   const unique = sum(rows.map((r) => r.counts.map((n) => Number(n > 0))));
   const progression = sum(
@@ -236,6 +263,7 @@ export function analysis(campaign, query, now, paginate = true) {
   const offset = Math.max(0, Number(query.get('offset') ?? 0));
   const limit = Math.max(1, Math.min(200, Number(query.get('limit') ?? 50)));
   return {
+    reporting_mode: campaign.header.reporting_mode,
     first_observed: namedCounts(
       kinds.map((kind) => {
         const times = events.filter((e) => e.kind === kind).map((e) => Date.parse(e.time) / 1000);
@@ -259,19 +287,25 @@ export function analysis(campaign, query, now, paginate = true) {
     totals: namedCounts(counts(events)),
     recipient_total: rows.length,
     event_total: events.length,
-    recipients: (paginate ? rows.slice(offset, offset + limit) : rows).map((r) => ({
-      ...r,
-      counts: namedCounts(r.counts),
+    [hidden ? 'participants' : 'recipients']: (paginate
+      ? rows.slice(offset, offset + limit)
+      : rows
+    ).map(({ participant, delivery, counts, send_date, modified_date, ...identity }) => ({
+      ...(hidden ? { participant } : identity),
+      delivery,
+      counts: namedCounts(counts),
+      send_date,
+      modified_date,
     })),
     events: (paginate ? sortedEvents.slice(offset, offset + limit) : sortedEvents).map((e) => ({
       id: e.id,
-      recipient_id: e.recipient_id,
-      email: e.email,
+      ...(hidden
+        ? { participant: participants.get(e.recipient_id) ?? null }
+        : { recipient_id: e.recipient_id, email: e.email, client: e.client ?? null }),
       time: e.time,
       source: e.source,
       password_present: e.password_present ?? null,
       username_present: e.username_present ?? null,
-      client: e.client ?? null,
       edited: e.edited ?? false,
       kind: recordedKind(e.kind),
     })),
@@ -327,6 +361,11 @@ function summaries(data, family) {
   return { total: rows.length, [family === 'groups' ? 'groups' : 'items']: rows };
 }
 
+/** The pseudonym's reference, or a stable synthetic one for an identified recipient. */
+function participantReference(recipient) {
+  return recipient.participant?.reference ?? recipient.id.toString(16).padStart(32, '0');
+}
+
 function delivery(campaign, query, owner) {
   const after = Number(query.get('after') ?? 0);
   const requestedLimit = Number(query.get('limit') ?? 50);
@@ -367,6 +406,7 @@ function delivery(campaign, query, owner) {
     counts,
     items: page.map((r) => ({
       id: r.id,
+      participant: pseudonymous(campaign) ? null : participantReference(r),
       rid: r.rid,
       email: r.email,
       attempt_count: r.attempts.length,
@@ -387,21 +427,6 @@ function delivery(campaign, query, owner) {
     next_cursor: nextCursor,
     policy: campaign.header.policy,
     mailer_enabled: false,
-    activity: campaign.results
-      .flatMap((r) => r.events)
-      .sort(byTime)
-      .slice(-25)
-      .reverse()
-      .map((e) => ({
-        id: e.id,
-        time: e.time,
-        email: e.email,
-        message: e.kind,
-        client: e.client ?? null,
-        details: JSON.stringify(
-          e.password_present === null ? {} : { password_present: e.password_present },
-        ),
-      })),
   };
 }
 
@@ -441,6 +466,7 @@ function review(data, input) {
     send_by_date: null,
     selection,
     policy: { ...policy, ...(input.policy ?? {}) },
+    reporting_mode: draftConfiguration({ reporting_mode: input.reporting_mode }).reporting_mode,
     mailer_enabled: false,
     conflict_count: 0,
     conflicts: [],
@@ -487,7 +513,11 @@ function draftConfiguration(input) {
     policy: null,
     launch_local: null,
     send_by_local: null,
+    reporting_mode: 'identified',
   });
+  if (!['identified', 'pseudonymous'].includes(config.reporting_mode)) {
+    throw new Error('invalid_draft_reporting_mode');
+  }
   if (!text(config.name) || !text(config.url)) {
     throw new Error('invalid_draft_text');
   }
@@ -780,6 +810,7 @@ export function createDemoApi({
             status: 'draft',
             total: null,
             launch_date: null,
+            reporting_mode: d.configuration.reporting_mode,
             created_date: d.created,
             modified: d.modified,
           })),
@@ -791,6 +822,7 @@ export function createDemoApi({
           status: c.header.status,
           total: c.header.total,
           launch_date: c.header.launch_date,
+          reporting_mode: c.header.reporting_mode,
           created_date: c.header.created_at,
           modified: null,
         })),
@@ -945,23 +977,32 @@ export function createDemoApi({
         if (!testReady(body.campaign)) {
           return failure(400, 'SENDING_PROFILE_TEST_REQUIRED');
         }
+        let reviewed;
         try {
-          review(data, body.campaign);
+          reviewed = review(data, body.campaign);
         } catch {
           return failure(400);
+        }
+        // Open a running sample campaign with the chosen reporting.
+        const sample = data.campaigns.findLast(
+          ({ header }) =>
+            header.status === 'In progress' && header.reporting_mode === reviewed.reporting_mode,
+        )?.header.id;
+        if (!sample) {
+          return failure(404);
         }
         // Reconcile retries/reopening with the same sample execution; never send mail.
         drafts.set(id, {
           value: {
             ...draft,
-            campaign_id: 3,
+            campaign_id: sample,
             status: 'launched',
             revision: draft.revision + 1,
             modified: iso(now),
           },
           launch,
         });
-        return json({ id: 3 });
+        return json({ id: sample });
       }
       if (method === 'PUT') {
         if (
@@ -1070,19 +1111,36 @@ export function createDemoApi({
           name: c.header.name,
           url: c.header.url,
           selection: {
-            groups: [{ id: 1 }],
+            groups: pseudonymous(c) ? [] : [{ id: 1 }],
             template: { id: c.header.template.id },
             page: { id: 1 },
             smtp: { id: 1 },
           },
           policy,
+          reporting_mode: c.header.reporting_mode,
         });
       }
-      const eventRoute = operation.match(/^recipients\/(\d+)\/events$/);
+      const eventRoute = operation.match(/^participants\/([^/]+)\/events$/);
       if (eventRoute) {
-        const r = c.results.find((r) => r.id === Number(eventRoute[1]));
-        if (!r || method !== 'POST') {
+        const r = c.results.find((r) => participantReference(r) === eventRoute[1]);
+        if (!r || !['GET', 'POST'].includes(method)) {
           return failure(404);
+        }
+        if (method === 'GET') {
+          return json({
+            participant: eventRoute[1],
+            events: r.events.map((e) => ({
+              record: eventRecord(e, c),
+              id: e.id,
+              time: e.time,
+              at: Date.parse(e.time) / 1000,
+              message: e.kind,
+              details: JSON.stringify(
+                e.password_present === null ? {} : { password_present: e.password_present },
+              ),
+            })),
+            next_event: null,
+          });
         }
         if (
           !/^[a-zA-Z0-9-]{16,64}$/.test(body.request_id ?? '') ||
@@ -1139,7 +1197,7 @@ export function createDemoApi({
           e.kind === next.kind &&
           (e.username_present ?? null) === next.username_present &&
           (e.password_present ?? null) === next.password_present;
-        const result = (e) => json({ id: e.id, event: eventRecord(e) });
+        const result = (e) => json({ id: e.id, event: eventRecord(e, c) });
         if (add) {
           const prior = r.events.find((e) => e.create_key === body.request_id);
           if (prior) {
@@ -1182,7 +1240,7 @@ export function createDemoApi({
         }
         return result(e);
       }
-      const history = operation.match(/^recipients\/(\d+)\/history$/);
+      const history = operation.match(/^delivery\/(\d+)\/attempts$/);
       if (method === 'GET' && history) {
         const r = c.results.find((r) => r.id === Number(history[1]));
         if (!r) {
@@ -1192,18 +1250,7 @@ export function createDemoApi({
           result_id: r.id,
           email: r.email,
           attempts: r.attempts,
-          events: r.events.map((e) => ({
-            record: eventRecord(e),
-            id: e.id,
-            time: e.time,
-            at: Date.parse(e.time) / 1000,
-            message: e.kind,
-            details: JSON.stringify(
-              e.password_present === null ? {} : { password_present: e.password_present },
-            ),
-          })),
           next_attempt: null,
-          next_event: null,
         });
       }
       if (
@@ -1213,13 +1260,17 @@ export function createDemoApi({
         return success();
       }
       if (method === 'GET' && operation === 'export') {
-        const selected = url.searchParams.get('recipients')
-          ? url.searchParams.get('recipients').split(',')
-          : [];
+        const [one, many] = pseudonymous(c)
+          ? ['participant', 'participants']
+          : ['recipient', 'recipients'];
+        const selected = url.searchParams.get(many) ? url.searchParams.get(many).split(',') : [];
         const ids = [
           ...selected,
-          ...(url.searchParams.has('recipient') ? [url.searchParams.get('recipient')] : []),
+          ...(url.searchParams.has(one) ? [url.searchParams.get(one)] : []),
         ];
+        const known = new Set(
+          c.results.map((r) => (pseudonymous(c) ? r.participant.reference : String(r.id))),
+        );
         const invalidNumber = ['from', 'until', 'offset', 'limit'].some(
           (key) =>
             url.searchParams.has(key) &&
@@ -1240,7 +1291,7 @@ export function createDemoApi({
           offset < 0 ||
           offset > 1000000 ||
           selected.length > 200 ||
-          ids.some((id) => !/^\d+$/.test(id) || !c.results.some((r) => r.id === Number(id)))
+          ids.some((id) => !known.has(id))
         ) {
           return failure(400, 'ANALYSIS_FILTER_INVALID');
         }
@@ -1385,6 +1436,9 @@ export function createDemoApi({
         return failure(404);
       }
       if (operation) {
+        if (method === 'GET' && family === 'groups' && operation === 'download') {
+          return groupResponse(row);
+        }
         if (
           method === 'POST' &&
           ((family === 'domains' && operation === 'verify') ||

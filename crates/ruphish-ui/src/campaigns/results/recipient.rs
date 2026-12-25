@@ -1,6 +1,9 @@
 //! Independent recipient results page: identity and individual observations.
 use crate::api::client::Api;
+use crate::campaigns::delivery::history::History;
+use crate::campaigns::events::{dialog, read as event_read};
 use crate::campaigns::queries::CampaignQueries;
+use crate::campaigns::results::model::{Results, person_filter};
 use crate::shared::components::*;
 use crate::shared::datetime::display::instant;
 use crate::shared::feedback::Message;
@@ -8,8 +11,8 @@ use crate::tr;
 use crate::trs;
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
-use ruphish_contracts::campaign::reads::Results;
 use ruphish_contracts::reporting::Filter;
+use ruphish_domain::reporting::Mode;
 
 pub(crate) fn page(api: Api) -> impl IntoView {
     let params = use_params_map();
@@ -18,10 +21,9 @@ pub(crate) fn page(api: Api) -> impl IntoView {
             each=move || vec![(params.with(|p| p.get("id")), params.with(|p| p.get("recipient")))]
             key=|key| key.clone()
             children=move |(campaign, recipient)| {
-                let parse = |v: Option<String>| {
-                    v.and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0)
-                };
-                match (parse(campaign), parse(recipient)) {
+                let campaign = campaign.and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0);
+                let recipient = recipient.filter(|v| person_filter(v).is_some());
+                match (campaign, recipient) {
                     (Some(campaign), Some(recipient)) => detail(api, campaign, recipient).into_any(),
                     _ => {
                         view! {
@@ -38,8 +40,9 @@ pub(crate) fn page(api: Api) -> impl IntoView {
     }
 }
 
-fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
+fn detail(api: Api, campaign: i64, recipient: String) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
+    let recipient = StoredValue::new(recipient);
     let query = leptos_router::hooks::use_query_map();
     let queries = expect_context::<CampaignQueries>();
     let back = Signal::derive(move || {
@@ -52,14 +55,13 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
     });
     let visible = RwSignal::new(50usize);
     let read = queries.recipient_results.observe_polling(
-        move || (campaign, recipient, visible.get()),
+        move || (campaign, recipient.get_value(), visible.get()),
         crate::api::query::document_visible(),
     );
     let context = queries.context.observe(move || campaign.to_string());
     let data = read.data;
-    let person = Signal::derive(move || {
-        data.with(|v| v.as_ref().and_then(|v| v.recipients.first()).cloned())
-    });
+    let person =
+        Signal::derive(move || data.with(|v| v.as_ref().and_then(|v| v.people.first()).cloned()));
     let loaded = Signal::derive(move || data.with(Option::is_some));
     let message = Message::new(String::new());
     let expanding = RwSignal::new(false);
@@ -75,10 +77,11 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
         tasks.spawn(async move {
             let snapshot = queries
                 .recipient_results
-                .fetch((campaign, recipient, count))
+                .fetch((campaign, recipient.get_value(), count))
                 .await;
             if let Some(error) = snapshot.error {
                 if error.is_terminal() {
+                    let recipient = recipient.get_value();
                     queries
                         .recipient_results
                         .forget_where(|(id, person, _)| *id == campaign && *person == recipient);
@@ -92,9 +95,42 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
     });
     let campaign_key = StoredValue::new(campaign.to_string());
     let export_filter = Signal::derive(move || Filter {
-        recipient: Some(recipient),
         event_order: ruphish_domain::reporting::SortDirection::Asc,
-        ..Default::default()
+        ..recipient
+            .with_value(|v| person_filter(v))
+            .unwrap_or_default()
+    });
+    // An identified campaign corrects events beside its delivery history. A pseudonymous one
+    // cannot name the participant there, so this page is where its events are corrected.
+    let correctable = Memo::new(move |_| {
+        crate::campaigns::pages::editable()
+            && data.with(|v| v.as_ref().is_some_and(|v| v.mode == Mode::Pseudonymous))
+    });
+    let correcting = RwSignal::new(false);
+    let history = RwSignal::new(History::default());
+    let load = Callback::new(move |older: bool| {
+        let mut request = None;
+        history.update(|h| request = h.begin(older));
+        let Some((request, page)) = request else {
+            return;
+        };
+        let pages = history.with_untracked(|h| event_read::Pages::new(h, page.event, older));
+        tasks.spawn(async move {
+            let result = event_read::events(
+                api,
+                &campaign_key.get_value(),
+                &recipient.get_value(),
+                pages,
+            )
+            .await;
+            history.update(|h| h.finish(request, result));
+        });
+    });
+    Effect::new(move |_| {
+        data.track();
+        if correcting.get() && history.with_untracked(|h| h.error.is_none()) {
+            load.run(false);
+        }
     });
     let content = view! {
         <ManagementPage>
@@ -103,15 +139,11 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
                 title=Signal::derive(move || {
                     person
                         .get()
-                        .map(|r| if r.name.trim().is_empty() { r.email } else { r.name })
+                        .map(|p| if p.name.is_empty() { p.label } else { p.name })
                         .unwrap_or_else(|| leptos_i18n::t_string!(i18n, ui.recipient).into())
                 })
                 subtitle=Signal::derive(move || {
-                    person
-                        .get()
-                        .filter(|r| !r.name.trim().is_empty())
-                        .map(|r| r.email)
-                        .unwrap_or_default()
+                    person.get().filter(|p| !p.name.is_empty()).map(|p| p.label).unwrap_or_default()
                 })
             >
                 <RefreshButton
@@ -278,8 +310,24 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
                                     )
                                 }}
                             </span>
+                            <Show when=move || correctable.get()>
+                                <ActionButton on_click=move |_| {
+                                    history
+                                        .update(|h| {
+                                            if !h.open {
+                                                h.toggle();
+                                            }
+                                            h.error = None;
+                                        });
+                                    correcting.set(true);
+                                }>{tr!(ui.edit_timeline)}</ActionButton>
+                            </Show>
                         </div>
-                        <p>{tr!(ui.client_observation_help)}</p>
+                        <Show when=move || {
+                            data.with(|v| v.as_ref().is_some_and(|v| v.mode == Mode::Identified))
+                        }>
+                            <p>{tr!(ui.client_observation_help)}</p>
+                        </Show>
                         <EventHistory data=data />
                         <Show when=move || {
                             data.with(|v| v.as_ref().is_some_and(|v| v.events.is_empty()))
@@ -300,6 +348,23 @@ fn detail(api: Api, campaign: i64, recipient: i64) -> impl IntoView {
                             </FormFooter>
                         </Show>
                     </Card>
+                    <Show when=move || {
+                        correcting.get()
+                    }>
+                        {dialog::dialog(
+                            api,
+                            dialog::Subject {
+                                campaign: campaign_key,
+                                participant: recipient.get_value(),
+                                label: Signal::derive(move || {
+                                    person.get().map(|p| p.label).unwrap_or_default()
+                                }),
+                                history,
+                                load,
+                            },
+                            correcting,
+                        )}
+                    </Show>
                 </Show>
             </QueryBoundary>
         </ManagementPage>

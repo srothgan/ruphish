@@ -3,6 +3,7 @@ use crate::api::client::Api;
 use crate::campaigns::queries::CampaignQueries;
 use crate::campaigns::results::chart::ActivityChart;
 use crate::campaigns::results::chart::labels;
+use crate::campaigns::results::model::{identity_column, select_people, selected_people};
 use crate::campaigns::results::state::address;
 use crate::shared::components::*;
 use crate::shared::datetime::display::local_input;
@@ -47,6 +48,7 @@ pub(crate) fn filters() -> Memo<Filter> {
         Filter {
             recipient: None,
             recipients: get("recipients").unwrap_or_default(),
+            participants: get("participants").unwrap_or_default(),
             from: get("from").and_then(|s| s.parse().ok()),
             until: get("until").and_then(|s| s.parse().ok()),
             event: get("event").unwrap_or_default(),
@@ -79,7 +81,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
     let path = StoredValue::new(format!("/campaigns/{id}/results"));
     let location = leptos_router::hooks::use_location();
     let filters = filters();
-    let selected = RwSignal::new(Vec::<i64>::new());
+    let selected = RwSignal::new(Vec::<String>::new());
     let selected_event = RwSignal::new(String::new());
     let source = RwSignal::new(String::new());
     let from = RwSignal::new(String::new());
@@ -103,7 +105,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             page.as_ref()
                 .map(|page| {
                     crate::shared::table_sort::row_positions(
-                        page.recipients.iter().map(|row| row.id),
+                        page.people.iter().map(|person| person.selector.clone()),
                     )
                 })
                 .unwrap_or_default()
@@ -124,12 +126,15 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             )
         })
     };
+    // Constant for a campaign; the table is created only after its first results arrive.
+    let identity =
+        move || identity_column(data.with(|v| v.as_ref().map(|v| v.mode).unwrap_or_default()));
     let sorting = TableSorting {
         current: Signal::derive(move || crate::shared::table_sort::Sort {
             column: serde_json::to_value(filters.get().sort)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_default(),
+                .unwrap_or_else(|| identity().to_owned()),
             order: filters.get().order,
         }),
         change: Callback::new(move |current: crate::shared::table_sort::Sort| {
@@ -145,13 +150,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
     Effect::new(move |_| {
         let filter = filters.get();
         let zone = untrack(crate::shared::datetime::display::zone);
-        selected.set(
-            filter
-                .recipients
-                .split(',')
-                .filter_map(|s| s.parse().ok())
-                .collect(),
-        );
+        selected.set(selected_people(&filter));
         selected_event.set(filter.event.clone());
         source.set(filter.source.clone());
         from.set(local_input(filter.from, &zone));
@@ -173,12 +172,12 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                 .map_err(|e| e.message)
                 .map(|value| {
                     let rows = value
-                        .recipients
+                        .people
                         .iter()
-                        .map(|r| {
+                        .map(|p| {
                             (
-                                r.id,
-                                crate::shared::select_options::recipient_label(&r.name, &r.email),
+                                p.selector.clone(),
+                                crate::shared::select_options::recipient_label(&p.name, &p.label),
                             )
                         })
                         .collect();
@@ -216,14 +215,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             ),
         ) {
             (Ok(from), Ok(until)) if !matches!((from,until),(Some(a),Some(b)) if a>=b) => {
-                let filter = Filter {
-                    recipient: None,
-                    recipients: selected
-                        .get_untracked()
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(","),
+                let mut filter = Filter {
                     from,
                     until,
                     event: selected_event.get_untracked(),
@@ -234,6 +226,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                     order: filters.get_untracked().order,
                     ..Default::default()
                 };
+                selected.with_untracked(|selected| select_people(&mut filter, selected));
                 go(filter);
             }
             _ => message.error({
@@ -372,10 +365,9 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                 }}
                             </span>
                             <div class="management-actions">
-                                <ActionButton on_click=move |_| go(Filter {
-                                    recipient: None,
-                                    ..Default::default()
-                                })>{tr!(ui.clear_filters)}</ActionButton>
+                                <ActionButton on_click=move |_| go(
+                                    Filter::default(),
+                                )>{tr!(ui.clear_filters)}</ActionButton>
                                 <ActionButton
                                     kind="submit"
                                     style=ButtonStyle::Primary
@@ -454,11 +446,18 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                     <h2>{tr!(ui.participants)}</h2>
                     <DataTable
                         empty=Signal::derive(move || {
-                            data.with(|p| p.as_ref().is_none_or(|p| p.recipients.is_empty()))
+                            data.with(|p| p.as_ref().is_none_or(|p| p.people.is_empty()))
                         })
                         label=trs!(ui.recipient_observations)
                         sorting=sorting
-                        columns=vec!["email", "opened", "clicked", "submitted", "reported", ""]
+                        columns=vec![
+                            untrack(identity),
+                            "opened",
+                            "clicked",
+                            "submitted",
+                            "reported",
+                            "",
+                        ]
                         headers=vec![
                             trs!(ui.recipient),
                             trs!(ui.opened),
@@ -477,16 +476,25 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                 data.with(|v| {
                                     v.as_ref()
                                         .map(|v| {
-                                            v.recipients.iter().map(|r| r.id).collect::<Vec<_>>()
+                                            v.people
+                                                .iter()
+                                                .map(|person| person.selector.clone())
+                                                .collect::<Vec<_>>()
                                         })
                                         .unwrap_or_default()
                                 })
                             }
-                            key=|id| *id
-                            children=move |recipient_id| {
+                            key=|selector| selector.clone()
+                            children=move |selector| {
+                                let selector = StoredValue::new(selector);
                                 let row = Signal::derive(move || {
                                     data.get()
-                                        .zip(positions.with(|p| p.get(&recipient_id).copied()))
+                                        .zip(
+                                            positions
+                                                .with(|p| {
+                                                    selector.with_value(|selector| p.get(selector).copied())
+                                                }),
+                                        )
                                 });
                                 view! {
                                     <tr class="recipient-outcome">
@@ -495,7 +503,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                 {move || {
                                                     row.get()
                                                         .and_then(|(page, index)| {
-                                                            page.recipients.get(index).map(|r| r.email.clone())
+                                                            page.people.get(index).map(|person| person.label.clone())
                                                         })
                                                 }}
                                             </span>
@@ -503,7 +511,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                 {move || {
                                                     row.get()
                                                         .and_then(|(page, index)| {
-                                                            page.recipients.get(index).map(|r| r.name.clone())
+                                                            page.people.get(index).map(|person| person.name.clone())
                                                         })
                                                 }}
                                             </small>
@@ -524,9 +532,9 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                             <ActivityIndicator recorded=Signal::derive(move || {
                                                                 row.get()
                                                                     .is_some_and(|(page, position)| {
-                                                                        page.recipients
+                                                                        page.people
                                                                             .get(position)
-                                                                            .is_some_and(|r| r.counts.values()[index] > 0)
+                                                                            .is_some_and(|person| person.counts.values()[index] > 0)
                                                                     })
                                                             }) />
                                                         </Show>
@@ -549,7 +557,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                 view! {
                                                     <ActionLink href=crate::campaigns::results::state::recipient_address(
                                                         id,
-                                                        recipient_id,
+                                                        &selector.get_value(),
                                                         &origin,
                                                     )>{tr!(ui.recipient_analysis)}</ActionLink>
                                                 }

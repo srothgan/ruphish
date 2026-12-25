@@ -86,6 +86,9 @@ pub struct Create {
     pub launch_local: Option<LocalTime>,
     /// Named-zone distribution end; exclusive with send_by_date.
     pub send_by_local: Option<LocalTime>,
+    /// How results refer to participants; identified when omitted, fixed after launch.
+    #[serde(default)]
+    pub reporting_mode: ruphish_domain::reporting::Mode,
 }
 
 /// Launch an unchanged saved draft using the same campaign input as preparation.

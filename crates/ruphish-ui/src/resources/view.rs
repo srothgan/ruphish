@@ -25,6 +25,29 @@ pub(super) fn show(api: Api, token: String, family: Family, id: String) -> impl 
     let can_edit = use_context::<ResourceAccess>().is_some_and(|access| access.0);
     let deletion = ResourceDeletion::new();
     let token = StoredValue::new(token);
+    let downloading = RwSignal::new(false);
+    let tasks = crate::shared::tasks::ViewTasks::default();
+    let download_csv = move |id: i64, name: String| {
+        if downloading.get_untracked() {
+            return;
+        }
+        message.clear();
+        downloading.set(true);
+        tasks.spawn(async move {
+            match api
+                .download(
+                    &format!("/api/groups/{id}/download"),
+                    &format!("{name}.csv"),
+                )
+                .await
+            {
+                Ok(()) => message
+                    .local_status(leptos_i18n::t_string!(i18n, ui.export_downloaded).to_owned()),
+                Err(error) => message.error(error),
+            }
+            downloading.set(false);
+        });
+    };
     let testing = (family == Family::Profiles)
         .then_some(profile_id)
         .flatten()
@@ -71,6 +94,7 @@ pub(super) fn show(api: Api, token: String, family: Family, id: String) -> impl 
                             let name = value.metadata.name.clone();
                             let export = value.clone();
                             let export_name = name.clone();
+                            let csv_name = name.clone();
                             let delete_name = name.clone();
                             view! {
                                 <PageHeader title=name>
@@ -114,6 +138,24 @@ pub(super) fn show(api: Api, token: String, family: Family, id: String) -> impl 
                                             &export_name,
                                             message,
                                         )>{tr!(ui.export_json)}</ActionButton>
+                                        {(family == Family::Groups)
+                                            .then(|| {
+                                                view! {
+                                                    <ActionButton
+                                                        disabled=downloading
+                                                        title=trs!(ui.download_csv_saved_group)
+                                                        on_click=move |_| download_csv(id, csv_name.clone())
+                                                    >
+                                                        {move || {
+                                                            if downloading.get() {
+                                                                tr!(ui.downloading_csv).into_any()
+                                                            } else {
+                                                                tr!(ui.download_csv).into_any()
+                                                            }
+                                                        }}
+                                                    </ActionButton>
+                                                }
+                                            })}
                                     </ResourceActions>
                                 </PageHeader>
                                 <div class="settings-stack">

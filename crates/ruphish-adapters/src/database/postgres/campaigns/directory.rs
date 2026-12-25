@@ -26,10 +26,10 @@ impl Campaigns {
                 format!(
                     "{} {}",
                     r#"WITH data AS (
-SELECT 0 AS kind,id AS draft_id,CAST(0 AS BIGINT) AS campaign_id,name,'draft' AS status,NULL AS total,NULL AS launch_date,revision,NULL AS created_date,COALESCE(modified,created) AS modified
+SELECT 0 AS kind,id AS draft_id,CAST(0 AS BIGINT) AS campaign_id,name,'draft' AS status,NULL AS total,NULL AS launch_date,revision,CASE WHEN configuration::json->>'reporting_mode'='pseudonymous' THEN 'pseudonymous' ELSE 'identified' END AS reporting_mode,NULL AS created_date,COALESCE(modified,created) AS modified
 FROM ruphish_campaign_drafts WHERE campaign_id IS NULL AND ?=1
 UNION ALL
-SELECT 1 AS kind,CAST(0 AS BIGINT) AS draft_id,c.id AS campaign_id,c.name,COALESCE(c.status,'') AS status,(SELECT COUNT(*) FROM results r WHERE r.campaign_id=c.id) AS total,c.launch_date,NULL AS revision,c.created_date,CAST(0 AS BIGINT) AS modified
+SELECT 1 AS kind,CAST(0 AS BIGINT) AS draft_id,c.id AS campaign_id,c.name,COALESCE(c.status,'') AS status,(SELECT COUNT(*) FROM results r WHERE r.campaign_id=c.id) AS total,c.launch_date,NULL AS revision,(SELECT p.reporting_mode FROM ruphish_campaign_policy p WHERE p.campaign_id=c.id) AS reporting_mode,c.created_date,CAST(0 AS BIGINT) AS modified
 FROM campaigns c WHERE ?=1 AND (?=0 OR (?=1 AND c.status='Completed') OR (?=2 AND (c.status IS NULL OR c.status<>'Completed')))
 )"#,
                     crate::campaigns::sort::tail(
@@ -58,10 +58,10 @@ FROM campaigns c WHERE ?=1 AND (?=0 OR (?=1 AND c.status='Completed') OR (?=2 AN
                 .await
                 .map_err(storage)?
         } else {
-            sqlx::query("SELECT 0 AS kind,id AS draft_id,NULL AS campaign_id,name,'draft' AS status,NULL AS total,NULL AS launch_date,revision
+            sqlx::query("SELECT 0 AS kind,id AS draft_id,NULL AS campaign_id,name,'draft' AS status,NULL AS total,NULL AS launch_date,revision,CASE WHEN configuration::json->>'reporting_mode'='pseudonymous' THEN 'pseudonymous' ELSE 'identified' END AS reporting_mode
 FROM ruphish_campaign_drafts WHERE campaign_id IS NULL AND $1=1 AND $2=0 AND id>$3
 UNION ALL
-SELECT 1 AS kind,CAST(0 AS BIGINT) AS draft_id,c.id AS campaign_id,c.name,COALESCE(c.status,'') AS status,(SELECT COUNT(*) FROM results r WHERE r.campaign_id=c.id) AS total,c.launch_date,NULL AS revision
+SELECT 1 AS kind,CAST(0 AS BIGINT) AS draft_id,c.id AS campaign_id,c.name,COALESCE(c.status,'') AS status,(SELECT COUNT(*) FROM results r WHERE r.campaign_id=c.id) AS total,c.launch_date,NULL AS revision,(SELECT p.reporting_mode FROM ruphish_campaign_policy p WHERE p.campaign_id=c.id) AS reporting_mode
 FROM campaigns c WHERE $4=1 AND c.id>$5 AND ($6=0 OR ($7=1 AND c.status='Completed') OR ($8=2 AND (c.status IS NULL OR c.status<>'Completed')))
 ORDER BY kind,draft_id,campaign_id LIMIT $9")
             .bind(i32::from(filter.drafts())).bind(after.kind).bind(after.draft)
@@ -120,6 +120,7 @@ ORDER BY kind,draft_id,campaign_id LIMIT $9")
                 },
                 total: row.try_get("total").map_err(storage)?,
                 launch: row.try_get("launch_date").map_err(storage)?,
+                reporting: crate::reporting::mode(row.try_get("reporting_mode").map_err(storage)?)?,
             });
         }
         let mut page = Page::new(items, limit as usize);

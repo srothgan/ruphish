@@ -173,6 +173,78 @@ fn conflicting_schedule_forms_reject_every_command_without_effects_then_draft_la
     process.stop();
 }
 
+/// The reporting choice travels from a draft through review and launch to every list and copy,
+/// and launching with another choice than the saved one is refused.
+#[test]
+fn reporting_mode_is_chosen_in_a_draft_reviewed_launched_and_kept_by_a_copy() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let mut config = configuration_for(&base);
+    let unspecified = create(&base, "reporting-mode-default-01", &config, 3);
+    assert_eq!(unspecified["configuration"]["reporting_mode"], "identified");
+    let review = post(&base, "/api/campaigns/prepare", &config);
+    assert_eq!(review["reporting_mode"], "identified");
+
+    config["reporting_mode"] = json!("pseudonymous");
+    let saved = create(&base, "reporting-mode-chosen-001", &config, 3);
+    assert_eq!(saved["configuration"]["reporting_mode"], "pseudonymous");
+    let review = post(&base, "/api/campaign-drafts/prepare", &config);
+    assert_eq!(review["reporting_mode"], "pseudonymous");
+    let path = format!("/api/campaign-drafts/{}/launch", saved["id"]);
+    let mut body = launch_body(&base, &config, &saved["revision"]);
+    let before = counts(directory.path());
+    for (mode, status) in [("identified", 412), ("anonymous", 400)] {
+        body["campaign"]["reporting_mode"] = json!(mode);
+        assert_eq!(request(&base, "POST", &path, &body).status(), status);
+    }
+    assert_eq!(counts(directory.path()), before);
+    let directory_modes = || {
+        read(&base, "/api/campaigns/directory")["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["kind"].as_str().unwrap().to_owned(),
+                    row["reporting_mode"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = |kind: &str, mode: &str| (kind.to_owned(), mode.to_owned());
+    assert_eq!(
+        directory_modes(),
+        [row("draft", "identified"), row("draft", "pseudonymous")]
+    );
+
+    body["campaign"]["reporting_mode"] = json!("pseudonymous");
+    let launched: Value = request(&base, "POST", &path, &body)
+        .error_for_status()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(launched["reporting_mode"], "pseudonymous");
+    assert!(!launched.to_string().contains("alice@example.test"));
+    assert_eq!(
+        directory_modes(),
+        [row("draft", "identified"), row("campaign", "pseudonymous")]
+    );
+    assert_eq!(
+        read(&base, "/api/overview")["recent"][0]["reporting_mode"],
+        "pseudonymous"
+    );
+    let copy = read(&base, &format!("/api/campaigns/{}/draft", launched["id"]));
+    assert_eq!(copy["reporting_mode"], "pseudonymous");
+    assert_eq!(copy["selection"]["groups"], json!([]));
+
+    // The direct command accepts the same choice without a draft.
+    let mut direct = body["campaign"].clone();
+    direct["name"] = json!("Direct pseudonymous");
+    let created = post(&base, "/api/campaigns/", &direct);
+    assert_eq!(created["reporting_mode"], "pseudonymous");
+    process.stop();
+}
+
 #[test]
 fn incomplete_review_step_draft_reopens_rejects_review_and_launch_then_recovers() {
     let directory = workspace();

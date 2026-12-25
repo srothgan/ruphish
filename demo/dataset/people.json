@@ -1,0 +1,14 @@
+{
+  "first_names": ["Alex", "Sam", "Robin", "Morgan", "Jamie", "Taylor", "Casey", "Avery"],
+  "last_names": ["Rivera", "Lee", "Meyer", "Brooks", "Patel", "Winter", "Chen", "Berg"],
+  "departments": ["Operations", "Engineering", "Finance", "People & culture"],
+  "users": [
+    { "username": "demo", "role": "admin" },
+    { "username": "Alex Rivera", "role": "admin" },
+    { "username": "Sam Lee", "role": "user" },
+    { "username": "Robin Meyer", "role": "user" },
+    { "username": "Taylor Winter", "role": "user", "locked": true },
+    { "username": "Jamie Patel", "role": "user", "reset": true },
+    { "username": "Casey Brooks", "role": "viewer" }
+  ]
+}
