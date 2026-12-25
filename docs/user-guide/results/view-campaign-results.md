@@ -51,6 +51,14 @@ Submission indicators distinguish **Entered**, **No entry detected**, and **Not 
 
 Message context helps identify the related content. Do not treat the currently displayed subject or sender as an archived copy of the exact email that was sent.
 
+## Pseudonymous campaigns
+
+A campaign marked **Pseudonymous** shows each person as a pseudonym, such as `participant-1@pseudonymous.invalid`, instead of a name and address. You [turn this on when creating the campaign](../campaigns/create-a-campaign.md#pseudonymize-results), and it cannot be changed after launch.
+
+Counts, charts, delivery states, events, times, and filters work the same way. Client categories are left out. Nobody can reveal the person behind a pseudonym in the results, including administrators.
+
+Pseudonyms are not anonymity. **Sending** still shows addresses because delivery needs them, and exact times or a small group can reveal who someone is.
+
 ## Refresh and continue
 
 Ongoing campaigns refresh while the page is visible. Completed campaigns can be refreshed manually.

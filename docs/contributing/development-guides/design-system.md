@@ -119,6 +119,7 @@ Give every field a visible label. Use helper text for requirements, examples and
 | Text area | Multiline plain text |
 | Single select | One choice from a defined set |
 | Checkbox | An independent boolean choice |
+| Switch | Turning a single setting on or off, away from lists of selectable items |
 | Searchable multi-select | Several choices from a larger set |
 | Secret field | Sensitive values with appropriate masking and reveal controls |
 
@@ -139,6 +140,10 @@ Record information consistently presents Created at / Created by, then Last edit
 Use consistent search, headings, row actions and pagination across management screens. Align numeric data for comparison and give actions their own clear location. The clickable area should match the visible control.
 
 Distinguish an empty collection from a search with no matches, a pending load and a failed request. Empty states explain a useful next action. Avoid showing a table header without meaningful content beneath it. Every `DataTable` must receive `empty` derived from its displayed rows and a `TableEmpty` slot with contextual content. The shared table hides its table surface, including sorting controls, while empty; keep query loading/error ownership outside it. Use the existing list empty state for searched directories and concise messages inside detail cards. Pagination controls reflect whether another page is available.
+
+### Layering
+
+Menus, popovers and searchable selects open through `web/anchored-panel.mjs`, and dialogs through `showModal`. Both use the browser's top layer, so they appear above the page wherever they sit in the markup. Do not give them a `z-index`. Page chrome, such as the mobile navigation drawer, uses the `--layer-*` tokens in `ruphish.css`.
 
 ### Tabs, disclosures and dialogs
 

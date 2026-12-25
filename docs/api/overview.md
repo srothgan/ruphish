@@ -28,6 +28,7 @@ Example response:
       "id": 1,
       "name": "Training campaign",
       "status": "Queued",
+      "reporting_mode": "identified",
       "launch": "2030-01-01T00:00:00Z",
       "recipients": 1,
       "outcomes": {
@@ -77,6 +78,7 @@ Example response:
 | `id` | `integer` | Campaign identity. |
 | `name` | `string` | Display name. |
 | `status` | `CampaignStatus` | Lifecycle state. |
+| `reporting_mode` | `string` | `identified` or `pseudonymous`. |
 | `launch` | `string or null` | Normalized UTC launch, or explicitly unknown. |
 | `recipients` | `integer` | Audience size. |
 | `outcomes` | `Posture` | SMTP-accepted recipients and cumulative progression for this campaign. |

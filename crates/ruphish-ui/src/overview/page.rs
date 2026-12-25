@@ -124,6 +124,7 @@ fn snapshot_sections(
                                     <tr>
                                         <th scope="row">
                                             <a href=action_href.clone()>{c.name}</a>
+                                            {crate::campaigns::pages::reporting_badge(c.reporting_mode)}
                                             <span class="dashboard-campaign-meta">
                                                 {crate::localization::event_label(i18n, c.status.as_str())}
                                             </span>

@@ -1,5 +1,6 @@
 // Pure, reproducible demo timing. The scenario calendar is Monday–Friday, 09–17 UTC.
-export const DAY = 86400;
+import { DAY } from './common.mjs';
+
 const HOUR = 3600;
 const dayStart = (at) => Math.floor(at / DAY) * DAY;
 const weekday = (at) => ![0, 6].includes(new Date(at * 1000).getUTCDay());
@@ -62,6 +63,20 @@ function shuffled(values, key) {
     [result[i], result[j]] = [result[j], result[i]];
   }
   return result;
+}
+
+/** Each recipient's pseudonym: a stable reference and a number that hides the audience order. */
+export function pseudonyms(size, key) {
+  const numbers = shuffled(
+    Array.from({ length: size }, (_, n) => n + 1),
+    `${key}/numbers`,
+  );
+  const random = randomStream(`${key}/references`);
+  return numbers.map((number) => ({
+    number,
+    reference: Array.from({ length: 32 }, () => Math.floor(random() * 16).toString(16)).join(''),
+    label: `participant-${number}@pseudonymous.invalid`,
+  }));
 }
 
 export function recipientOutcomes(config, key) {

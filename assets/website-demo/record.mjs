@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { capture } from './capture.mjs';
-import { seed } from './seed.mjs';
+import { dataset } from '../../demo/dataset/dataset.mjs';
+import { seed } from '../../demo/seed/sqlite.mjs';
 
 const base = 'http://127.0.0.1:3333';
 const state = await mkdtemp(join(tmpdir(), 'ruphish-dashboard-'));
@@ -89,7 +90,7 @@ try {
   await stop();
   const db = new DatabaseSync(database);
   try {
-    seed(db);
+    seed(db, dataset(Math.floor(Date.now() / 1000)));
   } finally {
     db.close();
   }

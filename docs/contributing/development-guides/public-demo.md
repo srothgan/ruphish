@@ -30,31 +30,42 @@ The only mode flag is the opt-in Cargo feature `demo` on `ruphish-ui`. No flag m
 
 `browser_http.rs` selects either the normal Fetch transport or the generated demo bundle at compile time. Both use the existing request lifecycle, including cancellation, deadlines, response decoding, and downloads. The demo dispatcher returns standard `Response` objects and has no network fallback. No server handlers, persistence rules, or production authentication behavior change.
 
-The installation-capability flags in the session remain separate from the build mode. The browser demo and recorder seed both take these flags from `features` in `assets/website-demo/data.json`, enabling the same navigation. The recorder applies them after inserting the sample resources because its initial migrations ran on an empty database. Individual recorder domains, webhooks, and mailboxes remain inactive; the browser demo simulates their behavior without workers.
+The installation-capability flags in the session remain separate from the build mode. The browser demo and recorder seed both take these flags from `features` in `demo/dataset/integrations.json`, enabling the same navigation. The recorder applies them after inserting the sample resources because its initial migrations ran on an empty database. Individual recorder domains, webhooks, and mailboxes remain inactive; the browser demo simulates their behavior without workers.
 
 Normal production tests retain their assertions and run without `demo`. Dedicated demo tests verify the simulation separately. Do not execute production Fetch tests against the fake transport or reinterpret their expectations as demo assertions.
 
 ## One dataset
 
-[`assets/website-demo/data.json`](../../../assets/website-demo/data.json) holds scenario parameters. [`dataset.mjs`](../../../assets/website-demo/dataset.mjs) materializes their relationships and repeated recipients/events. Use this source for both the browser demo and screenshot data instead of introducing another sample dataset.
+[`demo/dataset/`](../../../demo/dataset/) is the only sample dataset. The browser demo, the screenshot recorder, and the [local sample installation](../development-setup/index.md#run-with-sample-data) all use it; extend it instead of introducing another one. Each area has a JSON file with the sample values and a module that materializes them:
+
+| Files | Content |
+| --- | --- |
+| `people.json`, `people.mjs` | Accounts, recipients, and groups |
+| `content.json`, `content.mjs` | Emails and pages from the starter catalog |
+| `integrations.json`, `integrations.mjs` | Enabled features, sending profiles, domains, webhooks, and reporting mailboxes |
+| `campaigns.json`, `campaigns.mjs` | Drafts, campaigns, and results |
+| `timing.mjs` | Campaign schedules and event histories |
+| `dataset.mjs` | The complete dataset for a given time |
+
+The shared inventory is:
 
 | Inventory | Sample content |
 | --- | --- |
-| Users | Six accounts: demo administrator, another administrator, standard users, locked account, password-setup account |
+| Users | Seven accounts: demo administrator, another administrator, standard users, viewer, locked account, password-setup account |
 | Recipients and groups | 617 reusable identities, four department groups, overlapping new-starter group, empty group, twelve failed-delivery recipients |
 | Content | Four email templates, two landing pages, three learning pages |
 | Delivery configuration | Two sending profiles and three domains illustrating verified, pending, and disabled states |
-| Campaigns | Two completed campaigns, one active campaign with twelve delivery failures, one scheduled campaign, two editable sample drafts |
+| Campaigns | Three completed campaigns, two active campaigns with delivery failures, one scheduled campaign, two editable sample drafts. One completed and one active campaign are pseudonymous |
 | Integrations | Three webhooks and two reporting mailboxes with synthetic success/failure histories |
 | Reporting | Consistent campaign/recipient references, delivery attempts, presence-only events, dashboard totals, analysis, and downloads |
 
-Dates are relative to an anchor fixed for the browser tab. The screenshot recorder anchors dates at recording time. Both consumers receive the same scenario. The SQL consumer uses current installed schemas and forces outbound integrations and domains off; the recorder retains its randomly generated password and isolated container. The browser login credentials are never installed as a server password.
+Dates are relative to an anchor fixed for the browser tab. The screenshot recorder anchors dates at recording time, and a local installation at the time it is prepared. [`demo/seed/sqlite.mjs`](../../../demo/seed/sqlite.mjs) writes the dataset into a new SQLite database with the current schema and forces outbound integrations and sample domains off. The recorder and local installations use their own randomly generated passwords. The browser login credentials are never installed as a server password.
 
-The dataset contains four campaigns, six groups, two mailboxes, twelve delivery failures, and 937 delivered messages in the last 30 days. Screenshot regeneration is a separate manual asset-authoring action; existing PNGs are not overwritten by implementation or tests.
+The shared dataset contains six campaigns, six groups, two mailboxes, 16 delivery failures, and 1,097 delivered messages in the last 30 days. Screenshot regeneration is a separate manual asset-authoring action; existing PNGs are not overwritten by implementation or tests.
 
 ### Campaign timing
 
-[`timing.mjs`](../../../assets/website-demo/timing.mjs) owns the synthetic calendar, random streams, recipient selection, and event history. These parameters illustrate activity; they are not measured industry benchmarks.
+[`timing.mjs`](../../../demo/dataset/timing.mjs) owns the synthetic calendar, random streams, recipient selection, and event history. These parameters illustrate activity; they are not measured industry benchmarks.
 
 | Behavior | Synthetic rule |
 | --- | --- |
@@ -74,7 +85,7 @@ The shared closure populates the SQL completion state and demo edit restrictions
 
 The demo starter picker exposes the complete shared catalog, including every supported prefill and company-logo option and the embedded controllers for interactive pages. `crates/ruphish-http/starter-templates/catalog.json` owns entry metadata and content paths for both the native server and the demo. The Node adapter `crates/ruphish-http/src/starter_templates/catalog.mjs` reads those files; `build-demo.mjs` embeds its static catalog export and retains the source license/provenance notices. Node filesystem APIs and backend code never enter the browser bundle. The executable catalog test compares every demo entry with the real native API.
 
-The sample campaigns preload four emails, two landing pages and three learning pages by catalog ID in `assets/website-demo/data.json`; they do not define or restrict the picker. Their resource names and content come from the catalog. The configured examples remain Microsoft shared document, Google account security, Docusign signature request and Workday employee document emails; Microsoft side-panel and Google Workspace landing pages; and the three learning pages. Editing a sample resource does not change the immutable catalog.
+The sample campaigns preload four emails, two landing pages and three learning pages by catalog ID in `demo/dataset/content.json`; they do not define or restrict the picker. Their resource names and content come from the catalog. The configured examples remain Microsoft shared document, Google account security, Docusign signature request and Workday employee document emails; Microsoft side-panel and Google Workspace landing pages; and the three learning pages. Editing a sample resource does not change the immutable catalog.
 
 ## State, redirects, and feedback
 
@@ -88,15 +99,18 @@ Temporary campaign drafts preserve the normal UI save-and-redirect behavior with
 
 ## Code ownership
 
-- `assets/website-demo/`: the single scenario source, materializer, SQL seeder, and existing screenshot recorder.
+- `demo/dataset/`: the single sample dataset.
+- `demo/seed/`: SQLite seeder and server startup for installations with sample data.
+- `demo/local.mjs`: creates, starts, and resets the local sample installation.
+- `assets/website-demo/`: screenshot recorder.
 - `crates/ruphish-ui/web/demo/api.mjs`: explicit demo endpoints, read projections, and nonpersistent responses.
 - `crates/ruphish-ui/web/demo/http.mjs` and `build-demo.mjs`: browser-only request executor and generated bundle.
 - `crates/ruphish-ui/web/demo/export.mjs`: synthetic CSV/XLSX serialization with production export columns.
-- `crates/ruphish-ui/web/demo/csv.mjs`: bounded, nonpersistent CSV review for the demo; `demo/recipient-csv-cases.json` supplies shared real-server/demo acceptance expectations.
+- `crates/ruphish-ui/web/demo/csv.mjs`: bounded, nonpersistent CSV review and spreadsheet-safe CSV writing for the demo; `demo/recipient-csv-cases.json` supplies shared real-server/demo acceptance expectations.
 - `demo/derived-date-cases.json`: event corrections and the send and modified dates they derive, applied by the real repositories on every provider and by the demo API, so both derive recipient dates the same way.
 - `crates/ruphish-ui/src/shared/components/toasts.rs`: shared demo notifications; feature modules announce success only after their normal response validation.
 - `crates/ruphish-ui/src/account/pages.rs`, locale files, and shared CSS: demo notice, credentials, accessible feedback, and translations.
-- `demo/tests/` and `crates/ruphish-ui/tests/demo_contracts.rs`: independent demo functionality, real DTO decoding, static routing, and installed SQLite seed/reopen checks.
+- `demo/tests/` and `crates/ruphish-ui/tests/demo_contracts.rs`: independent demo functionality, real DTO decoding, static routing, installed SQLite seed/reopen checks, and the local sample installation.
 - `.github/workflows/demo.yml`: dedicated demo path selection, contracts, optimized build, Cargo cache, deployment artifact and gate. Normal application checks remain in `.github/workflows/validation.yml`. Shared dataset changes select the product checks through `.github/paths.yml`.
 
 ## Build and validation

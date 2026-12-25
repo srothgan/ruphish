@@ -119,6 +119,7 @@ pub fn validate_launch(
         || c.selection.template.id != input.template.id
         || c.selection.page.id != input.page.id
         || c.selection.smtp.id != input.profile.id
+        || c.reporting_mode != input.reporting
         || policy.track_opens != input.policy.track_opens
         || policy.learning_page_id != input.policy.learning_page_id
         || Some(redirect_url) != input.policy.redirect_url.as_ref()

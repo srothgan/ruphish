@@ -112,6 +112,12 @@
     --control-h-sm: 30px;
     --ring: 0 0 0 2px var(--teal-600);
     --shadow-pop: 0 8px 28px -8px #13302c40;
+
+    /* Page chrome, lowest first. Menus and dialogs open in the browser's top layer and take no value here. */
+    --layer-launcher: 10;
+    --layer-scrim: 20;
+    --layer-drawer: 30;
+    --layer-notice: 40;
   }
 }
 
@@ -129,12 +135,12 @@
     font-size: var(--fs-base);
     line-height: var(--lh);
   }
-  .demo-notice { position: fixed; top: max(var(--s4), env(safe-area-inset-top)); right: var(--s4); z-index: 1300; width: min(38rem, calc(100vw - 2 * var(--s4))); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--s3); padding: var(--s4); background: var(--amber-soft); color: var(--warning-ink); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+  .demo-notice { position: fixed; top: max(var(--s4), env(safe-area-inset-top)); right: var(--s4); z-index: var(--layer-notice); width: min(38rem, calc(100vw - 2 * var(--s4))); display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--s3); padding: var(--s4); background: var(--amber-soft); color: var(--warning-ink); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
   .demo-notice-content { display: grid; gap: var(--s2); }
   .demo-notice-content a { justify-self: start; }
   .account-app .demo-notice button.control-sm { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h-sm); height: var(--control-h-sm); padding: 0; font-size: var(--fs-lg); }
   .demo-credentials { padding: var(--s3); background: var(--teal-50); border-radius: var(--r-sm); }
-  .demo-toast { position: fixed; right: var(--s5); bottom: var(--s5); z-index: 100; max-width: min(30rem, calc(100vw - 2 * var(--s5))); display: flex; align-items: start; gap: var(--s3); pointer-events: none; }
+  .demo-toast { position: fixed; right: var(--s5); bottom: var(--s5); z-index: var(--layer-notice); max-width: min(30rem, calc(100vw - 2 * var(--s5))); display: flex; align-items: start; gap: var(--s3); pointer-events: none; }
   .demo-toast.has-content { border-radius: var(--r-sm); box-shadow: 0 8px 32px #0c2f2b24; pointer-events: auto; }
   .account-app h1 { margin: 0; font-size: var(--fs-lg); line-height: 1.15; font-weight: var(--fw-semibold); letter-spacing: -.01em; color: var(--ink); }
   .account-app h2 { font-size: var(--fs-md); font-weight: var(--fw-semibold); }
@@ -257,7 +263,7 @@
   .action-menu { position: relative; }
   .action-menu-chevron { transition: transform .15s ease; }
   .action-menu button[aria-expanded=true] .action-menu-chevron { transform: rotate(180deg); }
-  .action-menu-panel { position: fixed; z-index: 1100; overflow-y: auto; padding: var(--s1); display: flex; flex-direction: column; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+  .action-menu-panel { padding: var(--s1); display: flex; flex-direction: column; }
   .account-app .action-menu-panel button { justify-content: flex-start; min-height: auto; padding: var(--s2) var(--s3); border: 0; background: transparent; border-radius: var(--r-sm); font-weight: var(--fw-regular); }
   .account-app .action-menu-panel button:hover:not(:disabled) { background: var(--teal-50); border: 0; }
   @media(prefers-reduced-motion: reduce) { .action-menu-chevron, .nav-group-chevron { transition: none; } }
@@ -269,9 +275,22 @@
   .account-app .checkbox-label.compact:hover { background: var(--teal-50); }
   .account-app .checkbox-label.compact input { margin-top: 1px; }
   .account-form .checkbox-label { margin: 0; }
+  .account-app .checkbox-label.switch { width: fit-content; }
+  .account-app .checkbox-label.switch input { appearance: none; display: grid; align-items: center; width: 40px; height: 22px; padding: 2px; border: 1px solid var(--muted); border-radius: var(--r-pill); background: var(--paper); cursor: inherit; transition: background .15s ease; }
+  .account-app .checkbox-label.switch input::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s ease; }
+  .account-app .checkbox-label.switch input:checked { border-color: var(--teal-600); background: var(--teal-600); }
+  .account-app .checkbox-label.switch input:checked::before { background: var(--paper); transform: translateX(18px); }
+  @media (prefers-reduced-motion: reduce) { .account-app .checkbox-label.switch input, .account-app .checkbox-label.switch input::before { transition: none; } }
+  @media (forced-colors: active) {
+    .account-app .checkbox-label.switch input::before { background: ButtonText; }
+    .account-app .checkbox-label.switch input:checked::before { background: Highlight; }
+  }
+
+  /* Anchored panels open in the top layer; web/anchored-panel.mjs places them. */
+  .account-popover, .action-menu-panel, .info-popover, .multi-select-panel { position: fixed; inset: auto; margin: 0; overflow-y: auto; }
 
   /* One floating-surface token: menus, popovers, the account menu and tooltip. */
-  .account-popover, .info-popover, .multi-select-panel, .analysis-chart-tooltip {
+  .account-popover, .action-menu-panel, .info-popover, .multi-select-panel, .analysis-chart-tooltip {
     background: var(--paper); color: var(--ink);
     border: 1px solid var(--line); border-radius: var(--r-md);
     box-shadow: var(--shadow-pop);
@@ -354,8 +373,7 @@
   /* Info popover trigger + body. */
   .account-app .info-trigger, .account-app .info-popover-heading button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted); }
   .info-trigger svg, .info-popover-heading svg { display: block; }
-  .info-popover { position: fixed; z-index: 1100; box-sizing: border-box; overflow-y: auto; padding: var(--s4); font-size: var(--fs-sm); font-weight: var(--fw-regular); }
-  .info-popover[hidden] { display: none; }
+  .info-popover { padding: var(--s4); font-size: var(--fs-sm); font-weight: var(--fw-regular); }
   .info-popover-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
   .info-popover p { margin: var(--s3) 0 0; line-height: 1.5; }
 
@@ -363,7 +381,7 @@
   .multi-select { position: relative; min-width: 0; }
   .multi-select-label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin-bottom: var(--s2); }
   .account-app .multi-select-trigger { width: 100%; justify-content: space-between; display: flex; align-items: center; font-size: var(--fs-sm); line-height: 1.4; min-height: var(--control-h); padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--paper); white-space: nowrap; }
-  .multi-select-panel { position: fixed; z-index: 1100; overflow-y: auto; padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
+  .multi-select-panel { padding: var(--s4); display: flex; flex-direction: column; gap: var(--s3); }
   .multi-select-panel .form-field { margin: 0; }
   .multi-select-panel > p { margin: 0; }
   .multi-select-toolbar, .multi-select-footer { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); }
@@ -476,7 +494,7 @@
   .admin-shell[data-nav-collapsed] .account-trigger span, .admin-shell[data-nav-collapsed] .account-chevron { display: none; }
 
   /* Account menu — sits on the shared surface token. */
-  .account-popover { position: fixed; z-index: 120; box-sizing: border-box; overflow-y: auto; padding: var(--s2); }
+  .account-popover { padding: var(--s2); }
   .account-popover-identity { display: grid; gap: 3px; padding: var(--s3); margin-bottom: var(--s2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   .account-popover-identity span { font-size: var(--fs-sm); color: var(--muted); }
   .account-app .account-popover > a, .account-app .account-popover > button { display: block; width: 100%; min-height: auto; justify-content: flex-start; padding: var(--s2) var(--s3); border: 0; border-radius: var(--r-sm); text-align: left; text-decoration: none; background: transparent; }
@@ -520,12 +538,12 @@
 
   @media (max-width: 700px) {
     .admin-shell, .admin-shell[data-nav-collapsed] { grid-template-columns: 1fr; }
-    .nav-launcher { display: inline-flex; align-items: center; justify-content: center; position: fixed; top: var(--s4); left: 0; z-index: 90; width: 44px; height: 44px; padding: 0; background: var(--nav-bg); color: var(--nav-fg-strong); border: 0; border-radius: 0 var(--r-md) var(--r-md) 0; box-shadow: var(--shadow-pop); }
+    .nav-launcher { display: inline-flex; align-items: center; justify-content: center; position: fixed; top: var(--s4); left: 0; z-index: var(--layer-launcher); width: 44px; height: 44px; padding: 0; background: var(--nav-bg); color: var(--nav-fg-strong); border: 0; border-radius: 0 var(--r-md) var(--r-md) 0; box-shadow: var(--shadow-pop); }
     .nav-launcher-icon { width: 22px; height: 22px; }
-    .admin-nav { position: fixed; top: 0; z-index: 110; --drawer-w: min(70vw, 320px); width: var(--drawer-w); left: calc(var(--drawer-w) * -1); height: 100vh; height: 100dvh; padding: var(--s5) var(--s3) var(--s3); overflow-y: auto; transition: left .2s ease; }
+    .admin-nav { position: fixed; top: 0; z-index: var(--layer-drawer); --drawer-w: min(70vw, 320px); width: var(--drawer-w); left: calc(var(--drawer-w) * -1); height: 100vh; height: 100dvh; padding: var(--s5) var(--s3) var(--s3); overflow-y: auto; transition: left .2s ease; }
     .admin-shell[data-nav-open] .admin-nav { left: 0; box-shadow: var(--shadow-pop); }
     .admin-shell[data-nav-open] .nav-launcher { display: none; }
-    .nav-scrim { display: block; position: fixed; inset: 0; z-index: 100; background: #13302c73; opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease; }
+    .nav-scrim { display: block; position: fixed; inset: 0; z-index: var(--layer-scrim); background: #13302c73; opacity: 0; visibility: hidden; transition: opacity .2s ease, visibility .2s ease; }
     .admin-shell[data-nav-open] .nav-scrim { opacity: 1; visibility: visible; }
     /* The drawer always shows full labels, even if the desktop rail was left collapsed. */
     .admin-shell[data-nav-collapsed] .admin-nav { padding: var(--s5) var(--s3) var(--s3); }

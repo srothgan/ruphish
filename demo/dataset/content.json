@@ -1,0 +1,17 @@
+{
+  "templates": [
+    "email-microsoft-shared-document",
+    "email-google-account-security",
+    "email-docusign-signature-request",
+    "email-workday-employee-document"
+  ],
+  "pages": [
+    "page-microsoft-side-panel",
+    "page-google-workspace"
+  ],
+  "learning_pages": [
+    "learning-slam",
+    "learning-stop-challenge-protect",
+    "learning-recognize-resist-report-delete"
+  ]
+}

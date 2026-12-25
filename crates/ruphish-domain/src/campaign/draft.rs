@@ -71,6 +71,8 @@ pub struct Configuration {
     pub launch_local: Option<LocalTime>,
     /// Optional end of initial distribution.
     pub send_by_local: Option<LocalTime>,
+    /// How results will refer to participants.
+    pub reporting_mode: crate::reporting::Mode,
 }
 impl Configuration {
     /// Bound saved input without requiring a launchable campaign.

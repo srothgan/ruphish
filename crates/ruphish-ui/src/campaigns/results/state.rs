@@ -219,6 +219,7 @@ pub fn query(filter: &Filter, export: bool) -> String {
     }
     for (key, value) in [
         ("recipients", &filter.recipients),
+        ("participants", &filter.participants),
         ("event", &filter.event),
         ("search", &filter.search),
         ("source", &filter.source),
@@ -227,10 +228,16 @@ pub fn query(filter: &Filter, export: bool) -> String {
             pairs.push((key, value.clone()));
         }
     }
-    let sort = serde_json::to_value(filter.sort).unwrap_or_default();
-    let order = serde_json::to_value(filter.order).unwrap_or_default();
-    if filter.sort != Default::default() || filter.order != Default::default() {
-        pairs.push(("sort", sort.as_str().unwrap_or("email").to_owned()));
+    if let Some(participant) = &filter.participant {
+        pairs.push(("participant", participant.clone()));
+    }
+    // An absent column orders by the campaign's identity column, which only the server knows.
+    if let Some(sort) = filter.sort {
+        let sort = serde_json::to_value(sort).unwrap_or_default();
+        pairs.push(("sort", sort.as_str().unwrap_or_default().to_owned()));
+    }
+    if filter.order != Default::default() || filter.sort.is_some() {
+        let order = serde_json::to_value(filter.order).unwrap_or_default();
         pairs.push(("order", order.as_str().unwrap_or("asc").to_owned()));
     }
     if filter.event_sort != Default::default()
@@ -268,11 +275,11 @@ pub fn address(path: &str, filter: &Filter, export: bool) -> String {
 }
 
 /// Link to complete recipient history while retaining the originating Results URL.
-pub fn recipient_address(campaign: i64, recipient: i64, origin: &str) -> String {
+pub fn recipient_address(campaign: i64, person: &str, origin: &str) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("return_to", &results_return(campaign, Some(origin)))
         .finish();
-    format!("/campaigns/{campaign}/results/recipients/{recipient}?{query}")
+    format!("/campaigns/{campaign}/results/recipients/{person}?{query}")
 }
 
 /// Accept only a local Results destination for this campaign, including its query.
@@ -333,7 +340,7 @@ mod tests {
     #[test]
     fn recipient_return_preserves_results_query_and_rejects_other_destinations() {
         let origin = "/campaigns/7/results?recipients=2%2C9&event=link_clicked&source=public&from=100&until=200&sort=name&order=desc&offset=50&limit=25";
-        let address = recipient_address(7, 9, origin);
+        let address = recipient_address(7, "9", origin);
         let parsed = url::Url::parse(&format!("https://admin.example.test{address}")).unwrap();
         let target = parsed
             .query_pairs()

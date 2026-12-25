@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import { resolveObjectURL } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import jsdomUtils from 'jsdom/lib/generated/idl/utils.js';
+import { installTopLayer } from './top-layer.mjs';
 import whatwgURL from 'whatwg-url';
 import { createDemoApi, preferences } from '../../demo/api.mjs';
-import { dataset } from '../../../../../assets/website-demo/dataset.mjs';
+import { dataset } from '../../../../../demo/dataset/dataset.mjs';
 
 const scenario = process.argv[2];
 const dashboardTabs = scenario.startsWith('dashboard-');
@@ -61,6 +63,7 @@ const path =
     'missing-mailbox-values': '/reporting-mailboxes/1',
     'history-domain': '/domains/1',
     'detail-group': '/groups/1',
+    'group-download': '/groups/1',
     'detail-template': '/templates/1',
     'detail-page': '/pages/1',
     'detail-learning': '/learning-pages/1',
@@ -116,6 +119,7 @@ const path =
     'recipient-direct': '/campaigns/2/results/recipients/20003',
     'recipient-foreign-return':
       '/campaigns/2/results/recipients/20003?return_to=%2Fcampaigns%2F3%2Fresults%3Foffset%3D50',
+    'pseudonymous-results': '/campaigns/5/results',
     'delivery-missing': '/campaigns/2/delivery?recipient=999999',
     'delivery-refresh': '/campaigns/2/delivery',
     'event-editor': '/campaigns/2/delivery?recipient=20003',
@@ -176,6 +180,7 @@ globalThis.ResizeObserver = class {
 win.ResizeObserver = globalThis.ResizeObserver;
 win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 win.scrollTo = () => {};
+installTopLayer(win);
 win.HTMLDialogElement.prototype.showModal = function () {
   this.open = true;
 };
@@ -203,6 +208,7 @@ if (
   scenario.startsWith('empty-') ||
   scenario.startsWith('missing-') ||
   scenario === 'history-domain' ||
+  scenario === 'group-download' ||
   scenario.startsWith('integration-') ||
   scenario.startsWith('campaign-wizard') ||
   scenario === 'sort-directory' ||
@@ -363,6 +369,10 @@ if (scenario === 'recipient-direct' || scenario === 'event-editor') {
   }
 }
 
+if (scenario === 'dashboard') {
+  // The dashboard lists the three newest campaigns; this scenario opens campaign 2.
+  data.campaigns = data.campaigns.filter((c) => c.header.id <= 4);
+}
 if (scenario === 'results-untracked') {
   campaign.header.policy = { ...campaign.header.policy, track_opens: false };
   assert.ok(campaign.results.some((r) => r.events.some((e) => e.kind === 'Email Opened')));
@@ -471,6 +481,7 @@ let recoveryAccepted = false;
 let recoveryRevision;
 let holdRecoveryRead = false;
 let releaseRecoveryRead;
+const groupDownloads = [];
 
 globalThis.fetch = async (request, options) => {
   const url = new URL(request.url);
@@ -726,7 +737,7 @@ globalThis.fetch = async (request, options) => {
     const response = await api.execute(request, options);
     const value = await response.json();
     value.features = { ...value.features, ...featureOverrides };
-    if (scenario === 'dashboard-drafts-readonly') {
+    if (['dashboard-drafts-readonly', 'group-download'].includes(scenario)) {
       value.user.role = {
         slug: 'custom-viewer',
         name: 'Custom viewer',
@@ -772,6 +783,11 @@ globalThis.fetch = async (request, options) => {
       headers: response.headers,
     });
   }
+  if (scenario === 'group-download' && url.pathname === '/api/groups/1/download') {
+    return new Promise((resolve) => {
+      groupDownloads.push({ request, respond: resolve });
+    });
+  }
   if (request.method === 'POST' && url.pathname.endsWith('/events')) {
     changes.push(await request.clone().json());
   }
@@ -786,7 +802,7 @@ globalThis.fetch = async (request, options) => {
       release = resolve;
     });
   }
-  if (holdHistory && url.pathname === '/api/campaigns/2/recipients/20003/history') {
+  if (holdHistory && url.pathname === '/api/campaigns/2/delivery/20003/attempts') {
     holdHistory = false;
     return new Promise((resolve) => {
       releaseHistory = () =>
@@ -895,7 +911,9 @@ async function until(condition) {
         scenario.startsWith('missing-') ||
         scenario.startsWith('detail-') ||
         scenario.startsWith('profile-test-') ||
-        scenario === 'history-domain') &&
+        scenario === 'history-domain' ||
+        scenario === 'pseudonymous-results' ||
+        scenario === 'group-download') &&
       performance.now() > deadline
     ) {
       const current = win.document.querySelector('[aria-current="step"]')?.textContent;
@@ -917,6 +935,18 @@ const settled = () =>
   regions().length > 0 &&
   regions().every((e) => e.dataset.ready === 'true' && e.getAttribute('aria-busy') === 'false');
 const resultsPath = '/campaigns/2/results';
+const localMinute = (time) =>
+  new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Berlin',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+    .format(new Date(time))
+    .replace(' ', 'T');
 
 if (settingsFeedback) {
   assert.equal(demo, false, 'settings feedback regressions need the normal WASM bundle');
@@ -1246,7 +1276,13 @@ if (dashboardTabs) {
   } else {
     assert.deepEqual(
       [...attention().querySelectorAll('a')].map((link) => link.getAttribute('href')),
-      ['/domains', '/campaigns/3/delivery', '/campaigns', '/campaigns/4/delivery'],
+      [
+        '/domains',
+        '/campaigns/3/delivery',
+        '/campaigns/6/delivery',
+        '/campaigns',
+        '/campaigns/4/delivery',
+      ],
     );
     assert.equal(attention().querySelectorAll('.dashboard-attention-list li').length, 2);
   }
@@ -1823,6 +1859,55 @@ if (
   process.exit(0);
 }
 
+if (scenario === 'group-download') {
+  const button = (...labels) =>
+    [...document.querySelectorAll('button')].find((b) => labels.includes(b.textContent.trim()));
+  const feedback = (tone) => document.querySelector(`.form-message.${tone}.has-content`);
+  const saved = [];
+  document.addEventListener(
+    'click',
+    (event) => {
+      if (event.target.tagName === 'A' && event.target.download) {
+        event.preventDefault();
+        saved.push({ name: event.target.download, content: fetchBlob(event.target.href) });
+      }
+    },
+    true,
+  );
+  const fetchBlob = async (href) => (await resolveObjectURL(href)).text();
+  await until(() => button('Download CSV'));
+  assert.equal(button('Delete')?.hidden ?? true, true, 'the account cannot modify groups');
+  assert.match(button('Download CSV').title, /saved group.*Unsaved changes/);
+
+  button('Download CSV').click();
+  await until(() => groupDownloads.length === 1 && button('Downloading…'));
+  assert.equal(button('Downloading…').disabled, true);
+  button('Downloading…').click();
+  await nextTurn();
+  assert.equal(groupDownloads.length, 1, 'a pending download cannot be duplicated');
+  const { headers } = groupDownloads[0].request;
+  assert.equal(headers.get('authorization'), null, 'the session cookie authenticates downloads');
+  assert.equal(headers.get('x-ruphish-client'), 'browser');
+  groupDownloads[0].respond(
+    new Response(JSON.stringify({ success: false, code: 'SERVICE_BUSY' }), { status: 503 }),
+  );
+  await until(() => feedback('error') && button('Download CSV'));
+  assert.equal(feedback('success'), null);
+  assert.equal(saved.length, 0, 'a failed download saves no file');
+
+  button('Download CSV').click();
+  await until(() => groupDownloads.length === 2);
+  assert.equal(feedback('error'), null, 'retrying clears the previous failure');
+  groupDownloads[1].respond(await api.execute(groupDownloads[1].request));
+  await until(() => feedback('success') && button('Download CSV'));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].name, `${data.groups[0].name}.csv`);
+  const content = await saved[0].content;
+  assert.match(content, /^"First Name","Last Name","Email","Position"\r\n/);
+  assert.equal(content.trim().split('\r\n').length, data.groups[0].targets.length + 1);
+  process.exit(0);
+}
+
 if (scenario.startsWith('detail-')) {
   await until(() =>
     document
@@ -1992,6 +2077,9 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.equal(win.location.pathname, '/campaigns/new');
   set(field('Campaign name'), 'Temporary wizard campaign');
   document.querySelector('section:not([hidden]) input[type="checkbox"]').click();
+  const pseudonymize = () => document.querySelector('input[role="switch"]');
+  assert.equal(pseudonymize().checked, false, 'results name people unless asked otherwise');
+  pseudonymize().click();
   if (!demo) {
     set(field('Campaign name'), 'Before lost response');
     failSave = true;
@@ -2011,6 +2099,7 @@ if (scenario.startsWith('campaign-wizard')) {
     assert.equal(creates.length, 2);
     assert.ok(creates[0].key);
     assert.deepEqual(creates[1], creates[0], 'lost response retries the original key and input');
+    assert.match(JSON.stringify(creates[0].body), /"reporting_mode":"pseudonymous"/);
   }
   const editPath = win.location.pathname;
   assert.match(editPath, /^\/campaigns\/drafts\/[1-9][0-9]*\/edit$/);
@@ -2056,6 +2145,7 @@ if (scenario.startsWith('campaign-wizard')) {
   await until(() => step() === 2 && settled());
   assert.equal(field('Campaign name').value, 'Temporary wizard campaign');
   assert.equal(field('Email template').value, '1');
+  assert.equal(pseudonymize().checked, true, 'the saved draft keeps pseudonymization on');
   await advance(3);
   const launchLabel = demo ? 'Simulate launch' : 'Launch campaign';
   await until(() => button(launchLabel) && !button(launchLabel).disabled);
@@ -2063,6 +2153,7 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.ok(reviewCard);
   assert.equal(reviewCard.querySelectorAll('.card').length, 0);
   assert.ok(reviewCard.contains(document.querySelector('iframe.saved-content-preview')));
+  assert.match(reviewCard.textContent, /Pseudonymize results\s*Enabled/);
   assert.ok(!reviewCard.contains(button(launchLabel)));
   assert.ok(!reviewCard.contains(button('Send test email')));
   assert.ok(reviewCard.querySelector('section[aria-label="Record information"]'));
@@ -2099,7 +2190,7 @@ if (scenario.startsWith('campaign-wizard')) {
   await nextTurn();
   await until(() => !button(launchLabel).disabled);
   button(launchLabel).click();
-  await until(() => win.location.pathname === '/campaigns/3/delivery' && settled());
+  await until(() => win.location.pathname === '/campaigns/6/delivery' && settled());
   if (demo) {
     assert.match(document.querySelector('.demo-toast').textContent, /showing a sample campaign/);
     assert.deepEqual(Object.keys(win.sessionStorage).sort(), [
@@ -2110,7 +2201,7 @@ if (scenario.startsWith('campaign-wizard')) {
   }
   win.history.pushState(null, '', editPath);
   win.dispatchEvent(new win.PopStateEvent('popstate'));
-  await until(() => win.location.pathname === '/campaigns/3/delivery' && settled());
+  await until(() => win.location.pathname === '/campaigns/6/delivery' && settled());
   link('/campaigns');
   await until(() => win.location.pathname === '/campaigns' && settled());
   link('/campaigns/new');
@@ -3057,6 +3148,57 @@ if (scenario === 'delivery-refresh') {
   process.exit(0);
 }
 
+if (scenario === 'pseudonymous-results') {
+  const hidden = data.campaigns.find((c) => c.header.id === 5);
+  const shown = () => document.body.textContent;
+  const assertNobodyNamed = () => {
+    for (const { email, first_name, last_name } of hidden.results) {
+      assert.equal(shown().includes(email), false, email);
+      assert.equal(shown().includes(`${first_name} ${last_name}`), false, last_name);
+    }
+  };
+  await until(() => settled() && document.querySelector('.recipient-outcome a'));
+  assert.ok(shown().includes('Pseudonymisiert'));
+  assertNobodyNamed();
+  const link = document.querySelector('.recipient-outcome a');
+  const person = hidden.results.find(({ participant }) =>
+    link
+      .getAttribute('href')
+      .startsWith(`/campaigns/5/results/recipients/${participant.reference}?`),
+  );
+  assert.ok(link.closest('tr').textContent.includes(person.participant.label));
+  link.click();
+  const button = (name) =>
+    [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === name);
+  await until(() => settled() && button('Ereignisse bearbeiten'));
+  assert.ok(document.querySelector('h1').textContent.includes(person.participant.label));
+  assertNobodyNamed();
+
+  const before = person.events.length;
+  const observations = () => document.querySelectorAll('.recipient-observation').length;
+  const observed = observations();
+  button('Ereignisse bearbeiten').click();
+  await until(() => document.querySelector('.event-review > button'));
+  document.querySelector('.event-review > button').click();
+  await until(() => document.querySelector('form.event-correction'));
+  const form = document.querySelector('form.event-correction');
+  // A completed campaign accepts only times before it ended.
+  const occurrence = form.querySelector('input');
+  occurrence.value = localMinute(person.events.at(-1).time);
+  occurrence.dispatchEvent(new win.Event('input', { bubbles: true }));
+  const kind = form.querySelector('select');
+  kind.value = 'email_reported';
+  kind.dispatchEvent(new win.Event('change', { bubbles: true }));
+  form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => !document.querySelector('form.event-correction'));
+  assert.equal(changes.length, 1);
+  assert.equal(person.events.length, before + 1);
+  assert.equal(person.events.at(-1).source, 'operator');
+  await until(() => settled() && observations() === observed + 1);
+  assertNobodyNamed();
+  process.exit(0);
+}
+
 if (scenario.startsWith('event-editor')) {
   await until(
     () => settled() && document.querySelector('.recipient-history .delivery-timeline li'),
@@ -3098,18 +3240,6 @@ if (scenario.startsWith('event-editor')) {
   await until(() => !document.querySelector('form.event-correction'));
   assert.equal(review.hidden, false);
   assert.equal(changes.length, 0, 'cancel never saves');
-  const localMinute = (time) =>
-    new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'Europe/Berlin',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-      .format(new Date(time))
-      .replace(' ', 'T');
   form = await openAdd();
   const occurrence = form.querySelector('input');
   assert.equal(

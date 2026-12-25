@@ -22,6 +22,7 @@ Campaigns are executions. Saving incomplete configuration uses [campaign drafts]
 | `policy` | `Policy or null` | Optional open tracking and destination choices. |
 | `launch_local` | `LocalTime or null` | Named-zone launch input; exclusive with launch_date. |
 | `send_by_local` | `LocalTime or null` | Named-zone distribution end; exclusive with send_by_date. |
+| `reporting_mode` | `string, optional` | `identified` (default) or `pseudonymous`. Fixed after creation. See [reporting mode](results-and-exports.md#reporting-mode). |
 
 ### Selection
 
@@ -139,6 +140,7 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "reporting_mode": "identified",
   "mailer_enabled": true,
   "conflict_count": 0,
   "conflicts": [],
@@ -164,6 +166,7 @@ Example response:
 | `send_by_date` | `integer or null` | Optional distribution end in UTC seconds. |
 | `selection` | `Selection<ReviewedResource>` | Resolved resource selections. |
 | `policy` | `Policy` | Effective tracking policy confirmed by review. |
+| `reporting_mode` | `string` | How results will refer to participants. |
 | `mailer_enabled` | `boolean` | Whether delivery is enabled by startup configuration. |
 | `conflict_count` | `integer` | Total conflicts including those beyond the displayed sample. |
 | `conflicts` | `Conflict[]` | Bounded conflicting recipient sample. |
@@ -333,6 +336,7 @@ Example response:
     "username": "training@example.com",
     "has_password": true
   },
+  "reporting_mode": "identified",
   "results": [
     {
       "id": "AbCd1234",
@@ -396,9 +400,17 @@ Example response:
 | `template` | `Resource<Template>` | Frozen template; unavailable imported resources have explicit empty records. |
 | `page` | `Resource<Page>` | Frozen landing page. |
 | `smtp` | `Resource<Profile>` | Frozen sender identity with current transport settings, never the stored password. |
+| `reporting_mode` | `string` | `identified` or `pseudonymous`; selects the audience fields below. See [reporting mode](results-and-exports.md#reporting-mode). |
 | `results` | `Recipient[], optional` | Audience snapshots; an empty audience is omitted in this projection. |
 | `timeline` | `Event[], optional` | Committed history; omitted when empty and in creation acknowledgements. |
 | `groups` | `Resource<Group> or null[], optional` | Source groups supplied only in creation acknowledgements. |
+
+A pseudonymous campaign has `participants` in place of `results`, and never has `groups`:
+
+| Attribute | Type | Contract |
+| --- | --- | --- |
+| `participants` | `Participant[]` | Audience in participant-number order. Each entry has a [`participant`](results-and-exports.md#reporting-mode) and the same `status`, `reported`, `send_date`, and `modified_date` as a recipient. |
+| `timeline` | `ParticipantEvent[], optional` | The same history with `participant` (null for campaign-wide events) in place of `email`, and without `client`. |
 
 The response also includes [attribution](conventions.md#attribution). `template`, `page`, and `smtp` use their resource response shapes. Empty `results` and `timeline` are omitted. Direct creation includes `groups` and omits `timeline`; ordinary reads omit `groups`. Authored content and audience are captured for the execution; sending credentials and domain eligibility remain operational dependencies.
 
@@ -536,6 +548,7 @@ Example response:
       "username": "training@example.com",
       "has_password": true
     },
+    "reporting_mode": "identified",
     "results": [
       {
         "id": "AbCd1234",
@@ -667,6 +680,7 @@ Example response:
     "username": "training@example.com",
     "has_password": true
   },
+  "reporting_mode": "identified",
   "results": [
     {
       "id": "AbCd1234",
@@ -722,6 +736,7 @@ Example response:
   "edited_at": "2026-11-03T12:00:00Z",
   "id": 1,
   "name": "Training campaign",
+  "reporting_mode": "identified",
   "status": "Queued",
   "launch_date": "2030-01-01T00:00:00Z",
   "send_by_date": null,
@@ -757,6 +772,7 @@ Example response:
 | --- | --- | --- |
 | `id` | `integer` | Execution identity. |
 | `name` | `string` | Display name. |
+| `reporting_mode` | `string` | `identified` or `pseudonymous`. |
 | `status` | `CampaignStatus` | Lifecycle state. |
 | `launch_date` | `string or null` | Preserved timestamp. |
 | `send_by_date` | `string or null` | Distribution end; null when absent. |
@@ -805,6 +821,7 @@ Example response:
       "edited_at": "2026-11-03T12:00:00Z",
       "id": 1,
       "name": "Training campaign",
+      "reporting_mode": "identified",
       "status": "Queued",
       "launch_date": "2030-01-01T00:00:00Z",
       "send_by_date": null,
@@ -869,7 +886,8 @@ Example response:
       "kind": "campaign",
       "status": "Queued",
       "total": 1,
-      "launch_date": "2030-01-01T00:00:00Z"
+      "launch_date": "2030-01-01T00:00:00Z",
+      "reporting_mode": "identified"
     }
   ],
   "next_after": null
@@ -883,7 +901,7 @@ Example response:
 | order | string, optional | `asc` (default for explicit sort) or `desc`. Requires `sort`. |
 | after | string | Copy `next_after` unchanged and URL-encode it. Keep the caller, filter, sort, and order unchanged. Each page contains at most 50 items. |
 
-Directory items contain a string `id`, `name`, nullable draft `revision`, `kind` (`draft` or `campaign`), and the corresponding `status`. Draft states are `draft` and `launched`; execution states are listed above. `total` and `launch_date` are nullable for drafts.
+Directory items contain a string `id`, `name`, nullable draft `revision`, `kind` (`draft` or `campaign`), and the corresponding `status`. Draft states are `draft` and `launched`; execution states are listed above. `total` and `launch_date` are nullable for drafts. `reporting_mode` is `identified` or `pseudonymous`; a draft can still change it.
 
 ## GET `/api/campaigns/summary`
 
@@ -923,6 +941,7 @@ Example response:
       "launch_date": "2030-01-01T00:00:00Z",
       "send_by_date": null,
       "completed_date": null,
+      "reporting_mode": "identified",
       "stats": {
         "total": 1,
         "sent": 0,
@@ -972,6 +991,7 @@ Example response:
   "launch_date": "2030-01-01T00:00:00Z",
   "send_by_date": null,
   "completed_date": null,
+  "reporting_mode": "identified",
   "stats": {
     "total": 1,
     "sent": 0,
@@ -1032,11 +1052,12 @@ Example response:
   "policy": {
     "track_opens": false,
     "redirect_url": ""
-  }
+  },
+  "reporting_mode": "identified"
 }
 ```
 
-The duplication response contains `name`, `url`, ID-only `selection`, and nullable `policy`. It carries no schedule or reviewed revisions; prepare the new configuration before creating or launching it.
+The duplication response contains `name`, `url`, ID-only `selection`, nullable `policy`, and `reporting_mode`. A pseudonymous campaign returns no `groups`, so select them again. It carries no schedule or reviewed revisions; prepare the new configuration before creating or launching it.
 
 ## POST `/api/campaigns/test`
 

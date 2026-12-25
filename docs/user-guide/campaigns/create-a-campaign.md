@@ -14,11 +14,18 @@ Check the message and landing page beforehand. A campaign test should go to an i
 1. Open **Campaigns** and choose **Create campaign**.
 2. Give the campaign a name that identifies its purpose and audience.
 3. Select the recipient groups.
-4. Continue to the content step.
+4. Decide whether to [pseudonymize the results](#pseudonymize-results).
+5. Continue to the content step.
 
 Ruphish automatically removes duplicate email addresses from the selected groups. If duplicate entries have different names or positions, it keeps the details from the first occurrence and shows the differences in review. Check the final audience size and retained details; overlapping groups do not require manual cleanup.
 
 Campaign matching uses the exact email address, including capitalization. For example, `Alex@example.com` and `alex@example.com` are treated as different recipients. See [recipient groups](../resources/recipient-groups.md#use-overlapping-groups) for how this differs from CSV import.
+
+## Pseudonymize results
+
+Turn on **Pseudonymize results** to replace names and email addresses with a label such as `participant-1@pseudonymous.invalid` in results, exports, and webhooks. The campaign is marked **Pseudonymous** wherever it is listed. The setting is off by default.
+
+You can change this while the campaign is a draft, but not after launch. **Sending** shows addresses in both cases. See [pseudonymous campaigns](../results/view-campaign-results.md#pseudonymous-campaigns) for what stays visible.
 
 ## Select content and the campaign address
 
@@ -63,7 +70,7 @@ If saving fails, your form values remain available. Fix the problem and retry. I
 1. Open **Review** and wait for validation and the rendered sample.
 2. Check the audience size and conflicting recipient details.
 3. Check the selected resources, campaign address, sender values, and subject.
-4. Check the schedule, open-tracking choice, and redirect destination.
+4. Check the schedule, open-tracking choice, redirect destination, and whether results are pseudonymized.
 5. Send a test email to an inbox you control and inspect it.
 6. Choose **Launch campaign** or **Schedule campaign**.
 
@@ -75,7 +82,7 @@ After launch, open **Sending** to follow progress. Scheduled messages wait until
 
 Launch saves the audience and authored content, including email, attachments, landing page, learning content, and tracking/redirect choices. Editing the original resources does not update this saved content.
 
-SMTP connection settings and domain availability can still affect delivery. To change the audience or authored content, create a new campaign; **Duplicate** can help start another draft, but review its selections and schedule.
+SMTP connection settings and domain availability can still affect delivery. To change the audience or authored content, create a new campaign; **Duplicate** can help start another draft, but review its selections and schedule. A copy of a pseudonymous campaign stays pseudonymous and starts without recipient groups, so select them again.
 
 ## If launch confirmation is lost
 

@@ -2,12 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { bindAnchoredPanel } from '../anchored-panel.mjs';
+import { installTopLayer } from './support/top-layer.mjs';
 
 test('state explanations switch without stacking, close from their icon and Escape restores focus', () => {
   const dom = new JSDOM(
     '<button id="a">About Ready</button><div id="pa" hidden><p>Queued</p><button data-panel-close><svg></svg></button></div><button id="b">About Unknown</button><div id="pb" hidden><p>Check the mail server</p><button data-panel-close>Close</button></div><input id="outside">',
   );
   const win = dom.window;
+  const topLayer = installTopLayer(win);
   const [a, pa, b, pb, outside] = ['a', 'pa', 'b', 'pb', 'outside'].map((id) =>
     win.document.getElementById(id),
   );
@@ -16,6 +18,7 @@ test('state explanations switch without stacking, close from their icon and Esca
   try {
     a.click();
     assert.equal(pa.hidden, false);
+    assert.deepEqual([...topLayer], [pa], 'an open panel is above the whole page');
     assert.equal(a.getAttribute('aria-expanded'), 'true');
     assert.equal(win.document.activeElement, pa.querySelector('button'));
     pa.querySelector('p').click();
@@ -23,8 +26,10 @@ test('state explanations switch without stacking, close from their icon and Esca
     b.click();
     assert.equal(pa.hidden, true);
     assert.equal(pb.hidden, false);
+    assert.deepEqual([...topLayer], [pb]);
     win.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     assert.equal(pb.hidden, true);
+    assert.equal(topLayer.size, 0);
     assert.equal(win.document.activeElement, b);
     a.click();
     pa.querySelector('svg').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
@@ -53,6 +58,7 @@ test('action disclosure closes after an enabled choice, observes disabling and r
     '<button id="trigger" disabled>Export</button><div id="panel" data-close-after-action hidden><button disabled>Unavailable</button><button id="csv"><svg></svg>CSV</button></div>',
   );
   const win = dom.window;
+  installTopLayer(win);
   const trigger = win.document.getElementById('trigger');
   const panel = win.document.getElementById('panel');
   const csv = win.document.getElementById('csv');
@@ -95,6 +101,7 @@ test('searchable selection retains choices while editing and stays within a narr
     '<button id="trigger">Recipients</button><div id="panel" data-panel-width="440" hidden><input type="search"><label><input type="checkbox">Alice</label><button data-panel-close>Done</button></div><button id="outside">Outside</button>',
   );
   const win = dom.window;
+  installTopLayer(win);
   Object.defineProperty(win, 'innerWidth', { value: 320 });
   const trigger = win.document.getElementById('trigger');
   const panel = win.document.getElementById('panel');
@@ -125,6 +132,7 @@ test('single-choice picker cannot submit from search and keeps keyboard radio na
     '<form><button type="button" id="trigger">Time zone</button><div id="panel" hidden><input type="search"><label><input type="radio" name="zone" value="" data-panel-close checked>Browser default</label><label><input type="radio" name="zone" value="Europe/Berlin" data-panel-close>Berlin</label><button type="button" data-panel-close>Done</button></div><button type="submit">Save</button></form>',
   );
   const win = dom.window;
+  installTopLayer(win);
   const trigger = win.document.getElementById('trigger');
   const panel = win.document.getElementById('panel');
   const remove = bindAnchoredPanel(trigger, panel, win);

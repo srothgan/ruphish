@@ -1,6 +1,8 @@
-// Shared positioning, dismissal and focus behavior for anchored panels.
+// Shared layering, positioning, dismissal and focus behavior for anchored panels.
 export function bindAnchoredPanel(trigger, panel, win = window) {
   let disposed = false;
+  // The top layer sits above the whole page, whatever the panel is nested in. Dismissal stays here.
+  panel.popover = 'manual';
   const position = () => {
     if (panel.hidden) {
       return;
@@ -33,6 +35,7 @@ export function bindAnchoredPanel(trigger, panel, win = window) {
       return;
     }
     panel.hidden = true;
+    panel.hidePopover();
     trigger.setAttribute('aria-expanded', 'false');
     if (restoreFocus && trigger.isConnected) {
       trigger.focus();
@@ -47,6 +50,7 @@ export function bindAnchoredPanel(trigger, panel, win = window) {
       return;
     }
     panel.hidden = false;
+    panel.showPopover();
     trigger.setAttribute('aria-expanded', 'true');
     position();
     panel.querySelector('input:not(:disabled),a[href],button:not(:disabled)')?.focus();

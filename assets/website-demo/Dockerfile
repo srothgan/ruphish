@@ -22,13 +22,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
 
 FROM node AS recorder
 ENV TOKIO_WORKER_THREADS=2 RAYON_NUM_THREADS=2 NO_COLOR=true
-WORKDIR /recorder
+# Keep the checkout's layout, so the recorder resolves the shared sample data like any other script.
+WORKDIR /recorder/assets/website-demo
 COPY assets/website-demo/package.json assets/website-demo/package-lock.json ./
 RUN npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
 COPY --from=build /built/ruphish /app/ruphish
 COPY --from=build /source/dist/admin/ /app/dist/admin/
 COPY assets/website-demo/*.mjs ./
-COPY assets/website-demo/data.json ./
-COPY crates/ruphish-http/src/starter_templates/ /crates/ruphish-http/src/starter_templates/
-COPY crates/ruphish-http/starter-templates/ /crates/ruphish-http/starter-templates/
-ENTRYPOINT ["node", "/recorder/record.mjs"]
+COPY demo/dataset/ /recorder/demo/dataset/
+COPY demo/seed/ /recorder/demo/seed/
+COPY crates/ruphish-http/src/starter_templates/ /recorder/crates/ruphish-http/src/starter_templates/
+COPY crates/ruphish-http/starter-templates/ /recorder/crates/ruphish-http/starter-templates/
+ENTRYPOINT ["node", "/recorder/assets/website-demo/record.mjs"]

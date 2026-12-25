@@ -40,19 +40,16 @@ export function ordered(rows, selected, value, identity = (row) => row.id) {
         (selected.order === 'desc' ? -1 : 1) || compare(identity(a), identity(b)),
   );
 }
-const recipientColumns = [
-  'email',
-  'name',
-  'delivery',
-  'accepted',
-  'opened',
-  'clicked',
-  'submitted',
-  'reported',
-];
-export function recipientOrder(rows, query) {
-  return ordered(rows, selection(query, recipientColumns), (row, key) =>
-    recipientColumns.indexOf(key) >= 3 ? row.counts[recipientColumns.indexOf(key) - 3] : row[key],
+const countColumns = ['accepted', 'opened', 'clicked', 'submitted', 'reported'];
+const identityColumns = { identified: ['email', 'name'], pseudonymous: ['participant'] };
+export function recipientOrder(rows, query, mode) {
+  const columns = [...identityColumns[mode], 'delivery', ...countColumns];
+  return ordered(rows, selection(query, columns), (row, key) =>
+    key === 'participant'
+      ? row.participant.number
+      : countColumns.includes(key)
+        ? row.counts[countColumns.indexOf(key)]
+        : row[key],
   );
 }
 export function instantKey(value) {

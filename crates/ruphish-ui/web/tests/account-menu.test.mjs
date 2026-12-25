@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { bindAccountMenu } from '../account-menu.mjs';
+import { installTopLayer } from './support/top-layer.mjs';
 import { installNavigationGuard, confirmDiscard } from '../navigation.mjs';
 
 function fixture() {
@@ -10,6 +11,7 @@ function fixture() {
     { url: 'https://admin.example.test/groups/new' },
   );
   const win = dom.window;
+  installTopLayer(win);
   const trigger = win.document.querySelector('#trigger');
   const panel = win.document.querySelector('#panel');
   const dialog = win.document.createElement('dialog');
