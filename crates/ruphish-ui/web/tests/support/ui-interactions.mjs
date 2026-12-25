@@ -6,6 +6,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import jsdomUtils from 'jsdom/lib/generated/idl/utils.js';
+import { installTopLayer } from './top-layer.mjs';
 import whatwgURL from 'whatwg-url';
 import { createDemoApi, preferences } from '../../demo/api.mjs';
 import { dataset } from '../../../../../demo/dataset/dataset.mjs';
@@ -178,6 +179,7 @@ globalThis.ResizeObserver = class {
 win.ResizeObserver = globalThis.ResizeObserver;
 win.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
 win.scrollTo = () => {};
+installTopLayer(win);
 win.HTMLDialogElement.prototype.showModal = function () {
   this.open = true;
 };
