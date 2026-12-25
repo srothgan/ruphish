@@ -11,8 +11,7 @@ import { initializeDatabase, startApplication } from '../seed/application.mjs';
 import { seed } from '../seed/sqlite.mjs';
 import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
 
-// Everything a real installation can hold, including the campaigns the public demo leaves out.
-const complete = () => dataset(1793016000, { pseudonymous: true });
+const complete = () => dataset(1793016000);
 
 test('the sole dataset seeds installed SQLite schema, survives reopen, and disables outbound integrations', async () => {
   const state = await mkdtemp(join(tmpdir(), 'ruphish-demo-seed-'));

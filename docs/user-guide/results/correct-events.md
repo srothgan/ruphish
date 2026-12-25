@@ -16,6 +16,8 @@ Corrections change the records used by summaries, charts, and exports. Previous 
 3. Choose **Edit events**.
 4. Find the event you want to correct, loading older history if necessary.
 
+In a [pseudonymous campaign](view-campaign-results.md#pseudonymous-campaigns), **Sending** does not show activity. Open **Results**, choose **Recipient activity** for the participant, and then **Edit events**.
+
 Delivery attempts appear alongside activity, but they have separate controls. Editing an interaction does not retry an email or change the campaign's lifecycle.
 
 ## Change an event

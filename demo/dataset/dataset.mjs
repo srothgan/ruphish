@@ -8,22 +8,15 @@ import { people } from './people.mjs';
 export { DAY, iso, policy } from './common.mjs';
 export { features } from './integrations.mjs';
 
-/**
- * The complete sample data as of `now`, in UTC seconds. Every date is relative to it.
- *
- * Pseudonymous campaigns are left out unless requested: the interface cannot show their results
- * yet, so only local development includes them (#137).
- */
-export function dataset(now, { pseudonymous = false } = {}) {
+/** The complete sample data as of `now`, in UTC seconds. Every date is relative to it. */
+export function dataset(now) {
   if (!Number.isSafeInteger(now) || now <= 0) {
     throw new Error('A fixed positive snapshot time is required');
   }
   const { recipients, groups, users } = people(now);
   const { templates, pages, learning } = content(now);
   const { smtp, profile_tests, domains, webhooks, mailboxes } = integrations(now);
-  const runs = campaigns(now, { recipients, templates, pages, smtp, domains }).filter(
-    ({ header }) => pseudonymous || header.reporting_mode === 'identified',
-  );
+  const runs = campaigns(now, { recipients, templates, pages, smtp, domains });
   for (const domain of domains) {
     domain.campaigns = runs.filter(({ header }) => header.domain_id === domain.id).length;
   }

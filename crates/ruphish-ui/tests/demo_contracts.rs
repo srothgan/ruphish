@@ -94,6 +94,14 @@ fn demo_responses_decode_through_the_existing_contracts() {
         &values,
         &format!("/api/campaigns/3/participants/{:032x}/events", 30001),
     );
+    decode::<campaign_reads::Header>(&values, "/api/campaigns/6/context");
+    decode::<campaign_reads::Delivery>(&values, "/api/campaigns/6/delivery");
+    decode::<campaign_reads::Results>(&values, "/api/campaigns/6/results");
+    decode::<campaign_workflow::Duplicate>(&values, "/api/campaigns/6/draft");
+    assert_eq!(
+        values["/api/campaigns/6/results"]["reporting_mode"],
+        "pseudonymous"
+    );
     decode::<campaign_reads::Draft>(&values, "/api/campaign-drafts/1");
     decode::<campaign_workflow::Review>(&values, "review");
     for state in [

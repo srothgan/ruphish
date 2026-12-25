@@ -2,6 +2,7 @@
 use crate::api::client::Api;
 use crate::api::error::ApiError;
 use crate::api::query::Query;
+use crate::campaigns::results::model::{Results, person_filter};
 use crate::campaigns::results::state as results_state;
 use crate::overview::queries::OverviewQueries;
 use leptos::prelude::*;
@@ -12,33 +13,14 @@ use serde_json::Value;
 
 use std::sync::Arc;
 
-/// A results snapshot this interface can present: an identified campaign's recipients and
-/// events. Pseudonymous results are refused at the read boundary, so no page can render or keep
-/// them by accident.
-#[derive(Clone, Debug)]
-pub(crate) struct IdentifiedResults {
-    /// Metrics and chart series.
-    pub summary: reads::ResultSummary,
-    /// Recipient page.
-    pub recipients: Vec<reads::ResultRecipient>,
-    /// Event page.
-    pub events: Vec<reads::ResultEvent>,
-}
-impl std::ops::Deref for IdentifiedResults {
-    type Target = reads::ResultSummary;
-    fn deref(&self) -> &Self::Target {
-        &self.summary
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(crate) struct CampaignQueries {
     overview: OverviewQueries,
     pub context: Query<String, reads::Header>,
     pub directory: Query<(String, String, String, String), reads::Directory>,
     pub delivery: Query<(String, String, String, String), Arc<reads::Delivery>>,
-    pub results: Query<(i64, String), Arc<IdentifiedResults>>,
-    pub recipient_results: Query<(i64, i64, usize), IdentifiedResults>,
+    pub results: Query<(i64, String), Arc<Results>>,
+    pub recipient_results: Query<(i64, String, usize), Results>,
     pub draft: Query<String, Value>,
 }
 
@@ -118,17 +100,15 @@ impl CampaignQueries {
             }),
             recipient_results: Query::new(
                 client,
-                move |(id, recipient, count): (i64, i64, usize)| async move {
-                    let mut filter = Filter {
-                        recipient: Some(recipient),
-                        limit: count.clamp(1, 200),
-                        event_order: ruphish_domain::reporting::SortDirection::Asc,
-                        ..Default::default()
-                    };
+                move |(id, person, count): (i64, String, usize)| async move {
+                    let mut filter =
+                        person_filter(&person).ok_or_else(|| api.invalid_read_err())?;
+                    filter.limit = count.clamp(1, 200);
+                    filter.event_order = ruphish_domain::reporting::SortDirection::Asc;
                     let mut result =
                         Self::read_results_query(api, id, &results_state::query(&filter, false))
                             .await?;
-                    if !result.recipients.iter().any(|r| r.id == recipient) {
+                    if !result.people.iter().any(|p| p.selector == person) {
                         return Err(ApiError::http(
                             404,
                             "RECIPIENT_NOT_FOUND".into(),
@@ -231,7 +211,7 @@ impl CampaignQueries {
         api: Api,
         id: i64,
         filter: &Filter,
-    ) -> Result<Arc<IdentifiedResults>, ApiError> {
+    ) -> Result<Arc<Results>, ApiError> {
         let snapshot = self.results.fetch(Self::results_key(id, filter)).await;
         if let Some(error) = snapshot.error {
             return Err(error);
@@ -239,29 +219,14 @@ impl CampaignQueries {
         snapshot.data.ok_or_else(|| api.invalid_read_err())
     }
 
-    async fn read_results_query(
-        api: Api,
-        id: i64,
-        query: &str,
-    ) -> Result<IdentifiedResults, ApiError> {
+    async fn read_results_query(api: Api, id: i64, query: &str) -> Result<Results, ApiError> {
         let value: reads::Results = api
             .read(&format!("/api/campaigns/{id}/results?{query}"))
             .await?;
         if value.summary.id != id {
             return Err(api.invalid_read_err());
         }
-        match value.rows {
-            reads::ResultRows::Identified { recipients, events } => Ok(IdentifiedResults {
-                summary: value.summary,
-                recipients,
-                events,
-            }),
-            reads::ResultRows::Pseudonymous { .. } => Err(ApiError::http(
-                409,
-                "PSEUDONYMOUS_RESULTS_UNAVAILABLE".into(),
-                leptos_i18n::t_string!(api.i18n, ui.pseudonymous_results_unavailable).into(),
-            )),
-        }
+        Ok(value.into())
     }
 
     pub async fn read_draft(api: Api, id: &str) -> Result<Value, ApiError> {

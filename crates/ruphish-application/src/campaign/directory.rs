@@ -90,6 +90,8 @@ pub struct Entry {
     pub total: Option<i64>,
     /// Actual execution schedule; absent for unscheduled drafts.
     pub launch: Option<String>,
+    /// How results refer to participants.
+    pub reporting: ruphish_domain::reporting::Mode,
 }
 impl Entry {
     /// Stable continuation key independent of names or mutable status.

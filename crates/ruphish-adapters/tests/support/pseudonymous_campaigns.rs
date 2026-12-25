@@ -253,7 +253,7 @@ async fn delivery(db: &Database, actor: auth::Identity, hidden: &Launched, named
     ));
 }
 
-/// The dashboard counts both campaigns alike.
+/// The dashboard counts both campaigns alike, and it and the directory tell them apart.
 async fn overview(
     db: &Database,
     actor: auth::Identity,
@@ -267,6 +267,68 @@ async fn overview(
     assert_eq!((hidden.recipients, named.recipients), (3, 3));
     assert_eq!(hidden.outcomes, named.outcomes);
     assert!(hidden.outcomes.clicked > 0 && hidden.outcomes.reported > 0);
+    assert_eq!(
+        (hidden.reporting, named.reporting),
+        (Mode::Pseudonymous, Mode::Identified)
+    );
+
+    let store = db.campaigns();
+    let mut expected = BTreeMap::from([
+        (("campaign", hidden.id), Mode::Pseudonymous),
+        (("campaign", named.id), Mode::Identified),
+    ]);
+    for mode in [Mode::Pseudonymous, Mode::Identified] {
+        let draft = store
+            .create_draft(
+                actor,
+                (format!("side-by-side-{}", mode.as_str()), "draft".into()),
+                campaign::drafts::Configuration {
+                    reporting_mode: mode,
+                    ..Default::default()
+                },
+                0,
+                now,
+            )
+            .await
+            .unwrap();
+        expected.insert(("draft", draft.id), mode);
+    }
+    let sorted = ruphish_domain::pagination::SortedPage {
+        sort: ruphish_domain::pagination::DirectorySort::Name,
+        order: ruphish_domain::reporting::SortDirection::Asc,
+        scope: "side-by-side".into(),
+        after: None,
+    };
+    for sorted in [None, Some(sorted)] {
+        let page = store
+            .directory(
+                actor,
+                campaign::directory::Filter::All,
+                campaign::directory::Cursor {
+                    sorted,
+                    ..Default::default()
+                },
+                200,
+            )
+            .await
+            .unwrap();
+        assert!(page.next_after.is_none());
+        for ((kind, id), mode) in &expected {
+            let row = page
+                .items
+                .iter()
+                .find(|row| {
+                    row.id == id.to_string() && row.revision.is_some() == (*kind == "draft")
+                })
+                .unwrap();
+            assert_eq!(row.reporting, *mode, "{kind} {id}");
+        }
+    }
+    for ((kind, id), _) in expected {
+        if kind == "draft" {
+            store.delete_draft(actor, id, 1).await.unwrap();
+        }
+    }
 }
 
 /// Delivers everything due, treating retry delays as elapsed. Bodies by event identity.

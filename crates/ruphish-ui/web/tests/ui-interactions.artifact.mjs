@@ -102,6 +102,7 @@ for (const scenario of [
   'recipient-error-return',
   'recipient-direct',
   'recipient-foreign-return',
+  'pseudonymous-results',
   'completed-entry',
   'completed-direct',
   'active-entry',

@@ -41,6 +41,8 @@ test('campaigns retain weekday schedules, distinct sending and tracking windows,
       ['2026-10-06T09:00:00.000Z', '2026-10-06T15:00:00.000Z', '2026-10-16T17:00:00.000Z'],
       ['2026-10-26T10:00:00.000Z', '2026-10-26T13:00:00.000Z', '2026-11-02T17:00:00.000Z'],
       ['2026-11-03T09:30:00.000Z', '2026-11-03T10:00:00.000Z', '2026-11-10T17:00:00.000Z'],
+      ['2026-09-22T09:30:00.000Z', '2026-09-22T10:30:00.000Z', '2026-09-29T17:00:00.000Z'],
+      ['2026-10-23T10:00:00.000Z', '2026-10-23T12:00:00.000Z', '2026-10-30T17:00:00.000Z'],
     ],
   );
   for (const date of [
@@ -59,7 +61,7 @@ test('campaigns retain weekday schedules, distinct sending and tracking windows,
     const ids = new Set();
     assert.deepEqual(
       data.campaigns.map((c) => c.header.status),
-      ['Completed', 'Completed', 'In progress', 'Queued'],
+      ['Completed', 'Completed', 'In progress', 'Queued', 'Completed', 'In progress'],
     );
     for (const c of data.campaigns) {
       const launch = Date.parse(c.header.launch_date) / 1000;
@@ -1140,10 +1142,10 @@ test('dashboard, filters, pagination and recipient drill-downs share the same re
   const f = setup();
   await f.login();
   const overview = (await f.request('/api/overview')).value;
-  assert.equal(overview.recent.length, 4);
+  assert.equal(overview.recent.length, 5);
   assert.equal(overview.inventory.groups, 6);
-  assert.equal(overview.attention.delivery_problems, 12);
-  assert.equal((await f.request('/api/overview/posture?window=30d')).value.delivered, 937);
+  assert.equal(overview.attention.delivery_problems, 16);
+  assert.equal((await f.request('/api/overview/posture?window=30d')).value.delivered, 1097);
   assert.equal((await f.request('/api/campaigns/directory?filter=drafts')).value.items.length, 2);
   const first = (await f.request('/api/campaigns/3/delivery')).value;
   const second = (await f.request(`/api/campaigns/3/delivery?after=${first.next_after}`)).value;
@@ -1163,12 +1165,125 @@ test('dashboard, filters, pagination and recipient drill-downs share the same re
   );
 });
 
+test('pseudonymous campaigns show the same activity without naming anyone', async () => {
+  const f = setup();
+  await f.login();
+  const identity = /example\.test|Demo|Recipient \d/;
+  const get = async (path) => (await f.request(`/api/campaigns/6/${path}`)).value;
+  const page = await get('results?limit=200');
+  assert.equal(page.reporting_mode, 'pseudonymous');
+  assert.equal(page.audience, 164);
+  assert.ok(page.event_total > 0 && page.unique.clicked > 0);
+  assert.deepEqual(
+    page.participants.slice(0, 3).map((p) => p.participant.label),
+    [1, 2, 3].map((n) => `participant-${n}@pseudonymous.invalid`),
+  );
+  assert.equal(new Set(page.participants.map((p) => p.participant.reference)).size, 164);
+  assert.doesNotMatch(JSON.stringify([page.participants, page.events]), identity);
+  assert.ok(page.events.every((e) => !('client' in e) && !('recipient_id' in e)));
+
+  // One participant can be opened, searched, corrected and exported by reference.
+  const { reference, label } = page.participants[0].participant;
+  const one = await get(`results?participant=${reference}`);
+  assert.deepEqual(
+    one.participants.map((p) => p.participant.reference),
+    [reference],
+  );
+  assert.ok(one.events.every((e) => e.participant.reference === reference));
+  assert.equal((await get(`results?search=${label}`)).recipient_total, 1);
+  const events = `participants/${reference}/events`;
+  const history = await get(events);
+  assert.ok(history.events.every((e) => e.record.client === null));
+  const added = await f.request(`/api/campaigns/6/${events}`, 'POST', {
+    request_id: 'pseudonymous-report-01',
+    event_id: null,
+    revision: 0,
+    action: 'add',
+    value: {
+      kind: 'email_reported',
+      time: new Date((now - 60) * 1000).toISOString(),
+      presence: { username_present: null, password_present: null },
+    },
+  });
+  assert.equal(added.status, 200);
+  assert.equal((await get(`results?participant=${reference}`)).event_total, one.event_total + 1);
+  const csv = async (scope) =>
+    (
+      await f.api.execute(
+        new Request(
+          `https://demo.example.test/api/campaigns/6/export?format=csv&scope=${scope}&participants=${reference}`,
+        ),
+      )
+    ).text();
+  const people = await csv('recipients');
+  assert.match(people, /^\uFEFF?"?Participant"?,"?Participant reference"?,"?Delivery"?,/);
+  assert.equal(people.trim().split(/\r?\n/).length, 2);
+  for (const text of [people, await csv('events')]) {
+    assert.ok(text.includes(label) && text.includes(reference));
+    assert.doesNotMatch(text, identity);
+  }
+
+  // Selectors and columns of the other mode are refused, as in the application.
+  for (const [id, query] of [
+    [6, 'recipient=60001'],
+    [6, 'recipients=60001'],
+    [6, 'sort=email'],
+    [3, `participant=${reference}`],
+    [3, 'sort=participant'],
+  ]) {
+    assert.equal((await f.request(`/api/campaigns/${id}/results?${query}`)).status, 400, query);
+  }
+
+  // Sending still addresses people, but does not link them to their activity.
+  const delivery = await get('delivery');
+  assert.ok(delivery.items.every((r) => r.participant === null && r.email.includes('@')));
+});
+
+test('the reporting choice is reviewed, launched and kept by a copy', async () => {
+  const f = setup();
+  await f.login();
+  const { configuration } = (await f.request('/api/campaign-drafts/1')).value;
+  for (const [mode, sample] of [
+    ['identified', 3],
+    ['pseudonymous', 6],
+  ]) {
+    const chosen = { ...configuration, reporting_mode: mode };
+    const reviewed = await f.request('/api/campaign-drafts/prepare', 'POST', chosen);
+    assert.equal(reviewed.value.reporting_mode, mode);
+    const saved = await f.request(
+      '/api/campaign-drafts',
+      'POST',
+      { configuration: chosen, step: 3 },
+      { 'idempotency-key': `reporting-choice-${mode}` },
+    );
+    const launched = await f.request(
+      `/api/campaign-drafts/${saved.value.id}/launch`,
+      'POST',
+      { revision: 1, campaign: chosen },
+      { 'idempotency-key': `reporting-launch-${mode}` },
+    );
+    assert.equal(launched.value.id, sample);
+    const copy = (await f.request(`/api/campaigns/${sample}/draft`)).value;
+    assert.equal(copy.reporting_mode, mode);
+    assert.equal(copy.selection.groups.length, mode === 'identified' ? 1 : 0);
+  }
+  assert.equal(
+    (
+      await f.request('/api/campaign-drafts/prepare', 'POST', {
+        ...configuration,
+        reporting_mode: 'anonymous',
+      })
+    ).status,
+    400,
+  );
+});
+
 test('analysis navigation lists campaign executions and opens their populated results', async () => {
   const f = setup();
   await f.login();
   const directory = await f.request('/api/campaigns/directory?filter=executions&after=');
   assert.equal(directory.status, 200);
-  assert.equal(directory.value.items.length, 4);
+  assert.equal(directory.value.items.length, 6);
   assert.ok(directory.value.items.every((row) => row.kind === 'campaign'));
   for (const row of directory.value.items) {
     const result = await f.request(`/api/campaigns/${row.id}/results`);
@@ -1178,7 +1293,8 @@ test('analysis navigation lists campaign executions and opens their populated re
     assert.ok(result.value.audience > 0);
     if (row.status !== 'Queued') {
       assert.ok(result.value.event_total > 0);
-      assert.ok(result.value.recipients.length > 0);
+      const people = result.value.participants ?? result.value.recipients;
+      assert.ok(people.length > 0);
     }
   }
 });
@@ -1275,6 +1391,7 @@ test('incomplete drafts can be saved and deleted; rejected writes leave the conf
     policy: null,
     launch_local: null,
     send_by_local: null,
+    reporting_mode: 'identified',
   });
   for (const invalid of [
     { step: -1 },

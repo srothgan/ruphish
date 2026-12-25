@@ -1,7 +1,7 @@
 // Campaigns with their deliveries and events, and campaign drafts.
 import source from './campaigns.json' with { type: 'json' };
 import { DAY, iso, policy } from './common.mjs';
-import { campaignTiming, recipientOutcomes, recipientHistory } from './timing.mjs';
+import { campaignTiming, pseudonyms, recipientOutcomes, recipientHistory } from './timing.mjs';
 
 // Synthetic request categories, including unrecognized requests and older observations.
 const clients = [
@@ -45,6 +45,8 @@ export function campaigns(now, { recipients, templates, pages, smtp, domains }) 
       domain_id: 1,
       domain_block: null,
     };
+    const participants =
+      header.reporting_mode === 'pseudonymous' ? pseudonyms(header.total, key) : null;
     const results = Array.from({ length: c.size + c.failed }, (_, n) => {
       const failed = n >= c.size;
       const person = failed
@@ -111,6 +113,7 @@ export function campaigns(now, { recipients, templates, pages, smtp, domains }) 
             ];
       return {
         ...person,
+        participant: participants?.[n] ?? null,
         id: resultId,
         rid: `demo-recipient-${resultId}`,
         state,
@@ -135,6 +138,7 @@ export function drafts(now, domains) {
       policy,
       launch_local: null,
       send_by_local: null,
+      reporting_mode: 'identified',
     },
     step: i,
     created: iso(now - DAY),

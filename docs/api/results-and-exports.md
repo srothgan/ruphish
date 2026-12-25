@@ -230,7 +230,7 @@ Imported unrecognized kinds use `{"type":"historical","value":"Original label"}`
 
 ### Reporting mode
 
-Every campaign reports in one mode, fixed when it is created. Campaigns created through the API or the application are currently always `identified`; `pseudonymous` is part of the contract so that clients can handle it before it can be selected.
+Every campaign reports in one mode, fixed when it is created. Set `reporting_mode` when [creating a campaign](campaigns.md#prepare-and-launch) or saving a [draft](campaign-drafts.md#configuration-fields); the default is `identified`.
 
 A pseudonymous campaign records and reports the same observations: totals, progression, charts, delivery states, event kinds, and event times are identical. Only the way it refers to a person differs. Rows carry a `participant` instead of recipient fields:
 

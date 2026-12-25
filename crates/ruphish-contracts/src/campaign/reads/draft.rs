@@ -21,6 +21,8 @@ pub struct Configuration {
     /// Explicit null means no distribution deadline.
     #[serde(deserialize_with = "crate::nullable")]
     pub send_by_local: Option<LocalTime>,
+    /// How results will refer to participants.
+    pub reporting_mode: ruphish_domain::reporting::Mode,
 }
 
 /// Saved selection identity; zero is explicitly unselected, not a missing field.
@@ -97,6 +99,7 @@ impl From<&input::Configuration> for Configuration {
             }),
             launch_local: value.launch_local.as_ref().map(LocalTime::from),
             send_by_local: value.send_by_local.as_ref().map(LocalTime::from),
+            reporting_mode: value.reporting_mode,
         }
     }
 }

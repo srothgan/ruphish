@@ -22,6 +22,7 @@ Campaigns are executions. Saving incomplete configuration uses [campaign drafts]
 | `policy` | `Policy or null` | Optional open tracking and destination choices. |
 | `launch_local` | `LocalTime or null` | Named-zone launch input; exclusive with launch_date. |
 | `send_by_local` | `LocalTime or null` | Named-zone distribution end; exclusive with send_by_date. |
+| `reporting_mode` | `string, optional` | `identified` (default) or `pseudonymous`. Fixed after creation. See [reporting mode](results-and-exports.md#reporting-mode). |
 
 ### Selection
 
@@ -139,6 +140,7 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "reporting_mode": "identified",
   "mailer_enabled": true,
   "conflict_count": 0,
   "conflicts": [],
@@ -164,6 +166,7 @@ Example response:
 | `send_by_date` | `integer or null` | Optional distribution end in UTC seconds. |
 | `selection` | `Selection<ReviewedResource>` | Resolved resource selections. |
 | `policy` | `Policy` | Effective tracking policy confirmed by review. |
+| `reporting_mode` | `string` | How results will refer to participants. |
 | `mailer_enabled` | `boolean` | Whether delivery is enabled by startup configuration. |
 | `conflict_count` | `integer` | Total conflicts including those beyond the displayed sample. |
 | `conflicts` | `Conflict[]` | Bounded conflicting recipient sample. |
@@ -883,7 +886,8 @@ Example response:
       "kind": "campaign",
       "status": "Queued",
       "total": 1,
-      "launch_date": "2030-01-01T00:00:00Z"
+      "launch_date": "2030-01-01T00:00:00Z",
+      "reporting_mode": "identified"
     }
   ],
   "next_after": null
@@ -897,7 +901,7 @@ Example response:
 | order | string, optional | `asc` (default for explicit sort) or `desc`. Requires `sort`. |
 | after | string | Copy `next_after` unchanged and URL-encode it. Keep the caller, filter, sort, and order unchanged. Each page contains at most 50 items. |
 
-Directory items contain a string `id`, `name`, nullable draft `revision`, `kind` (`draft` or `campaign`), and the corresponding `status`. Draft states are `draft` and `launched`; execution states are listed above. `total` and `launch_date` are nullable for drafts.
+Directory items contain a string `id`, `name`, nullable draft `revision`, `kind` (`draft` or `campaign`), and the corresponding `status`. Draft states are `draft` and `launched`; execution states are listed above. `total` and `launch_date` are nullable for drafts. `reporting_mode` is `identified` or `pseudonymous`; a draft can still change it.
 
 ## GET `/api/campaigns/summary`
 
@@ -1048,11 +1052,12 @@ Example response:
   "policy": {
     "track_opens": false,
     "redirect_url": ""
-  }
+  },
+  "reporting_mode": "identified"
 }
 ```
 
-The duplication response contains `name`, `url`, ID-only `selection`, and nullable `policy`. It carries no schedule or reviewed revisions; prepare the new configuration before creating or launching it.
+The duplication response contains `name`, `url`, ID-only `selection`, nullable `policy`, and `reporting_mode`. A pseudonymous campaign returns no `groups`, so select them again. It carries no schedule or reviewed revisions; prepare the new configuration before creating or launching it.
 
 ## POST `/api/campaigns/test`
 
