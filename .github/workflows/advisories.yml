@@ -20,7 +20,12 @@ env:
 
 jobs:
   advisories:
-    name: Rust dependency advisories
+    name: Dependency advisories
+    # Other branches must not rewrite the issue that tracks main.
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      issues: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,4 +35,7 @@ jobs:
       - uses: ./.github/actions/toolchain
         with:
           dependencies: 'true'
-      - run: cargo deny check advisories
+      - name: Check advisories and update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/advisories.mjs

@@ -34,7 +34,7 @@ Shared build inputs include manifests, lockfile, toolchain, formatter/dependency
 
 Product, persistence and public checks consume the admin distribution. Any of those groups selects the asset job, and the gate uses that same selection. A change limited to the packaged license or notices selects assets and public acceptance. A change to `clippy.toml` selects the product checks on native and browser targets.
 
-The always-run quality job installs root npm tools, checks formatting/lint, runs workflow/fixture-initialization script tests, and lints workflows. Changes limited to script test files still exercise these checks without selecting product builds. Issue templates, CODEOWNERS, and Dependabot configuration do not select product acceptance by themselves.
+The always-run quality job installs root npm tools, checks formatting/lint, runs workflow/fixture-initialization script tests, and lints workflows. Changes limited to script test files still exercise these checks without selecting product builds. Issue templates and CODEOWNERS do not select product acceptance by themselves.
 
 The Rust dependency policy job also runs on every validation, independently of changed paths. It runs `cargo deny check bans licenses sources` to enforce crate, license and source restrictions. The validation gate requires this job to succeed; a failed, cancelled, missing or skipped dependency check blocks the PR gate. Newly published advisories are checked separately, so they do not change the result of PR or nightly source validation.
 
@@ -42,7 +42,7 @@ The pinned path-filter action compares PR merge commits with their base using Gi
 
 ## CodeQL security analysis
 
-The [CodeQL workflow](../../../.github/workflows/codeql.yml) runs each language independently with `build-mode: none`, a 45-minute job timeout, and pinned actions maintained by Dependabot. Rust uses the repository's pinned toolchain. CodeQL can execute Rust build scripts and compile macros during extraction, but this workflow does not perform a full application build. It does not restore or populate dependency caches.
+The [CodeQL workflow](../../../.github/workflows/codeql.yml) runs each language independently with `build-mode: none`, a 45-minute job timeout, and pinned actions. Rust uses the repository's pinned toolchain. CodeQL can execute Rust build scripts and compile macros during extraction, but this workflow does not perform a full application build. It does not restore or populate dependency caches.
 
 The [CodeQL configuration](../../../.github/codeql/codeql-config.yml) owns analysis exclusions: `test/` and `tests/` directories at any depth, `*.test.*` files, and Rust files named `tests.rs` or ending in `_tests.rs`. These locations contain test-only code; keep production implementations outside them. Application source, shipped starter templates, demo implementation, and CI workflows remain in scope. The default security queries remain enabled, including hard-coded credential detection; no severity or query is suppressed globally.
 
@@ -74,9 +74,11 @@ Nightly and release do not deploy the demo. Releases have their own gate and pub
 
 ## Dependencies and workflow changes
 
-Dependabot's checked-in configuration schedules version updates. Maintainers must separately verify alerts/security-update settings in GitHub; the weekly version-update schedule does not set the frequency of vulnerability alerts. Every PR, main, nightly and release source validation enforces Rust license, source and bans policy.
+Maintainers update dependencies by hand, usually together in one PR before a milestone; Dependabot opens neither version nor security PRs. Nothing reports ordinary new versions, so check Cargo, all three npm projects, GitHub Actions, the pinned tools, and the container images. Prefer releases that are at least seven days old unless they fix a vulnerability. SQLx also needs its [vendored patch](../../../vendor/sqlx-core/README.ruphish.md) ported, because Cargo silently ignores the patch when the locked version changes. Every PR, main, nightly and release source validation enforces Rust license, source and bans policy.
 
-The [dependency advisory workflow](../../../.github/workflows/advisories.yml) runs `cargo deny check advisories` daily and on manual dispatch using the shared pinned toolchain and read-only caches. Findings fail that workflow visibly without failing the PR or nightly validation gate. The schedule starts after the workflow is merged into the default branch. This RustSec check complements Dependabot alerts; neither system guarantees identical advisory coverage or timing. Investigate its failures and update affected dependencies rather than suppressing the result.
+The [dependency advisory workflow](../../../.github/workflows/advisories.yml) checks `main` daily and on manual dispatch with `cargo deny check advisories` and `npm audit` for the repository tooling, admin interface, and website. It keeps one issue with the current findings, comments when a new advisory appears, and closes the issue when none are left. Closing the issue as not planned accepts its current list; a changed list opens a new issue. Findings do not fail the workflow, the PR gate, or nightly validation. A failed run means the check itself could not finish, and it leaves the issue unchanged.
+
+Dependabot alerts stay enabled in the GitHub repository settings and complement this check, for example for GitHub Actions; neither system guarantees identical advisory coverage or timing.
 
 Release still requires root/browser npm audits and Cargo advisory checks before optimized builds. Advisory checks detect known reported dependency vulnerabilities; they do not prove that all code is secure, and a new advisory requires a new check run to be detected.
 
