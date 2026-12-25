@@ -65,6 +65,20 @@ function shuffled(values, key) {
   return result;
 }
 
+/** Each recipient's pseudonym: a stable reference and a number that hides the audience order. */
+export function pseudonyms(size, key) {
+  const numbers = shuffled(
+    Array.from({ length: size }, (_, n) => n + 1),
+    `${key}/numbers`,
+  );
+  const random = randomStream(`${key}/references`);
+  return numbers.map((number) => ({
+    number,
+    reference: Array.from({ length: 32 }, () => Math.floor(random() * 16).toString(16)).join(''),
+    label: `participant-${number}@pseudonymous.invalid`,
+  }));
+}
+
 export function recipientOutcomes(config, key) {
   const audience = Array.from({ length: config.size }, (_, n) => n);
   const opened = shuffled(audience, `${key}/openers`).slice(0, config.opened);

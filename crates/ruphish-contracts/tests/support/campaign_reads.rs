@@ -183,7 +183,7 @@ fn sparse_counts_and_explicit_empty_pages_remain_valid() {
 
 #[test]
 fn draft_null_selections_are_distinct_from_missing_read_fields() {
-    let value = json!({"created_at":null,"created_by":null,"edited_by":null,"edited_at":null,"id":1, "revision":1,"step":0,"created":null,"modified":null,"campaign_id":null,"status":"draft", "configuration":{"name":"","url":"","selection":{"groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":null,"launch_local":null,"send_by_local":null}});
+    let value = json!({"created_at":null,"created_by":null,"edited_by":null,"edited_at":null,"id":1, "revision":1,"step":0,"created":null,"modified":null,"campaign_id":null,"status":"draft", "configuration":{"name":"","url":"","selection":{"groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":null,"launch_local":null,"send_by_local":null,"reporting_mode":"identified"}});
     assert!(serde_json::from_value::<Draft>(value.clone()).is_ok());
     for key in [
         "name",
@@ -192,6 +192,7 @@ fn draft_null_selections_are_distinct_from_missing_read_fields() {
         "policy",
         "launch_local",
         "send_by_local",
+        "reporting_mode",
     ] {
         let mut broken = value.clone();
         broken["configuration"].as_object_mut().unwrap().remove(key);
@@ -207,13 +208,14 @@ fn saved_draft_structure_is_complete_even_when_values_are_unfinished() {
     assert!(serde_json::from_value::<draft::Configuration>(json!({})).is_err());
     assert_eq!(
         serde_json::to_value(draft::Configuration::from(&input)).unwrap(),
-        json!({"name":"","url":"","selection":{"groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":null,"launch_local":null,"send_by_local":null})
+        json!({"name":"","url":"","selection":{"groups":[],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":null,"launch_local":null,"send_by_local":null,"reporting_mode":"identified"})
     );
     let saved = json!({
         "name":"", "url":"", "selection":{"groups":[{"id":0}],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},
         "policy":{"track_opens":true,"redirect_url":"","learning_page_id":7},
         "launch_local":{"local":"","time_zone":"Europe/Berlin"},
-        "send_by_local":{"local":"2035-01-02T12:00","time_zone":""}
+        "send_by_local":{"local":"2035-01-02T12:00","time_zone":""},
+        "reporting_mode":"pseudonymous"
     });
     let input: Input = serde_json::from_value(saved.clone()).unwrap();
     assert_eq!(
@@ -232,6 +234,7 @@ fn saved_draft_structure_is_complete_even_when_values_are_unfinished() {
     assert_eq!(confirmed, unresolved);
     assert!(serde_json::from_value::<draft::Configuration>(confirmed).is_ok());
     for (object, field) in [
+        ("", "reporting_mode"),
         ("/selection", "groups"),
         ("/selection", "template"),
         ("/selection", "page"),

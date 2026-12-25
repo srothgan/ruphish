@@ -54,6 +54,7 @@ pub(super) async fn list(
             state: row.state,
             total: row.total,
             launch_date: row.launch.as_deref().and_then(date),
+            reporting_mode: row.reporting,
         })
         .collect();
     response(

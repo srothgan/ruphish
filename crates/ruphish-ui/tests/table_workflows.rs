@@ -107,6 +107,7 @@ fn recent_campaign_window_stays_latest_three_when_sorting_and_refreshing() {
         id,
         name: name.into(),
         status: ruphish_domain::campaign::CampaignStatus::Completed,
+        reporting_mode: Default::default(),
         launch: None,
         recipients: count,
         outcomes: Posture {

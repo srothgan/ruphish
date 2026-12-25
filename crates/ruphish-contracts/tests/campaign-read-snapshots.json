@@ -6,6 +6,7 @@
         "kind": "campaign",
         "launch_date": "2026-10-19T13:18:42Z",
         "name": "Browser acceptance 2026-10-19T13:18:42.755Z",
+        "reporting_mode": "identified",
         "revision": null,
         "status": "Completed",
         "total": 1
@@ -15,6 +16,7 @@
         "kind": "campaign",
         "launch_date": "2026-10-19T13:18:43Z",
         "name": "Protocol 9938716a-b0ce-4274-9c09-304f48241903",
+        "reporting_mode": "identified",
         "revision": null,
         "status": "Completed",
         "total": 1
@@ -24,6 +26,7 @@
         "kind": "campaign",
         "launch_date": "2026-10-19T13:18:45Z",
         "name": "Protocol 2a6f3f5c-bc6f-4000-bda7-f2bdc8fc01e9",
+        "reporting_mode": "identified",
         "revision": null,
         "status": "Completed",
         "total": 1
@@ -33,6 +36,7 @@
         "kind": "campaign",
         "launch_date": "2026-10-19T13:48:36Z",
         "name": "Protocol c1833bea-4263-4af7-bfd6-ec1a1fa04793",
+        "reporting_mode": "identified",
         "revision": null,
         "status": "Completed",
         "total": 1

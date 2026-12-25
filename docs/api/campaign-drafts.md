@@ -17,6 +17,7 @@ Draft persistence accepts incomplete configuration and does not authorize mail d
 | `policy` | `Policy or null` | None means page defaults have not been resolved yet. |
 | `launch_local` | `LocalTime or null` | None requests immediate delivery at launch. |
 | `send_by_local` | `LocalTime or null` | Optional end of initial distribution. |
+| `reporting_mode` | `string` | `identified` (default) or `pseudonymous`. Fixed once the draft is launched. |
 
 `selection` contains ordered `groups` plus `template`, `page`, and `smtp`, each as `{ "id": 1 }`. Zero means unselected; negative IDs are invalid. Draft input defaults omitted fields, but responses always contain the complete configuration. `policy` is nullable; when present it contains `track_opens`, nullable `redirect_url`, and optional `learning_page_id`. A null redirect means unresolved defaults. Local time objects contain `local` and `time_zone` strings, which may still be incomplete. Unknown fields are rejected.
 
@@ -139,7 +140,8 @@ Example response:
       "local": "2030-01-01T00:00",
       "time_zone": "UTC"
     },
-    "send_by_local": null
+    "send_by_local": null,
+    "reporting_mode": "identified"
   },
   "step": 3,
   "created": "2026-11-03T12:00:00Z",
@@ -207,7 +209,8 @@ Example response:
           "local": "2030-01-01T00:00",
           "time_zone": "UTC"
         },
-        "send_by_local": null
+        "send_by_local": null,
+        "reporting_mode": "identified"
       },
       "step": 3,
       "created": "2026-11-03T12:00:00Z",
@@ -278,7 +281,8 @@ Example response:
       "local": "2030-01-01T00:00",
       "time_zone": "UTC"
     },
-    "send_by_local": null
+    "send_by_local": null,
+    "reporting_mode": "identified"
   },
   "step": 3,
   "created": "2026-11-03T12:00:00Z",
@@ -386,7 +390,8 @@ Example response:
       "local": "2030-01-01T00:00",
       "time_zone": "UTC"
     },
-    "send_by_local": null
+    "send_by_local": null,
+    "reporting_mode": "identified"
   },
   "step": 3,
   "created": "2026-11-03T12:00:00Z",
@@ -486,6 +491,7 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "reporting_mode": "identified",
   "mailer_enabled": true,
   "conflict_count": 0,
   "conflicts": [],

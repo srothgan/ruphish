@@ -275,6 +275,16 @@
   .account-app .checkbox-label.compact:hover { background: var(--teal-50); }
   .account-app .checkbox-label.compact input { margin-top: 1px; }
   .account-form .checkbox-label { margin: 0; }
+  .account-app .checkbox-label.switch { width: fit-content; }
+  .account-app .checkbox-label.switch input { appearance: none; display: grid; align-items: center; width: 40px; height: 22px; padding: 2px; border: 1px solid var(--muted); border-radius: var(--r-pill); background: var(--paper); cursor: inherit; transition: background .15s ease; }
+  .account-app .checkbox-label.switch input::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s ease; }
+  .account-app .checkbox-label.switch input:checked { border-color: var(--teal-600); background: var(--teal-600); }
+  .account-app .checkbox-label.switch input:checked::before { background: var(--paper); transform: translateX(18px); }
+  @media (prefers-reduced-motion: reduce) { .account-app .checkbox-label.switch input, .account-app .checkbox-label.switch input::before { transition: none; } }
+  @media (forced-colors: active) {
+    .account-app .checkbox-label.switch input::before { background: ButtonText; }
+    .account-app .checkbox-label.switch input:checked::before { background: Highlight; }
+  }
 
   /* Anchored panels open in the top layer; web/anchored-panel.mjs places them. */
   .account-popover, .action-menu-panel, .info-popover, .multi-select-panel { position: fixed; inset: auto; margin: 0; overflow-y: auto; }

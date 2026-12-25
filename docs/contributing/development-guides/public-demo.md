@@ -55,15 +55,13 @@ The shared inventory is:
 | Recipients and groups | 617 reusable identities, four department groups, overlapping new-starter group, empty group, twelve failed-delivery recipients |
 | Content | Four email templates, two landing pages, three learning pages |
 | Delivery configuration | Two sending profiles and three domains illustrating verified, pending, and disabled states |
-| Campaigns | Two completed campaigns, one active campaign with twelve delivery failures, one scheduled campaign, two editable sample drafts |
+| Campaigns | Three completed campaigns, two active campaigns with delivery failures, one scheduled campaign, two editable sample drafts. One completed and one active campaign are pseudonymous |
 | Integrations | Three webhooks and two reporting mailboxes with synthetic success/failure histories |
 | Reporting | Consistent campaign/recipient references, delivery attempts, presence-only events, dashboard totals, analysis, and downloads |
 
 Dates are relative to an anchor fixed for the browser tab. The screenshot recorder anchors dates at recording time, and a local installation at the time it is prepared. [`demo/seed/sqlite.mjs`](../../../demo/seed/sqlite.mjs) writes the dataset into a new SQLite database with the current schema and forces outbound integrations and sample domains off. The recorder and local installations use their own randomly generated passwords. The browser login credentials are never installed as a server password.
 
-Local installations also contain two pseudonymous campaigns, one completed and one in progress with failed deliveries, through `dataset(now, { pseudonymous: true })`. The browser demo and recorder leave them out while the administration interface cannot display their results.
-
-The shared dataset contains four campaigns, six groups, two mailboxes, twelve delivery failures, and 937 delivered messages in the last 30 days. Screenshot regeneration is a separate manual asset-authoring action; existing PNGs are not overwritten by implementation or tests.
+The shared dataset contains six campaigns, six groups, two mailboxes, 16 delivery failures, and 1,097 delivered messages in the last 30 days. Screenshot regeneration is a separate manual asset-authoring action; existing PNGs are not overwritten by implementation or tests.
 
 ### Campaign timing
 

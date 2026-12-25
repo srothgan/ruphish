@@ -28,6 +28,7 @@ impl Repository for Overview {
         // Recent campaigns, newest first, with audience size.
         let rows = sqlx::query(
             "SELECT id,name,status,launch_date,\
+             (SELECT p.reporting_mode FROM ruphish_campaign_policy p WHERE p.campaign_id=c.id) AS reporting_mode,\
              (SELECT count(*) FROM results r WHERE r.campaign_id=c.id) AS total \
              FROM campaigns c  ORDER BY id DESC LIMIT 5",
         )
@@ -47,6 +48,7 @@ impl Repository for Overview {
                     .try_get::<Option<String>, _>("launch_date")
                     .map_err(storage)?
                     .unwrap_or_default(),
+                reporting: crate::reporting::mode(r.try_get("reporting_mode").map_err(storage)?)?,
                 recipients: r.try_get("total").map_err(storage)?,
                 outcomes: aggregate(&mut tx, None, now, Some(r.try_get("id").map_err(storage)?))
                     .await?,

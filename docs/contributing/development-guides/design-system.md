@@ -119,6 +119,7 @@ Give every field a visible label. Use helper text for requirements, examples and
 | Text area | Multiline plain text |
 | Single select | One choice from a defined set |
 | Checkbox | An independent boolean choice |
+| Switch | Turning a single setting on or off, away from lists of selectable items |
 | Searchable multi-select | Several choices from a larger set |
 | Secret field | Sensitive values with appropriate masking and reveal controls |
 

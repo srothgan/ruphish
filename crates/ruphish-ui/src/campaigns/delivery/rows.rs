@@ -3,9 +3,10 @@ use crate::account::pages::copy_text;
 use crate::api::client::Api;
 use crate::campaigns::delivery::history::History;
 use crate::campaigns::delivery::history::tone;
+use crate::campaigns::events::{dialog, read as event_read};
 use crate::campaigns::pages::text;
 use crate::shared::components::{
-    ActionButton, ButtonStyle, Dialog, QueryBoundary, StatusBadge, StatusTone,
+    ActionButton, ButtonStyle, QueryBoundary, StatusBadge, StatusTone,
 };
 use crate::shared::datetime::display::instant;
 use crate::tr;
@@ -42,36 +43,19 @@ fn fetch(
     let Some((request, page)) = request else {
         return;
     };
-    let previous_newest = history.with_untracked(|h| h.events.last_key_value().map(|(id, _)| *id));
-    let cursors = if older {
-        Vec::new()
-    } else {
-        history.with_untracked(|h| {
-            h.events
-                .keys()
-                .rev()
-                .copied()
-                .collect::<Vec<_>>()
-                .chunks(100)
-                .filter_map(|page| page.first().and_then(|id| id.checked_add(1)))
-                .collect::<Vec<_>>()
-        })
-    };
+    let events = event_read::Pages::new(&history.read_untracked(), page.event, older);
     tasks.spawn(async move {
         let read = async {
             let campaign = campaign.get_value();
-            let before = |cursor: Option<i64>| {
-                cursor
-                    .map(|cursor| format!("?before={cursor}"))
-                    .unwrap_or_default()
-            };
             let mut value =
                 json!({"attempts":[],"events":[],"next_attempt":null,"next_event":null});
             if !older || page.attempt.is_some() {
                 let read: ruphish_contracts::campaign::reads::Attempts = api
                     .read(&format!(
                         "/api/campaigns/{campaign}/delivery/{result}/attempts{}",
-                        before(page.attempt)
+                        page.attempt
+                            .map(|cursor| format!("?before={cursor}"))
+                            .unwrap_or_default()
                     ))
                     .await?;
                 if read.result_id != result {
@@ -84,32 +68,10 @@ fn fetch(
             if let Some(participant) = participant
                 && (!older || page.event.is_some())
             {
-                let path = format!("/api/campaigns/{campaign}/participants/{participant}/events");
-                let read = async |cursor: Option<i64>| {
-                    let read: ruphish_contracts::campaign::reads::ParticipantHistory =
-                        api.read(&format!("{path}{}", before(cursor))).await?;
-                    if read.participant != participant {
-                        return Err(api.invalid_read_err());
-                    }
-                    Ok(read)
-                };
-                let newest = read(page.event).await?;
-                let mut events = newest.events;
-                let gap = events
-                    .iter()
-                    .map(|e| e.id)
-                    .min()
-                    .zip(previous_newest)
-                    .is_some_and(|(oldest, previous)| oldest > previous);
-                // Revalidate already loaded pages by their saved IDs. A burst of new
-                // observations cannot turn a refresh into an unbounded history walk.
-                for cursor in cursors {
-                    events.extend(read(Some(cursor)).await?.events);
+                let read = event_read::events(api, &campaign, &participant, events).await?;
+                for key in ["events", "next_event", "refresh_event_gap"] {
+                    value[key] = read[key].clone();
                 }
-                value["events"] =
-                    serde_json::to_value(events).map_err(|_| api.invalid_read_err())?;
-                value["next_event"] = newest.next_event.into();
-                value["refresh_event_gap"] = gap.into();
             }
             Ok(value)
         }
@@ -340,23 +302,12 @@ pub(crate) fn recipient_detail(
 ) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
     let editing = RwSignal::new(false);
-    let editor = RwSignal::new(crate::campaigns::events::edit_state::Editor::default());
-    let locked = Signal::derive(move || editor.with(|s| s.busy || s.pending.is_some()));
     crate::campaigns::queries::RefreshState::register(Signal::derive(move || {
         history.with(History::loading)
     }));
     let tasks = crate::shared::tasks::ViewTasks::default();
-    let can_leave = crate::shared::navigation::confirm_leave_action();
-    let close = Callback::new(move |()| {
-        if locked.get_untracked() {
-            return;
-        }
-        tasks.spawn(async move {
-            if can_leave().await && !locked.get_untracked() {
-                editor.update(crate::campaigns::events::edit_state::Editor::cancel);
-                editing.set(false);
-            }
-        });
+    let load = Callback::new(move |older| {
+        fetch(tasks, api, campaign, result, row, history, older);
     });
     let participant =
         Memo::new(move |_| row.with(|row| row.as_ref().and_then(|row| row.participant.clone())));
@@ -366,7 +317,7 @@ pub(crate) fn recipient_detail(
     Effect::new(move |_| {
         row.track();
         if open.get() && history.with_untracked(|h| h.error.is_none()) {
-            fetch(tasks, api, campaign, result, row, history, false);
+            load.run(false);
         }
     });
     view! {
@@ -398,16 +349,13 @@ pub(crate) fn recipient_detail(
                 has_data=Signal::derive(move || history.with(History::has_loaded))
                 error=Signal::derive(move || history.with(|h| h.error.clone()))
                 noun=trs!(ui.recipient_history)
-                refresh=Callback::new(move |_| fetch(
-                    tasks,
-                    api,
-                    campaign,
-                    result,
-                    row,
-                    history,
-                    history.get_untracked().retry_older,
-                ))
+                refresh=Callback::new(move |()| {
+                    load.run(history.with_untracked(|h| h.retry_older));
+                })
             >
+                <Show when=move || participant.with(Option::is_none)>
+                    <p class="analysis-context">{tr!(ui.pseudonymous_delivery_help)}</p>
+                </Show>
                 <div class="recipient-history-columns">
                     <Show when=move || participant.with(Option::is_some)>
                         <section>
@@ -435,59 +383,32 @@ pub(crate) fn recipient_detail(
                         </span>
                     </section>
                 </div>
-                <Show when=move || editing.get()>
-                    <Dialog
-                        title=trs!(ui.edit_timeline)
-                        class="event-edit-dialog"
-                        busy=locked
-                        on_cancel=close
-                    >
-                        <div class="recipient-history-heading">
-                            <div>
-                                <h2>{tr!(ui.edit_timeline)}</h2>
-                                <p>
-                                    {move || {
-                                        row.with(|row| row.as_ref().map(|row| row.email.clone()))
-                                    }}
-                                </p>
-                            </div>
-                            <ActionButton disabled=locked on_click=move |_| close.run(())>
-                                {tr!(ui.close)}
-                            </ActionButton>
-                        </div>
-                        {move || {
-                            participant
-                                .get()
-                                .map(|participant| crate::campaigns::events::table::table(
+                <Show when=move || {
+                    editing.get()
+                }>
+                    {move || {
+                        participant
+                            .get()
+                            .map(|participant| {
+                                dialog::dialog(
                                     api,
-                                    campaign,
-                                    participant,
-                                    history,
-                                    editor,
-                                ))
-                        }}
-                        <Show when=move || {
-                            history.with(|h| h.next_event.is_some() || h.next_attempt.is_some())
-                        }>
-                            <ActionButton
-                                disabled=Signal::derive(move || {
-                                    locked.get() || editor.with(|s| s.draft.is_some())
-                                        || history.with(History::loading)
-                                })
-                                on_click=move |_| fetch(
-                                    tasks,
-                                    api,
-                                    campaign,
-                                    result,
-                                    row,
-                                    history,
-                                    true,
+                                    dialog::Subject {
+                                        campaign,
+                                        participant,
+                                        label: Signal::derive(move || {
+                                            row.with(|row| {
+                                                row.as_ref()
+                                                    .map(|row| row.email.clone())
+                                                    .unwrap_or_default()
+                                            })
+                                        }),
+                                        history,
+                                        load,
+                                    },
+                                    editing,
                                 )
-                            >
-                                {tr!(ui.load_earlier_history)}
-                            </ActionButton>
-                        </Show>
-                    </Dialog>
+                            })
+                    }}
                 </Show>
                 <Show when=move || {
                     history.with(|h| h.next_attempt.is_some() || h.next_event.is_some())
@@ -495,7 +416,7 @@ pub(crate) fn recipient_detail(
                     <ActionButton
                         kind="button"
                         disabled=Signal::derive(move || history.with(History::loading))
-                        on_click=move |_| fetch(tasks, api, campaign, result, row, history, true)
+                        on_click=move |_| load.run(true)
                     >
                         {tr!(ui.load_earlier_history)}
                     </ActionButton>

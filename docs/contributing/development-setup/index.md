@@ -40,7 +40,7 @@ Trunk builds the interface into `dist/admin/`. `Trunk.toml` requires this exact 
 | Use changed interface code | `trunk build --locked`, then `node demo/local.mjs` |
 | Discard your changes and get sample data with current dates | `node demo/local.mjs --reset` |
 
-This is the normal application, not the demo mode: changes are stored, permissions apply, and campaigns are sent. The data matches the [public demo](../development-guides/public-demo.md), plus two pseudonymous campaigns. The interface does not show their results yet; use the API or the exports.
+This is the normal application, not the demo mode: changes are stored, permissions apply, and campaigns are sent. The data matches the [public demo](../development-guides/public-demo.md) and includes two pseudonymous campaigns.
 
 - **Login:** `dev` with the printed password. The other sample accounts use the same password, for example `Casey Brooks` with the `Viewer` role.
 - **Files:** the SQLite database, configuration, and password are in `data/demo/`, which Git ignores.

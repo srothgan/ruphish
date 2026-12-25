@@ -12,7 +12,7 @@ pub struct Request {
 #[derive(Clone, Default)]
 pub struct Options {
     /// Loaded identities and their display labels.
-    pub rows: Vec<(i64, String)>,
+    pub rows: Vec<(String, String)>,
     /// Current request status.
     pub loading: bool,
     /// Safe error shown beside the retry action.
@@ -56,7 +56,7 @@ impl Options {
     pub fn finish(
         &mut self,
         request: Request,
-        result: Result<(Vec<(i64, String)>, usize), String>,
+        result: Result<(Vec<(String, String)>, usize), String>,
     ) {
         if request.generation != self.generation {
             return;
@@ -100,7 +100,10 @@ mod tests {
         assert!(options.more(false).is_none());
         options.finish(
             initial,
-            Ok((vec![(1, "Alice".into()), (2, "Bob".into())], 4)),
+            Ok((
+                vec![("1".into(), "Alice".into()), ("2".into(), "Bob".into())],
+                4,
+            )),
         );
         let next = options.more(false).unwrap();
         assert_eq!(next.offset, 2);
@@ -111,23 +114,29 @@ mod tests {
         assert_eq!(retry.offset, 2);
         options.finish(
             retry,
-            Ok((vec![(2, "Bob renamed".into()), (3, "Clara".into())], 4)),
+            Ok((
+                vec![
+                    ("2".into(), "Bob renamed".into()),
+                    ("3".into(), "Clara".into()),
+                ],
+                4,
+            )),
         );
         assert_eq!(options.rows.len(), 3);
         assert!(!options.has_more());
         let old = options.search("Alice".into());
         let new = options.search("Clara".into());
-        options.finish(old, Ok((vec![(1, "Alice".into())], 1)));
+        options.finish(old, Ok((vec![("1".into(), "Alice".into())], 1)));
         assert!(options.loading && options.rows.is_empty());
-        options.finish(new, Ok((vec![(3, "Clara".into())], 1)));
-        assert_eq!(options.rows[0].0, 3);
+        options.finish(new, Ok((vec![("3".into(), "Clara".into())], 1)));
+        assert_eq!(options.rows[0].0, "3");
         assert!(!options.loading);
     }
     #[test]
     fn empty_tail_stops_loading_and_names_precede_addresses() {
         let mut options = Options::default();
         let initial = options.search(String::new());
-        options.finish(initial, Ok((vec![(1, "A".into())], 2)));
+        options.finish(initial, Ok((vec![("1".into(), "A".into())], 2)));
         let tail = options.more(false).unwrap();
         options.finish(tail, Ok((vec![], 2)));
         assert!(options.more(false).is_none());

@@ -8,9 +8,9 @@ use leptos::prelude::*;
 #[component]
 pub(crate) fn MultiSelect(
     #[prop(into)] label: Signal<String>,
-    selected: RwSignal<Vec<i64>>,
+    selected: RwSignal<Vec<String>>,
     search: RwSignal<String>,
-    options: Signal<Vec<(i64, String)>>,
+    options: Signal<Vec<(String, String)>>,
     loading: Signal<bool>,
     error: Signal<String>,
     has_more: Signal<bool>,
@@ -100,20 +100,22 @@ pub(crate) fn MultiSelect(
                 >
                     <For
                         each=move || options.get()
-                        key=|row| row.0
+                        key=|row| row.0.clone()
                         children=move |(id, label)| {
+                            let id = StoredValue::new(id);
+                            let chosen = Signal::derive(move || {
+                                id.with_value(|id| selected.with(|ids| ids.contains(id)))
+                            });
                             view! {
                                 <Checkbox
                                     label=label
                                     compact=true
-                                    checked=Signal::derive(move || {
-                                        selected.with(|ids| ids.contains(&id))
-                                    })
+                                    checked=chosen
                                     disabled=Signal::derive(move || {
-                                        !selected.with(|ids| ids.contains(&id))
-                                            && selected.with(Vec::len) >= 200
+                                        !chosen.get() && selected.with(Vec::len) >= 200
                                     })
                                     on_toggle=Callback::new(move |checked| {
+                                        let id = id.get_value();
                                         selected
                                             .update(|ids| {
                                                 if checked {

@@ -102,7 +102,7 @@ export async function prepare(directory, now = Math.floor(Date.now() / 1000)) {
     await initializeDatabase(initial, password);
     const db = new DatabaseSync(next);
     try {
-      seed(db, dataset(now, { pseudonymous: true }), {
+      seed(db, dataset(now), {
         administrator,
         participantOrigin: `http://${settings.phish_server.listen_url}`,
       });

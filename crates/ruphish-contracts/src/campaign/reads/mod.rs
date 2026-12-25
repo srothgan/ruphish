@@ -48,6 +48,8 @@ pub struct DirectoryRow {
     /// Actual schedule; null for drafts.
     #[serde(deserialize_with = "nullable")]
     pub launch_date: Option<String>,
+    /// How results refer to participants.
+    pub reporting_mode: ruphish_domain::reporting::Mode,
 }
 
 /// Saved resource identity, including unavailable references.

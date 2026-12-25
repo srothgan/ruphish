@@ -119,6 +119,7 @@ const path =
     'recipient-direct': '/campaigns/2/results/recipients/20003',
     'recipient-foreign-return':
       '/campaigns/2/results/recipients/20003?return_to=%2Fcampaigns%2F3%2Fresults%3Foffset%3D50',
+    'pseudonymous-results': '/campaigns/5/results',
     'delivery-missing': '/campaigns/2/delivery?recipient=999999',
     'delivery-refresh': '/campaigns/2/delivery',
     'event-editor': '/campaigns/2/delivery?recipient=20003',
@@ -368,6 +369,10 @@ if (scenario === 'recipient-direct' || scenario === 'event-editor') {
   }
 }
 
+if (scenario === 'dashboard') {
+  // The dashboard lists the three newest campaigns; this scenario opens campaign 2.
+  data.campaigns = data.campaigns.filter((c) => c.header.id <= 4);
+}
 if (scenario === 'results-untracked') {
   campaign.header.policy = { ...campaign.header.policy, track_opens: false };
   assert.ok(campaign.results.some((r) => r.events.some((e) => e.kind === 'Email Opened')));
@@ -907,6 +912,7 @@ async function until(condition) {
         scenario.startsWith('detail-') ||
         scenario.startsWith('profile-test-') ||
         scenario === 'history-domain' ||
+        scenario === 'pseudonymous-results' ||
         scenario === 'group-download') &&
       performance.now() > deadline
     ) {
@@ -929,6 +935,18 @@ const settled = () =>
   regions().length > 0 &&
   regions().every((e) => e.dataset.ready === 'true' && e.getAttribute('aria-busy') === 'false');
 const resultsPath = '/campaigns/2/results';
+const localMinute = (time) =>
+  new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Berlin',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+    .format(new Date(time))
+    .replace(' ', 'T');
 
 if (settingsFeedback) {
   assert.equal(demo, false, 'settings feedback regressions need the normal WASM bundle');
@@ -1258,7 +1276,13 @@ if (dashboardTabs) {
   } else {
     assert.deepEqual(
       [...attention().querySelectorAll('a')].map((link) => link.getAttribute('href')),
-      ['/domains', '/campaigns/3/delivery', '/campaigns', '/campaigns/4/delivery'],
+      [
+        '/domains',
+        '/campaigns/3/delivery',
+        '/campaigns/6/delivery',
+        '/campaigns',
+        '/campaigns/4/delivery',
+      ],
     );
     assert.equal(attention().querySelectorAll('.dashboard-attention-list li').length, 2);
   }
@@ -2053,6 +2077,9 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.equal(win.location.pathname, '/campaigns/new');
   set(field('Campaign name'), 'Temporary wizard campaign');
   document.querySelector('section:not([hidden]) input[type="checkbox"]').click();
+  const pseudonymize = () => document.querySelector('input[role="switch"]');
+  assert.equal(pseudonymize().checked, false, 'results name people unless asked otherwise');
+  pseudonymize().click();
   if (!demo) {
     set(field('Campaign name'), 'Before lost response');
     failSave = true;
@@ -2072,6 +2099,7 @@ if (scenario.startsWith('campaign-wizard')) {
     assert.equal(creates.length, 2);
     assert.ok(creates[0].key);
     assert.deepEqual(creates[1], creates[0], 'lost response retries the original key and input');
+    assert.match(JSON.stringify(creates[0].body), /"reporting_mode":"pseudonymous"/);
   }
   const editPath = win.location.pathname;
   assert.match(editPath, /^\/campaigns\/drafts\/[1-9][0-9]*\/edit$/);
@@ -2117,6 +2145,7 @@ if (scenario.startsWith('campaign-wizard')) {
   await until(() => step() === 2 && settled());
   assert.equal(field('Campaign name').value, 'Temporary wizard campaign');
   assert.equal(field('Email template').value, '1');
+  assert.equal(pseudonymize().checked, true, 'the saved draft keeps pseudonymization on');
   await advance(3);
   const launchLabel = demo ? 'Simulate launch' : 'Launch campaign';
   await until(() => button(launchLabel) && !button(launchLabel).disabled);
@@ -2124,6 +2153,7 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.ok(reviewCard);
   assert.equal(reviewCard.querySelectorAll('.card').length, 0);
   assert.ok(reviewCard.contains(document.querySelector('iframe.saved-content-preview')));
+  assert.match(reviewCard.textContent, /Pseudonymize results\s*Enabled/);
   assert.ok(!reviewCard.contains(button(launchLabel)));
   assert.ok(!reviewCard.contains(button('Send test email')));
   assert.ok(reviewCard.querySelector('section[aria-label="Record information"]'));
@@ -2160,7 +2190,7 @@ if (scenario.startsWith('campaign-wizard')) {
   await nextTurn();
   await until(() => !button(launchLabel).disabled);
   button(launchLabel).click();
-  await until(() => win.location.pathname === '/campaigns/3/delivery' && settled());
+  await until(() => win.location.pathname === '/campaigns/6/delivery' && settled());
   if (demo) {
     assert.match(document.querySelector('.demo-toast').textContent, /showing a sample campaign/);
     assert.deepEqual(Object.keys(win.sessionStorage).sort(), [
@@ -2171,7 +2201,7 @@ if (scenario.startsWith('campaign-wizard')) {
   }
   win.history.pushState(null, '', editPath);
   win.dispatchEvent(new win.PopStateEvent('popstate'));
-  await until(() => win.location.pathname === '/campaigns/3/delivery' && settled());
+  await until(() => win.location.pathname === '/campaigns/6/delivery' && settled());
   link('/campaigns');
   await until(() => win.location.pathname === '/campaigns' && settled());
   link('/campaigns/new');
@@ -3118,6 +3148,57 @@ if (scenario === 'delivery-refresh') {
   process.exit(0);
 }
 
+if (scenario === 'pseudonymous-results') {
+  const hidden = data.campaigns.find((c) => c.header.id === 5);
+  const shown = () => document.body.textContent;
+  const assertNobodyNamed = () => {
+    for (const { email, first_name, last_name } of hidden.results) {
+      assert.equal(shown().includes(email), false, email);
+      assert.equal(shown().includes(`${first_name} ${last_name}`), false, last_name);
+    }
+  };
+  await until(() => settled() && document.querySelector('.recipient-outcome a'));
+  assert.ok(shown().includes('Pseudonymisiert'));
+  assertNobodyNamed();
+  const link = document.querySelector('.recipient-outcome a');
+  const person = hidden.results.find(({ participant }) =>
+    link
+      .getAttribute('href')
+      .startsWith(`/campaigns/5/results/recipients/${participant.reference}?`),
+  );
+  assert.ok(link.closest('tr').textContent.includes(person.participant.label));
+  link.click();
+  const button = (name) =>
+    [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === name);
+  await until(() => settled() && button('Ereignisse bearbeiten'));
+  assert.ok(document.querySelector('h1').textContent.includes(person.participant.label));
+  assertNobodyNamed();
+
+  const before = person.events.length;
+  const observations = () => document.querySelectorAll('.recipient-observation').length;
+  const observed = observations();
+  button('Ereignisse bearbeiten').click();
+  await until(() => document.querySelector('.event-review > button'));
+  document.querySelector('.event-review > button').click();
+  await until(() => document.querySelector('form.event-correction'));
+  const form = document.querySelector('form.event-correction');
+  // A completed campaign accepts only times before it ended.
+  const occurrence = form.querySelector('input');
+  occurrence.value = localMinute(person.events.at(-1).time);
+  occurrence.dispatchEvent(new win.Event('input', { bubbles: true }));
+  const kind = form.querySelector('select');
+  kind.value = 'email_reported';
+  kind.dispatchEvent(new win.Event('change', { bubbles: true }));
+  form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+  await until(() => !document.querySelector('form.event-correction'));
+  assert.equal(changes.length, 1);
+  assert.equal(person.events.length, before + 1);
+  assert.equal(person.events.at(-1).source, 'operator');
+  await until(() => settled() && observations() === observed + 1);
+  assertNobodyNamed();
+  process.exit(0);
+}
+
 if (scenario.startsWith('event-editor')) {
   await until(
     () => settled() && document.querySelector('.recipient-history .delivery-timeline li'),
@@ -3159,18 +3240,6 @@ if (scenario.startsWith('event-editor')) {
   await until(() => !document.querySelector('form.event-correction'));
   assert.equal(review.hidden, false);
   assert.equal(changes.length, 0, 'cancel never saves');
-  const localMinute = (time) =>
-    new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'Europe/Berlin',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    })
-      .format(new Date(time))
-      .replace(' ', 'T');
   form = await openAdd();
   const occurrence = form.querySelector('input');
   assert.equal(

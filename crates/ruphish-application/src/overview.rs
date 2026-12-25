@@ -93,6 +93,8 @@ pub struct RecentCampaign {
     pub name: String,
     /// Lifecycle state.
     pub status: ruphish_domain::campaign::CampaignStatus,
+    /// How results refer to participants.
+    pub reporting: ruphish_domain::reporting::Mode,
     /// Scheduled launch as stored (ISO-8601), or empty when unset.
     pub launch: String,
     /// Audience size.

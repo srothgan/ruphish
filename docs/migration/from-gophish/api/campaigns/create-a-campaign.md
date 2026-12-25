@@ -28,6 +28,7 @@ Use a Bearer API key. The [common changes](../common-contract-changes.md) explai
 | `launch_local`, `send_by_local` | Absent. | Optional local/timezone objects. Each is mutually exclusive with its absolute timestamp counterpart. |
 | `policy` | Capture/redirect behavior largely derived from selected content. | Optional object: boolean `track_opens`, nullable string `redirect_url`, optional integer `learning_page_id`. |
 | `learning_revision` | Absent. | Optional string for reviewed learning content. See the current reference when using a learning page. |
+| `reporting_mode` | Absent. | Optional `identified` (default) or `pseudonymous`. |
 | Unknown/duplicate/mis-cased fields | Go JSON decoder accepts unknown fields and case-insensitive matches. | Campaign command rejects unknown, duplicate, and incorrectly cased fields. Build a write object; do not echo a read response. |
 | `Idempotency-Key` | No operation identity for retry. | Optional nonempty header, up to 128 bytes. Reuse only for the same command; a different command under the key conflicts. |
 | Schedule/completion dates | RFC 3339 strings; unset values can be Go zero time. | Nullable RFC 3339 strings. Use null for no deadline or completion. |

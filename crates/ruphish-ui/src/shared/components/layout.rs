@@ -1,4 +1,4 @@
-use super::{ActionButton, ActionLink, ButtonStyle, Card};
+use super::{ActionButton, ActionLink, ButtonStyle, Card, StatusBadge, StatusTone};
 use crate::api::error::ApiError;
 use crate::tr;
 use crate::trs;
@@ -14,6 +14,9 @@ pub(crate) fn PageHeader(
     #[prop(into)] title: Signal<String>,
     #[prop(into, optional)] subtitle: Signal<String>,
     #[prop(into, optional)] badge: Signal<String>,
+    /// Lasting property of the record, beside its changing state.
+    #[prop(into, optional)]
+    mark: Signal<String>,
     #[prop(default = false)] status: bool,
     #[prop(optional)] children: Option<Children>,
 ) -> impl IntoView {
@@ -24,6 +27,9 @@ pub(crate) fn PageHeader(
                     <h1>{move || title.get()}</h1>
                     <Show when=move || !badge.get().is_empty()>
                         <span class="campaign-lifecycle">{move || badge.get()}</span>
+                    </Show>
+                    <Show when=move || !mark.get().is_empty()>
+                        <StatusBadge tone=StatusTone::Neutral>{move || mark.get()}</StatusBadge>
                     </Show>
                 </div>
                 <Show when=move || !subtitle.get().is_empty()>

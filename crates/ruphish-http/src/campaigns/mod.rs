@@ -277,8 +277,7 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
             learning_page_id: p.learning_page_id,
         },
         idempotency,
-        // Pseudonymous creation stays unavailable until every reporting surface enforces it.
-        reporting: ruphish_application::reporting::Mode::Identified,
+        reporting: input.reporting_mode,
     };
     for (local, target, field) in [
         (input.launch_local, &mut result.launch, "launch_local.local"),
@@ -413,6 +412,7 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
             send_by_date: input.send_by,
             selection,
             policy,
+            reporting_mode: input.reporting,
             mailer_enabled: context.mailer_enabled(),
             conflict_count,
             conflicts,
@@ -850,6 +850,7 @@ async fn duplicate(context: Context, Path(id): Path<i64>) -> Result<Response, Re
             url: campaign.url,
             selection,
             policy: campaign.policy.as_ref().map(read_policy),
+            reporting_mode: campaign.audience.mode(),
         },
         None,
     )
