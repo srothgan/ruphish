@@ -14,6 +14,9 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      # Cargo.toml patches SQLx 0.9.0 with fixes that a newer version silently drops. Remove with #62.
+      - dependency-name: "sqlx*"
     groups:
       rust-minor-patch:
         update-types:
