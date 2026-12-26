@@ -10,6 +10,8 @@ const BASELINE: &str = include_str!("../../../../migrations/postgres/1_baseline.
 const REPORTING_PARTICIPANTS: &str =
     include_str!("../../../../migrations/postgres/2_reporting_participants.sql");
 const ADD_VIEWER_ROLE: &str = include_str!("../../../../migrations/postgres/3_add_viewer_role.sql");
+const STABLE_CHECK_CONSTRAINTS: &str =
+    include_str!("../../../../migrations/postgres/4_stable_check_constraints.sql");
 
 fn migrator() -> Migrator {
     Migrator {
@@ -33,6 +35,13 @@ fn migrator() -> Migrator {
                 Cow::Borrowed("add viewer role"),
                 MigrationType::Simple,
                 ADD_VIEWER_ROLE.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                4,
+                Cow::Borrowed("stable check constraints"),
+                MigrationType::Simple,
+                STABLE_CHECK_CONSTRAINTS.into_sql_str(),
                 false,
             ),
         ]),
