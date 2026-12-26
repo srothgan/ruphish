@@ -229,13 +229,9 @@ fn locked_dependencies_retain_the_vendored_recovery_and_template_fixes() {
     .expect("valid workspace TOML");
     // The lockfile records the resolved source without loading unrelated targets or fuzz crates.
     let packages = lock["package"].as_array().expect("locked packages");
-    for (name, directory, patch_sources) in [
-        (
-            "sqlx-core",
-            "vendor/sqlx-core",
-            &["crates-io", "https://github.com/transact-rs/sqlx"][..],
-        ),
-        ("gtmpl-ng", "vendor/gtmpl-ng", &["crates-io"][..]),
+    for (name, directory) in [
+        ("sqlx-core", "vendor/sqlx-core"),
+        ("gtmpl-ng", "vendor/gtmpl-ng"),
     ] {
         let resolved: Vec<_> = packages
             .iter()
@@ -260,15 +256,13 @@ fn locked_dependencies_retain_the_vendored_recovery_and_template_fixes() {
             resolved[0]["version"], manifest["package"]["version"],
             "{name} locked version must match the reviewed vendored source"
         );
-        for source in patch_sources {
-            let path = workspace["patch"][source][name]["path"]
-                .as_str()
-                .expect("source must retain its path patch");
-            assert_eq!(
-                root.join(path).canonicalize().expect("patch path exists"),
-                vendor,
-                "{name} must use the reviewed vendored source until its replacement issue is resolved"
-            );
-        }
+        let path = workspace["patch"]["crates-io"][name]["path"]
+            .as_str()
+            .expect("crate must retain its path patch");
+        assert_eq!(
+            root.join(path).canonicalize().expect("patch path exists"),
+            vendor,
+            "{name} must use the reviewed vendored source until its replacement issue is resolved"
+        );
     }
 }

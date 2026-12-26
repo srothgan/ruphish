@@ -1,7 +1,7 @@
 # Local asset authoring only; this is not a product distribution image.
-FROM node:26.8.1-bookworm-slim AS node
+FROM node:26.15.1-bookworm-slim AS node
 
-FROM rust:1.99.1-bookworm AS build
+FROM rust:1.100.1-bookworm AS build
 COPY --from=node /usr/local/ /usr/local/
 ARG BUILD_JOBS=2
 ENV CARGO_BUILD_JOBS=${BUILD_JOBS} TOKIO_WORKER_THREADS=2 RAYON_NUM_THREADS=2 NO_COLOR=true

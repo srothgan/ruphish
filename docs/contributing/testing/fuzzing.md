@@ -26,7 +26,7 @@ Routing doubles record the actual arguments dispatched by Axum; they do not esta
 The harness library has ordinary tests for curated cases and assertion behavior. Run these from the repository root using the product toolchain:
 
 ```sh
-cargo +1.99.1 test -p ruphish-fuzz --lib --locked
+cargo +1.100.1 test -p ruphish-fuzz --lib --locked
 ```
 
 This checks the harness and its deterministic cases; it does not perform coverage-guided exploration or enable a sanitizer. Existing product regressions remain the place for persisted effects, recovery, and protocol guarantees outside these boundaries.
@@ -36,10 +36,10 @@ This checks the harness and its deterministic cases; it does not perform coverag
 Linux CI uses the nightly selected by [fuzz/rust-toolchain.toml](../../../fuzz/rust-toolchain.toml) and cargo-fuzz **0.13.2**. The normal product toolchain is unchanged. Install a C/C++ compiler and linker, then run:
 
 ```sh
-cargo +1.99.1 install cargo-fuzz --version 0.13.2 --locked --profile dev
+cargo +1.100.1 install cargo-fuzz --version 0.13.2 --locked --profile dev
 cd fuzz
 rustup show
-cargo +1.99.1 fetch --locked
+cargo +1.100.1 fetch --locked
 cargo fuzz list
 ```
 

@@ -75,7 +75,7 @@ pub(super) async fn exercise(
     mut input: campaign::Create,
     now: i64,
 ) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let policy = Policy::new(&["127.0.0.1".into()]).unwrap();
     let opened = database::open(config, policy).await.unwrap();
     let db = &opened;

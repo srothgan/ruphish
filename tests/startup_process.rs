@@ -391,7 +391,7 @@ impl std::ops::Deref for Workspace {
 }
 
 fn workspace_without_assets() -> Workspace {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let directory = tempfile::Builder::new()
         .prefix("ruphish process é ")
         .tempdir()
@@ -466,7 +466,7 @@ fn write_config(directory: &Path, config: &Value) {
     .unwrap();
 }
 fn client() -> reqwest::blocking::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::blocking::Client::builder()
         .no_proxy()
         .build()
@@ -1274,6 +1274,30 @@ fn preflight_failures_never_publish_readiness_or_create_a_database_and_release_r
     }
 }
 
+fn negotiated_key_exchange(address: &str, certificate: &Path) -> rustls::NamedGroup {
+    use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from_pem_file(certificate).unwrap())
+        .unwrap();
+    let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let socket: std::net::SocketAddr = address.parse().unwrap();
+    let mut connection =
+        rustls::ClientConnection::new(std::sync::Arc::new(config), ServerName::from(socket.ip()))
+            .unwrap();
+    let mut stream = std::net::TcpStream::connect(socket).unwrap();
+    while connection.is_handshaking() {
+        connection.complete_io(&mut stream).unwrap();
+    }
+    connection.negotiated_key_exchange_group().unwrap().name()
+}
+
 #[test]
 fn generated_tls_is_trusted_with_its_certificate_and_preserved_across_restart() {
     let directory = workspace();
@@ -1295,6 +1319,11 @@ fn generated_tls_is_trusted_with_its_certificate_and_preserved_across_restart() 
         let url = format!("https://{}/", ready[name].as_str().unwrap());
         assert!(client().get(&url).send().is_err());
         assert_eq!(trusted.get(url).send().unwrap().status().as_u16(), status);
+        assert_eq!(
+            negotiated_key_exchange(ready[name].as_str().unwrap(), &directory.path().join(file)),
+            rustls::NamedGroup::X25519MLKEM768,
+            "{name} protects current clients with post-quantum key exchange"
+        );
     }
     process.stop();
     let key = std::fs::read(directory.path().join("admin.key")).unwrap();

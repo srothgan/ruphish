@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '26.8.1'
+          node-version: '26.15.1'
           package-manager-cache: false
       - name: Require the selected demo build to succeed
         env:

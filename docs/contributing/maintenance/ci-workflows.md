@@ -82,11 +82,11 @@ Dependabot alerts stay enabled in the GitHub repository settings and complement 
 
 Release still requires root/browser npm audits and Cargo advisory checks before optimized builds. Advisory checks detect known reported dependency vulnerabilities; they do not prove that all code is secure, and a new advisory requires a new check run to be detected.
 
-CI shell commands use Node 26.8.1, including result and gate jobs. Workflow lint installs Go 1.26.10 explicitly and sets `GOTOOLCHAIN=local`, so a tool requiring a newer compiler fails instead of downloading a different Go release. Release jobs install Skopeo package `1.13.3+ds1-2ubuntu0.24.04.3` explicitly. Update these pins deliberately when upgrading tools.
+CI shell commands use Node 26.15.1, including result and gate jobs. Workflow lint installs Go 1.26.10 explicitly and sets `GOTOOLCHAIN=local`, so a tool requiring a newer compiler fails instead of downloading a different Go release. Release jobs install Skopeo package `1.13.3+ds1-2ubuntu0.24.04.3` explicitly. Update these pins deliberately when upgrading tools.
 
 Rust and its components are pinned in `rust-toolchain.toml`; Trunk, WASM tooling, the formatter, cargo-deny, actionlint, and the deployment CLI also have explicit versions. External GitHub Actions use commit SHAs and database images use digests. Hosted runner images and their system utilities still receive GitHub updates; these tool pins do not freeze the entire operating system.
 
-Run these commands from the repository root with Node 26.8.1 and Go 1.26.10 installed:
+Run these commands from the repository root with Node 26.15.1 and Go 1.26.10 installed:
 
 ```sh
 node --test .github/scripts/*.test.mjs demo/tests/vercel-output.test.mjs tests/acceptance/init.test.mjs

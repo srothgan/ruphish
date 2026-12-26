@@ -50,15 +50,19 @@ impl Network {
         status: u16,
         handler: impl Fn(&str, &str) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let address = listener.local_addr().unwrap();
         let certificate = material.cert.pem();
         let key = rustls::pki_types::PrivatePkcs8KeyDer::from(material.signing_key.serialize_der());
         let config = Arc::new(
-            rustls::ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(vec![material.cert.der().clone()], key.into())
-                .unwrap(),
+            rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![material.cert.der().clone()], key.into())
+            .unwrap(),
         );
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();

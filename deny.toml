@@ -52,6 +52,11 @@ allow = ["BSD-3-Clause"]
 crate = "subtle"
 allow = ["BSD-3-Clause"]
 
+# TLS cryptography; reviewed the bundled AWS-LC LICENSE.
+[[licenses.exceptions]]
+crate = "aws-lc-sys"
+allow = ["BSD-3-Clause"]
+
 # Reqwest platform verifier trust data; reviewed bundled LICENSE.
 # Sharing this data requires retaining the agreement; no copyleft on code/results.
 [[licenses.exceptions]]
@@ -67,9 +72,6 @@ allow-wildcard-paths = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Temporary sqlx-sqlite pin for RUSTSEC-2026-0459; require an exact revision.
-allow-git = ["https://github.com/transact-rs/sqlx"]
-required-git-spec = "rev"
 
 # Resource parser and MIME/TLS dependencies with reviewed licenses.
 # Unmodified MPL parser dependencies retain their upstream notices and source links.

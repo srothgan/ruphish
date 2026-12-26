@@ -14,6 +14,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Export pseudonymous campaigns to CSV and Excel by participant, without names, addresses, positions, or client categories, in preparation for pseudonymous campaigns (#136) (by [@srothgan](https://github.com/srothgan)).
 - Create pseudonymous campaigns, whose results, exports, and webhooks show participants by pseudonym instead of name and address; they are marked in the campaign list, dashboard, and campaign pages (#137) (by [@srothgan](https://github.com/srothgan)).
 - Download a saved recipient group as CSV from its page, including with read-only access (#113) (by [@pankaj-basnet](https://github.com/pankaj-basnet) in #169).
+- Protect HTTPS, mail, mailbox, webhook, and database connections with post-quantum key exchange when the other side supports it (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 
