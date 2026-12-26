@@ -14,6 +14,9 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      # A newer SQLx silently drops the vendored pool fix. Update it by hand, or remove this with #62.
+      - dependency-name: "sqlx*"
     groups:
       rust-minor-patch:
         update-types:

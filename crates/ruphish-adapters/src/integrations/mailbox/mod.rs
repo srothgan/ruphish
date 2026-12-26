@@ -34,7 +34,7 @@ impl rustls::client::danger::ServerCertVerifier for UnverifiedServer {
             message,
             cert,
             signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms,
         )
     }
     fn verify_tls13_signature(
@@ -47,11 +47,11 @@ impl rustls::client::danger::ServerCertVerifier for UnverifiedServer {
             message,
             cert,
             signature,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &rustls::crypto::aws_lc_rs::default_provider().signature_verification_algorithms,
         )
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -108,9 +108,13 @@ pub(crate) async fn connect_checked(
             .add(certificate)
             .map_err(|_| "mailbox_invalid_trust_store")?;
     }
-    let mut config = tokio_rustls::rustls::ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let mut config = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|_| "mailbox_tls_failed")?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     if c.ignore_cert_errors {
         config
             .dangerous()

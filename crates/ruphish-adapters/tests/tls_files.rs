@@ -18,7 +18,7 @@ fn generated_certificate_verifies_its_host_and_expires_within_a_year() {
     roots.add(certificate.clone()).unwrap();
     let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()
     .unwrap();

@@ -826,13 +826,17 @@ fn smtp_starttls_verifies_certificates_before_authentication_and_reports_rejecti
     )
     .unwrap();
     let tls = std::sync::Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from_pem_slice(&material.certificate).unwrap()],
-                PrivateKeyDer::from_pem_slice(&material.key).unwrap(),
-            )
-            .unwrap(),
+        rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from_pem_slice(&material.certificate).unwrap()],
+            PrivateKeyDer::from_pem_slice(&material.key).unwrap(),
+        )
+        .unwrap(),
     );
     let mut process = Process::start(directory.path(), "admin");
     let base = ready(&mut process);

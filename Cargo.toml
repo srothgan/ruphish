@@ -23,7 +23,7 @@ default-members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 license = "MIT"
 publish = false
 
@@ -56,13 +56,4 @@ gtmpl-ng = { path = "vendor/gtmpl-ng" }
 # WARNING: Temporary vendored SQLx fix from an unmerged upstream PR.
 # Keep this patch until a published SQLx release contains the pool fix.
 # Replacement requirements are tracked in #62 and vendor/sqlx-core/README.ruphish.md.
-sqlx-core = { path = "vendor/sqlx-core" }
-# Git pin: released sqlx-sqlite 0.9.0 excludes patched SQLite (RUSTSEC-2026-0459);
-# upstream PR #4502 permits it but is not yet released.
-# TODO: Return to a compatible crates.io release containing #4502, then remove
-# this pin, the Git-source patch below and the SQLx Git allowance in deny.toml.
-sqlx-sqlite = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c6c7f1ed1d39bb31678e3b726878c" }
-
-# The Git driver's workspace dependency must share our existing pool fix.
-[patch."https://github.com/transact-rs/sqlx"]
 sqlx-core = { path = "vendor/sqlx-core" }
