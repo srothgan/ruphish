@@ -54,14 +54,14 @@ test('dependency job enforces policy without coupling validation to new advisori
   assert.doesNotMatch(workflow, /cargo deny check[^\n]*advisories/);
 });
 
-test('scheduled advisories fail independently while release still requires them', () => {
+test('scheduled advisories report independently while release still requires them', () => {
   const advisories = readFileSync(
     new URL('../workflows/advisories.yml', import.meta.url),
     'utf8',
   ).replaceAll('\r\n', '\n');
   assert.match(advisories, /^ {2}schedule:\n {4}- cron:/m);
   assert.match(advisories, /^ {2}workflow_dispatch:/m);
-  assert.match(advisories, /run: cargo deny check advisories\n/);
+  assert.match(advisories, /run: node \.github\/scripts\/advisories\.mjs\n/);
   assert.doesNotMatch(advisories, /continue-on-error|\|\|\s*true/);
   assert.doesNotMatch(advisories, /uses: \.\/\.github\/workflows\/validation\.yml/);
 
