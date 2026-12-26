@@ -16,6 +16,10 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Download a saved recipient group as CSV from its page, including with read-only access (#113) (by [@pankaj-basnet](https://github.com/pankaj-basnet) in #169).
 - Protect HTTPS, mail, mailbox, webhook, and database connections with post-quantum key exchange when the other side supports it (by [@srothgan](https://github.com/srothgan)).
 
+### Fixes
+
+- Start normally on a PostgreSQL database restored with `pg_dump` and `pg_restore`, instead of rejecting its schema as unsupported (#163) (by [@srothgan](https://github.com/srothgan)).
+
 ### Dependencies
 
 - Update vulnerable Rust and JavaScript dependencies (by [@srothgan](https://github.com/srothgan) in #149).

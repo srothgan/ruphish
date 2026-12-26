@@ -125,6 +125,13 @@ Use a separate configuration whose database and writable paths point into that r
 
 Restore to a new database using the provider's tooling. Create or restore the required service account permissions, then point a separate Ruphish configuration at that database. Do not overwrite the live database as a way to test a backup.
 
+For PostgreSQL, the service role must own the restored `ruphish` schema and its tables. For example, restore a `pg_dump -Fc` backup into a new, empty database as an administrator, replacing the names with your own:
+
+```sh
+createdb -O ruphish ruphish_restore
+pg_restore --no-owner --role=ruphish -d ruphish_restore ruphish.dump
+```
+
 ## Verify a restore
 
 In a controlled environment with real outbound integrations blocked, check:

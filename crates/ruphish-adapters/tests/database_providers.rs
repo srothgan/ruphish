@@ -3784,6 +3784,10 @@ async fn postgres_schema_drift_is_rejected_and_restoration_recovers() {
             "ALTER TABLE roles ADD CONSTRAINT roles_slug_key UNIQUE(slug)",
         ),
         (
+            "ALTER TABLE ruphish_profile_tests DROP CONSTRAINT ruphish_profile_tests_kind_check, ADD CONSTRAINT ruphish_profile_tests_kind_check CHECK (kind::text IN ('connection', 'email', 'other'))",
+            "ALTER TABLE ruphish_profile_tests DROP CONSTRAINT ruphish_profile_tests_kind_check, ADD CONSTRAINT ruphish_profile_tests_kind_check CHECK (kind::text IN ('connection', 'email'))",
+        ),
+        (
             "UPDATE _sqlx_migrations SET success=FALSE",
             "UPDATE _sqlx_migrations SET success=TRUE",
         ),
@@ -3815,6 +3819,61 @@ async fn postgres_schema_drift_is_rejected_and_restoration_recovers() {
     inspect.close().await.unwrap();
     postgres_cleanup(&mut admin, &config).await;
 }
+
+/// Recreates every check constraint from its printed definition, as a dump and restore does.
+/// Returns the definitions printed before and after.
+async fn restore_check_constraints(
+    c: &mut sqlx::PgConnection,
+) -> [Vec<(String, String, String)>; 2] {
+    const CHECKS: &str = "SELECT conrelid::regclass::text, conname::text, pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='ruphish'::regnamespace AND contype='c' ORDER BY 1, 2";
+    let before: Vec<(String, String, String)> =
+        sqlx::query_as(CHECKS).fetch_all(&mut *c).await.unwrap();
+    for (table, name, definition) in &before {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE {table} DROP CONSTRAINT {name}, ADD CONSTRAINT {name} {definition}"
+        )))
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    }
+    let after = sqlx::query_as(CHECKS).fetch_all(c).await.unwrap();
+    [before, after]
+}
+
+#[tokio::test]
+#[ignore = "Requires canonical PostgreSQL fixture and RUPHISH_POSTGRES_TEST_PORT"]
+async fn postgres_restored_databases_upgrade_and_reopen() {
+    let (mut admin, config) = postgres_fixture().await;
+    let mut inspect = postgres_inspect(&config).await;
+    sqlx::raw_sql("CREATE SCHEMA ruphish")
+        .execute(&mut inspect)
+        .await
+        .unwrap();
+    released_baseline(
+        &mut inspect,
+        include_str!("../migrations/postgres/1_baseline.sql"),
+    )
+    .await;
+    let [released, restored] = restore_check_constraints(&mut inspect).await;
+    assert_ne!(
+        released, restored,
+        "the 0.1.0 constraints change on restore"
+    );
+
+    let open = || database::open(Config::Postgres(config.clone()), Policy::default());
+    open().await.unwrap().close().await;
+    let [migrated, restored] = restore_check_constraints(&mut inspect).await;
+    assert!(!migrated.is_empty());
+    assert_eq!(
+        migrated, restored,
+        "a constraint changes on restore; compare VARCHAR columns as column::text"
+    );
+    open().await.unwrap().close().await;
+
+    inspect.close().await.unwrap();
+    postgres_cleanup(&mut admin, &config).await;
+}
+
 #[tokio::test]
 #[ignore = "Requires canonical PostgreSQL fixture and RUPHISH_POSTGRES_TEST_PORT"]
 async fn postgres_failed_ddl_rolls_back_and_startup_releases_migration_lock() {
