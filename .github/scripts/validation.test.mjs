@@ -47,6 +47,27 @@ function check(value) {
   runInNewContext(gate, { process: { env: { RESULTS: JSON.stringify(value) } } });
 }
 
+test('macOS is optional for pull requests and main, and required in full runs', () => {
+  const { macos, gate: required } = parse(
+    readFileSync(new URL('../workflows/pr.yml', import.meta.url), 'utf8'),
+    { merge: true },
+  ).jobs;
+  assert.equal(macos.with.optional, true);
+  assert.ok(!required.needs.includes('macos'));
+  const { matrix } = workflowJobs.platforms.strategy;
+  assert.equal(workflowJobs.platforms.with.optional, undefined);
+  for (const [full, expected] of [
+    [false, ['windows-2025']],
+    [true, ['windows-2025', 'macos-15']],
+  ]) {
+    const runners = runInNewContext(matrix.runner.slice(3, -2), {
+      inputs: { full },
+      fromJSON: (value) => value,
+    });
+    assert.deepEqual(JSON.parse(runners), expected, `full: ${full}`);
+  }
+});
+
 test('dependency job enforces policy without coupling validation to new advisories', () => {
   const job = workflow.match(/^ {2}dependencies:\n([\s\S]*?)(?=^ {2}\w+:)/m)[1];
   assert.doesNotMatch(job, /^ {4}(?:if|needs):/m);

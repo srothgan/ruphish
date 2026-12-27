@@ -15,28 +15,6 @@ use ruphish_contracts::campaign::reads;
 use ruphish_contracts::errors::ErrorCode;
 use ruphish_contracts::reporting::Filter;
 fn filter(f: &Filter) -> Result<app::Filter, Rejection> {
-    let recipients = if f.recipients.is_empty() {
-        Vec::new()
-    } else {
-        if f.recipients.len() > 4200 {
-            return Err(failure(
-                StatusCode::BAD_REQUEST,
-                ErrorCode::AnalysisFilterInvalid,
-                "analysis_invalid_filter",
-            ));
-        }
-        f.recipients
-            .split(',')
-            .map(str::parse::<i64>)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| {
-                failure(
-                    StatusCode::BAD_REQUEST,
-                    ErrorCode::AnalysisFilterInvalid,
-                    "analysis_invalid_filter",
-                )
-            })?
-    };
     let invalid = || {
         failure(
             StatusCode::BAD_REQUEST,
@@ -76,8 +54,6 @@ fn filter(f: &Filter) -> Result<app::Filter, Rejection> {
         Some(app::Source::from_stored(&f.source).ok_or_else(invalid)?)
     };
     Ok(app::Filter {
-        recipient: f.recipient,
-        recipients,
         participant,
         participants,
         from: f.from,
@@ -117,107 +93,63 @@ async fn read(
         .await
         .map_err(error)?;
     let value = reads::Results {
-        rows: rows(a.rows),
-        summary: reads::ResultSummary {
-            track_opens: a.track_opens,
-            first_observed: a.first_observed.into(),
-            last_observed: a.last_observed.into(),
-            id: a.id,
-            name: a.name,
-            status: a.status,
-            as_of: a.as_of,
-            audience: a.audience,
-            unique: a.unique.into(),
-            progression: a.progression.into(),
-            totals: a.totals.into(),
-            recipient_total: a.recipient_total,
-            event_total: a.event_total,
-            bucket_seconds: a.bucket_seconds,
-            participant_buckets: a
-                .participant_buckets
-                .into_iter()
-                .map(|b| reads::Bucket {
-                    time: b.time,
-                    counts: b.counts.into(),
-                })
-                .collect(),
-            buckets: a
-                .buckets
-                .into_iter()
-                .map(|b| reads::Bucket {
-                    time: b.time,
-                    counts: b.counts.into(),
-                })
-                .collect(),
-        },
+        track_opens: a.track_opens,
+        first_observed: a.first_observed.into(),
+        last_observed: a.last_observed.into(),
+        id: a.id,
+        name: a.name,
+        reporting_mode: a.mode,
+        status: a.status,
+        as_of: a.as_of,
+        audience: a.audience,
+        unique: a.unique.into(),
+        progression: a.progression.into(),
+        totals: a.totals.into(),
+        recipient_total: a.recipient_total,
+        event_total: a.event_total,
+        bucket_seconds: a.bucket_seconds,
+        participant_buckets: a
+            .participant_buckets
+            .into_iter()
+            .map(|b| reads::Bucket {
+                time: b.time,
+                counts: b.counts.into(),
+            })
+            .collect(),
+        buckets: a
+            .buckets
+            .into_iter()
+            .map(|b| reads::Bucket {
+                time: b.time,
+                counts: b.counts.into(),
+            })
+            .collect(),
+        participants: a
+            .participants
+            .into_iter()
+            .map(|r| reads::ResultParticipant {
+                participant: r.participant,
+                delivery: r.delivery,
+                counts: r.counts.into(),
+            })
+            .collect(),
+        events: a
+            .events
+            .into_iter()
+            .map(|e| reads::ResultEvent {
+                client: e.client,
+                edited: e.edited,
+                id: e.id,
+                participant: e.participant,
+                time: e.time,
+                kind: e.kind,
+                source: e.source,
+                password_present: e.password_present,
+                username_present: e.username_present,
+            })
+            .collect(),
     };
     response(StatusCode::OK, &value, None)
-}
-/// Result pages in the contract of the campaign's reporting mode.
-/// The one wire form of a pseudonym, shared by every pseudonymous response.
-pub(crate) fn pseudonym(p: &app::Pseudonym) -> reads::Pseudonym {
-    reads::Pseudonym {
-        label: p.label(),
-        reference: p.reference.as_str().to_owned(),
-        number: p.number,
-    }
-}
-fn rows(rows: app::Rows) -> reads::ResultRows {
-    match rows {
-        app::Rows::Identified { recipients, events } => reads::ResultRows::Identified {
-            recipients: recipients
-                .into_iter()
-                .map(|r| reads::ResultRecipient {
-                    id: r.subject.id,
-                    email: r.subject.email,
-                    name: r.subject.name,
-                    delivery: r.delivery,
-                    counts: r.counts.into(),
-                })
-                .collect(),
-            events: events
-                .into_iter()
-                .map(|e| reads::ResultEvent {
-                    client: e.subject.client,
-                    edited: e.edited,
-                    id: e.id,
-                    recipient_id: e.subject.recipient_id,
-                    email: e.subject.email,
-                    time: e.time,
-                    kind: e.kind,
-                    source: e.source,
-                    password_present: e.password_present,
-                    username_present: e.username_present,
-                })
-                .collect(),
-        },
-        app::Rows::Pseudonymous {
-            participants,
-            events,
-        } => reads::ResultRows::Pseudonymous {
-            participants: participants
-                .into_iter()
-                .map(|r| reads::ResultParticipant {
-                    participant: pseudonym(&r.subject),
-                    delivery: r.delivery,
-                    counts: r.counts.into(),
-                })
-                .collect(),
-            events: events
-                .into_iter()
-                .map(|e| reads::PseudonymousEvent {
-                    edited: e.edited,
-                    id: e.id,
-                    participant: e.subject.as_ref().map(pseudonym),
-                    time: e.time,
-                    kind: e.kind,
-                    source: e.source,
-                    password_present: e.password_present,
-                    username_present: e.username_present,
-                })
-                .collect(),
-        },
-    }
 }
 async fn export(
     c: Context,

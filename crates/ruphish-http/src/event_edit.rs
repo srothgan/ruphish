@@ -30,7 +30,7 @@ pub(crate) fn routes() -> Router<AuthState> {
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 /// Text that is not a canonical reference names no participant of any campaign.
-fn reference(value: &str) -> Result<ParticipantReference, Rejection> {
+pub(crate) fn reference(value: &str) -> Result<ParticipantReference, Rejection> {
     ParticipantReference::parse(value).ok_or_else(|| error(Error::NotFound("Participant")))
 }
 async fn history(

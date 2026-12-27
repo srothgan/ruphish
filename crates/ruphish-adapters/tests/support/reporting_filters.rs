@@ -1,7 +1,12 @@
 //! Filter boundaries exercised through each real reporting provider.
 use super::*;
 
-pub async fn contract(db: &Database, actor: auth::Identity, campaign: i64, recipient: i64) {
+pub async fn contract(
+    db: &Database,
+    actor: auth::Identity,
+    campaign: i64,
+    participant: &reporting::ParticipantReference,
+) {
     let base = || reporting::Filter {
         limit: 1,
         ..Default::default()
@@ -48,21 +53,7 @@ pub async fn contract(db: &Database, actor: auth::Identity, campaign: i64, recip
         (
             "excess selection",
             reporting::Filter {
-                recipients: vec![recipient; 201],
-                ..base()
-            },
-        ),
-        (
-            "zero identity",
-            reporting::Filter {
-                recipients: vec![0],
-                ..base()
-            },
-        ),
-        (
-            "negative identity",
-            reporting::Filter {
-                recipients: vec![-1],
+                participants: vec![participant.clone(); 201],
                 ..base()
             },
         ),
@@ -81,14 +72,14 @@ pub async fn contract(db: &Database, actor: auth::Identity, campaign: i64, recip
     assert_eq!(ordinary.audience, 1);
     assert_eq!(ordinary.recipient_total, 1);
     assert_eq!(
-        ordinary.rows.identified().unwrap().0[0].subject.id,
-        recipient
+        ordinary.participants[0].participant.reference.as_ref(),
+        Some(participant)
     );
     let boundary = reporting::Filter {
         limit: 200,
         offset: 1_000_000,
         search: "\u{e9}".repeat(128),
-        recipients: vec![recipient; 200],
+        participants: vec![participant.clone(); 200],
         from: Some(10),
         until: Some(11),
         ..base()
@@ -103,8 +94,8 @@ pub async fn contract(db: &Database, actor: auth::Identity, campaign: i64, recip
         "filters do not change the campaign audience"
     );
     assert_eq!(empty.recipient_total, 0);
-    assert!(empty.rows.identified().unwrap().0.is_empty());
-    assert!(empty.rows.identified().unwrap().1.is_empty());
+    assert!(empty.participants.is_empty());
+    assert!(empty.events.is_empty());
     assert!(
         matches!(
             db.reporting()
@@ -112,12 +103,12 @@ pub async fn contract(db: &Database, actor: auth::Identity, campaign: i64, recip
                     actor,
                     campaign,
                     reporting::Filter {
-                        recipients: vec![i64::MAX],
+                        participants: vec![reporting::ParticipantReference::from_random([255; 16])],
                         ..base()
                     }
                 )
                 .await,
-            Err(Error::NotFound("Recipient"))
+            Err(Error::NotFound("Participant"))
         ),
         "accepted bounds still require campaign-owned identities"
     );

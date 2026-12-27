@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
+import { analysis, createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
 import { dataset } from '../dataset/dataset.mjs';
 import { addWorkingTime, recipientHistory } from '../dataset/timing.mjs';
 import { startRequestWith } from '../../crates/ruphish-ui/web/http.mjs';
@@ -226,7 +226,8 @@ test('the shared seed preserves completed participant targets while exposing rep
   const active = (await f.request('/api/campaigns/3/results')).value;
   assert.ok(active.unique.opened > 100 && active.unique.opened < 170);
   assert.ok(active.unique.clicked > 0 && active.unique.clicked < 22);
-  const selected = (await f.request('/api/campaigns/2/results?recipient=20010')).value;
+  const selected = (await f.request(`/api/campaigns/2/results?participant=${participant(20010)}`))
+    .value;
   assert.equal(selected.totals.opened, 3);
   assert.equal(selected.unique.opened, 1);
   const history = (await f.request(`/api/campaigns/2/participants/${participant(20010)}/events`))
@@ -296,7 +297,9 @@ test('source filters separate participant observations from delivery in the shar
     submitted: 0,
     reported: 0,
   });
-  const selected = await read('source=public&recipients=20010&event=email_opened,link_clicked');
+  const selected = await read(
+    `source=public&participants=${participant(20010)}&event=email_opened,link_clicked`,
+  );
   assert.equal(selected.recipient_total, 1);
   assert.deepEqual(selected.totals, {
     accepted: 0,
@@ -349,12 +352,12 @@ test('a deleted latest event no longer dates its recipient in exports', async ()
   const modified = async () => {
     const response = await f.api.execute(
       new Request(
-        'https://demo.example.test/api/campaigns/3/export?format=csv&scope=recipients&recipients=30001',
+        `https://demo.example.test/api/campaigns/3/export?format=csv&scope=recipients&participants=${participant(30001)}`,
       ),
     );
     const review = await f.request('/api/import/group/review', 'POST', {
       content: await response.text(),
-      columns: ['Email', 'Modified Date (UTC)', 'Send Date (UTC)', 'Open events'],
+      columns: ['Participant', 'Modified Date (UTC)', 'Send Date (UTC)', 'Open events'],
     });
     return review.value.targets[0].first_name;
   };
@@ -387,9 +390,8 @@ test('event corrections derive the same dates as the real repositories', async (
   await f.login();
   const launch = Date.parse(c.header.launch_date);
   const dates = async () => {
-    const results = (await f.request(`/api/campaigns/${c.header.id}/results?recipients=${r.id}`))
-      .value;
-    const row = results.recipients.find((row) => row.id === r.id);
+    const query = new URLSearchParams({ participants: participant(r.id) });
+    const [row] = analysis(c, query, now, false).participants;
     return [row.send_date, row.modified_date];
   };
   const [due] = await dates();
@@ -571,7 +573,7 @@ test('the full starter catalog is independent of the preloaded sample resources'
   );
 });
 
-test('spreadsheet download contains separate recipient and event sheets with safe cells', async () => {
+test('spreadsheet download contains separate participant and event sheets with safe cells', async () => {
   const f = setup();
   await f.login();
   const response = await f.api.execute(
@@ -582,7 +584,7 @@ test('spreadsheet download contains separate recipient and event sheets with saf
   const entries = await workbookEntries(response);
   assert.ok(entries.has('xl/worksheets/sheet3.xml'));
   assert.match(entries.get('xl/workbook.xml'), /name="Summary"/);
-  assert.match(entries.get('xl/workbook.xml'), /name="Recipients"/);
+  assert.match(entries.get('xl/workbook.xml'), /name="Participants"/);
   assert.match(entries.get('xl/workbook.xml'), /name="Events"/);
   assert.match(entries.get('xl/worksheets/sheet2.xml'), /person001@example.test/);
   assert.match(entries.get('xl/worksheets/sheet3.xml'), /Submitted Data/);
@@ -778,7 +780,7 @@ test('recipient CSV downloads retain fields, stored dates and all selected pages
     events: [],
   });
   const f = setup(new Map(), data);
-  const path = `/api/campaigns/3/export?format=csv&scope=recipients&recipients=30002,30001&limit=1&offset=1&from=${now}`;
+  const path = `/api/campaigns/3/export?format=csv&scope=recipients&participants=${participant(30002)},${participant(30001)}&limit=1&offset=1&from=${now}`;
   const download = (path) => f.api.execute(new Request(`https://demo.example.test${path}`));
   assert.equal((await download(path)).status, 401);
   await f.login();
@@ -791,21 +793,22 @@ test('recipient CSV downloads retain fields, stored dates and all selected pages
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const content = await response.text();
   assert.ok(!content.includes('never-export-this'));
-  const review = await f.request('/api/import/group/review', 'POST', { content });
+  const review = await f.request('/api/import/group/review', 'POST', {
+    content,
+    columns: ['Participant', 'Name', 'Position', 'Delivery'],
+  });
   assert.equal(review.status, 200);
   assert.deepEqual(review.value.columns, [
-    'Recipient ID',
-    'Email',
+    'Participant',
+    'Participant reference',
     'Name',
+    'Position',
     'Delivery',
     'Accepted events',
     'Open events',
     'Click events',
     'Submission events',
     'Report events',
-    'First Name',
-    'Last Name',
-    'Position',
     'Send Date (UTC)',
     'Modified Date (UTC)',
   ]);
@@ -813,20 +816,20 @@ test('recipient CSV downloads retain fields, stored dates and all selected pages
   assert.deepEqual(review.value.targets, [
     {
       email: 'person001@example.test',
-      first_name: 'Élise, "E"',
-      last_name: 'Müller',
-      position: "' =1+1",
+      first_name: 'Élise, "E" Müller',
+      last_name: "' =1+1",
+      position: 'accepted',
     },
     {
       email: 'person002@example.test',
-      first_name: '',
-      last_name: "'@command",
-      position: "'\ttext",
+      first_name: "'@command",
+      last_name: "'\ttext",
+      position: 'accepted',
     },
   ]);
   const dates = await f.request('/api/import/group/review', 'POST', {
     content,
-    columns: ['Email', 'Send Date (UTC)', 'Modified Date (UTC)', 'Open events'],
+    columns: ['Participant', 'Send Date (UTC)', 'Modified Date (UTC)', 'Open events'],
   });
   assert.deepEqual(
     dates.value.targets.map((r) => [r.first_name, r.last_name, r.position]),
@@ -838,17 +841,21 @@ test('recipient CSV downloads retain fields, stored dates and all selected pages
   const empty = await (
     await download('/api/campaigns/3/export?format=csv&search=does-not-exist')
   ).text();
-  const emptyReview = await f.request('/api/import/group/review', 'POST', { content: empty });
+  const emptyReview = await f.request('/api/import/group/review', 'POST', {
+    content: empty,
+    columns: ['Participant', 'Name', 'Position', 'Delivery'],
+  });
   assert.deepEqual(emptyReview.value.columns, review.value.columns);
   assert.deepEqual(emptyReview.value.targets, []);
   for (const query of [
     'format=csv&scope=all',
     'format=unsupported',
     'scope=unknown',
-    'recipients=10001',
-    'recipients=bogus',
-    'recipients=30001,,30002',
-    `recipients=${Array(201).fill('30001').join(',')}`,
+    'participants=bogus',
+    'participants=30001',
+    'recipients=30001',
+    `participants=${participant(30001)},,${participant(30002)}`,
+    `participants=${Array(201).fill(participant(30001)).join(',')}`,
     'format=xlsx&from=not-a-time',
     'format=xlsx&from=2&until=1',
     'format=xlsx&until=1.5',
@@ -857,7 +864,9 @@ test('recipient CSV downloads retain fields, stored dates and all selected pages
   ]) {
     assert.equal((await download(`/api/campaigns/3/export?${query}`)).status, 400, query);
   }
-  assert.equal((await download('/api/campaigns/999/export?format=csv')).status, 404);
+  for (const path of [`3/export?participants=${participant(10001)}`, '999/export?format=csv']) {
+    assert.equal((await download(`/api/campaigns/${path}`)).status, 404, path);
+  }
 });
 
 test('CSV review uses supplied bytes, reports bad rows and never persists submitted recipients', async (t) => {
@@ -916,7 +925,7 @@ test('CSV review uses supplied bytes, reports bad rows and never persists submit
   );
 });
 
-test('XLSX exports preserve typed recipient cells, scope and empty schemas without formulas or inferred dates', async () => {
+test('XLSX exports preserve typed participant cells, scope and empty schemas without formulas or inferred dates', async () => {
   const data = dataset(now);
   const first = data.campaigns[2].results[0];
   const second = data.campaigns[2].results[1];
@@ -943,31 +952,33 @@ test('XLSX exports preserve typed recipient cells, scope and empty schemas witho
       new Request(`https://demo.example.test/api/campaigns/3/export?format=xlsx&${query}`),
     );
   const response = await read(
-    `scope=recipients&recipients=30001,30002&limit=1&offset=1&from=${now}`,
+    `scope=recipients&participants=${participant(30001)},${participant(30002)}&limit=1&offset=1&from=${now}`,
   );
   assert.equal(response.status, 200);
   const entries = await workbookEntries(response);
   const book = entries.get('xl/workbook.xml');
   assert.match(book, /name="Summary"/);
-  assert.match(book, /name="Recipients"/);
+  assert.match(book, /name="Participants"/);
   assert.doesNotMatch(book, /name="Events"/);
   const rows = [...entries.get('xl/worksheets/sheet2.xml').matchAll(/<row>(.*?)<\/row>/gs)].map(
     (m) => m[1],
   );
   assert.equal(rows.length, 3, 'both selected recipients are exported despite pagination');
   for (const header of [
-    'First Name',
-    'Last Name',
+    'Participant',
+    'Participant reference',
+    'Name',
     'Position',
     'Send Date (UTC)',
     'Modified Date (UTC)',
   ]) {
     assert.ok(rows[0].includes(`>${header}</t>`));
   }
-  assert.match(rows[1], /<c><v>30001<\/v><\/c>/);
+  assert.equal([...rows[1].matchAll(/<c><v>0<\/v><\/c>/g)].length, 5, 'counts are numbers');
   for (const text of [
-    'Élise &lt;E&gt;',
-    'Müller',
+    'person001@example.test',
+    participant(30001),
+    'Élise &lt;E&gt; Müller',
     '=1+1',
     '2026-10-01T12:00:00Z',
     '2026-10-02T04:00:00Z',
@@ -978,11 +989,11 @@ test('XLSX exports preserve typed recipient cells, scope and empty schemas witho
   }
   assert.match(
     rows[2],
-    /(?:<c t="inlineStr"><is><t xml:space="preserve"><\/t><\/is><\/c>){4}<c t="inlineStr"><is><t xml:space="preserve">2026-09-30T08:00:00Z<\/t><\/is><\/c>$/,
+    /<c t="inlineStr"><is><t xml:space="preserve"><\/t><\/is><\/c><c t="inlineStr"><is><t xml:space="preserve">2026-09-30T08:00:00Z<\/t><\/is><\/c>$/,
   );
   assert.ok([...entries.values()].every((xml) => !xml.includes('<f>')));
   const empty = await workbookEntries(await read('scope=events&search=does-not-exist'));
-  assert.doesNotMatch(empty.get('xl/workbook.xml'), /name="Recipients"/);
+  assert.doesNotMatch(empty.get('xl/workbook.xml'), /name="Participants"/);
   const events = empty.get('xl/worksheets/sheet2.xml');
   assert.match(events, />Event ID<\/t>/);
   assert.match(events, />Password present<\/t>/);
@@ -998,14 +1009,14 @@ test('event downloads share exclusive time bounds and retain the event schema wh
   const download = async (bounds) => {
     const response = await f.api.execute(
       new Request(
-        `https://demo.example.test/api/campaigns/3/export?format=csv&scope=events&recipient=30001&${bounds}`,
+        `https://demo.example.test/api/campaigns/3/export?format=csv&scope=events&participant=${participant(30001)}&${bounds}`,
       ),
     );
     assert.equal(response.status, 200);
     return (
       await f.request('/api/import/group/review', 'POST', {
         content: await response.text(),
-        columns: ['Email', 'Event', 'Time (UTC)', 'Password present'],
+        columns: ['Participant', 'Event', 'Time (UTC)', 'Password present'],
       })
     ).value;
   };
@@ -1013,8 +1024,8 @@ test('event downloads share exclusive time bounds and retain the event schema wh
   const during = await download(`from=${at}&until=${at + 1}`);
   assert.deepEqual(before.columns, [
     'Event ID',
-    'Recipient ID',
-    'Email',
+    'Participant',
+    'Participant reference',
     'Time (UTC)',
     'Event',
     'Source',
@@ -1034,7 +1045,7 @@ test('event downloads share exclusive time bounds and retain the event schema wh
     },
   ]);
   const analysis = await f.request(
-    `/api/campaigns/3/results?recipient=30001&from=${at}&until=${at + 1}`,
+    `/api/campaigns/3/results?participant=${participant(30001)}&from=${at}&until=${at + 1}`,
   );
   assert.equal(analysis.value.event_total, 1);
 });
@@ -1150,14 +1161,23 @@ test('dashboard, filters, pagination and recipient drill-downs share the same re
   const first = (await f.request('/api/campaigns/3/delivery')).value;
   const second = (await f.request(`/api/campaigns/3/delivery?after=${first.next_after}`)).value;
   assert.equal(first.items.length, 50);
-  assert.ok(second.items.every((r) => r.id > first.next_after));
-  const recipient = first.items[0];
-  const analysis = (await f.request(`/api/campaigns/3/results?recipient=${recipient.id}`)).value;
-  assert.equal(analysis.recipients.length, 1);
-  assert.ok(analysis.events.every((e) => e.recipient_id === recipient.id));
+  const shown = [...first.items, ...second.items].map((r) => r.participant.reference);
+  assert.equal(new Set(shown).size, shown.length, 'pages never repeat a participant');
+  const recipient = first.items[0].participant;
+  const analysis = (await f.request(`/api/campaigns/3/results?participant=${recipient.reference}`))
+    .value;
+  assert.deepEqual(
+    analysis.participants.map((r) => r.participant),
+    [recipient],
+  );
+  assert.ok(
+    analysis.events.length &&
+      analysis.events.every((e) => e.participant.reference === recipient.reference),
+  );
   assert.equal(
-    (await f.request(`/api/campaigns/3/delivery/${recipient.id}/attempts`)).value.email,
-    recipient.email,
+    (await f.request(`/api/campaigns/3/delivery/${recipient.reference}/attempts`)).value
+      .participant,
+    recipient.reference,
   );
   assert.equal(
     (await f.request('/api/campaigns/3/results?search=does-not-exist')).value.recipient_total,
@@ -1180,7 +1200,7 @@ test('pseudonymous campaigns show the same activity without naming anyone', asyn
   );
   assert.equal(new Set(page.participants.map((p) => p.participant.reference)).size, 164);
   assert.doesNotMatch(JSON.stringify([page.participants, page.events]), identity);
-  assert.ok(page.events.every((e) => !('client' in e) && !('recipient_id' in e)));
+  assert.ok(page.events.every((e) => e.client === null));
 
   // One participant can be opened, searched, corrected and exported by reference.
   const { reference, label } = page.participants[0].participant;
@@ -1216,27 +1236,49 @@ test('pseudonymous campaigns show the same activity without naming anyone', asyn
       )
     ).text();
   const people = await csv('recipients');
-  assert.match(people, /^\uFEFF?"?Participant"?,"?Participant reference"?,"?Delivery"?,/);
+  assert.match(people, /^\uFEFF?"?Participant"?,"?Participant reference"?,"?Name"?,/);
   assert.equal(people.trim().split(/\r?\n/).length, 2);
   for (const text of [people, await csv('events')]) {
     assert.ok(text.includes(label) && text.includes(reference));
     assert.doesNotMatch(text, identity);
   }
 
-  // Selectors and columns of the other mode are refused, as in the application.
-  for (const [id, query] of [
-    [6, 'recipient=60001'],
-    [6, 'recipients=60001'],
-    [6, 'sort=email'],
-    [3, `participant=${reference}`],
-    [3, 'sort=participant'],
+  // Both modes accept the same selectors and refuse the same ones.
+  for (const [id, query, status] of [
+    [3, 'recipient=30001', 400],
+    [6, 'recipients=60001', 400],
+    [6, 'participant=60001', 400],
+    [6, 'sort=email', 400],
+    [3, 'sort=participant', 200],
+    [6, 'sort=participant', 200],
+    [3, `participant=${reference}`, 404],
   ]) {
-    assert.equal((await f.request(`/api/campaigns/${id}/results?${query}`)).status, 400, query);
+    assert.equal((await f.request(`/api/campaigns/${id}/results?${query}`)).status, status, query);
   }
 
-  // Sending still addresses people, but does not link them to their activity.
-  const delivery = await get('delivery');
-  assert.ok(delivery.items.every((r) => r.participant === null && r.email.includes('@')));
+  // Sending names nobody either, and shows the same participants.
+  const delivery = await get('delivery?limit=200');
+  assert.doesNotMatch(JSON.stringify(delivery.items), identity);
+  assert.deepEqual(
+    delivery.items.map((r) => r.participant),
+    page.participants.map((p) => p.participant),
+  );
+  assert.ok(delivery.items.every((r) => r.attempts.every((a) => a.message_id === null)));
+  const selected = await get(`delivery?participant=${reference}`);
+  assert.deepEqual(
+    selected.items.map((r) => r.participant.label),
+    [label],
+  );
+  const attempts = await get(`delivery/${reference}/attempts`);
+  assert.equal(attempts.participant, reference);
+  assert.doesNotMatch(JSON.stringify(attempts), identity);
+  for (const [query, status] of [
+    ['participant=60001', 400],
+    [`participant=${reference}&limit=1`, 400],
+    [`participant=${participant(30001)}`, 404],
+  ]) {
+    assert.equal((await f.request(`/api/campaigns/6/delivery?${query}`)).status, status, query);
+  }
 });
 
 test('the reporting choice is reviewed, launched and kept by a copy', async () => {
@@ -1293,8 +1335,7 @@ test('analysis navigation lists campaign executions and opens their populated re
     assert.ok(result.value.audience > 0);
     if (row.status !== 'Queued') {
       assert.ok(result.value.event_total > 0);
-      const people = result.value.participants ?? result.value.recipients;
-      assert.ok(people.length > 0);
+      assert.ok(result.value.participants.length > 0);
     }
   }
 });
@@ -1628,8 +1669,8 @@ test('event selection retains recipient activity within exclusive time bounds ac
   };
   const single = await read('event=form_submitted');
   assert.deepEqual(
-    single.recipients.map((r) => r.id),
-    [20001],
+    single.participants.map((r) => r.participant.reference),
+    [participant(20001)],
   );
   assert.deepEqual(
     single.events.map((e) => e.id),
@@ -1649,15 +1690,18 @@ test('event selection retains recipient activity within exclusive time bounds ac
     submitted: 1,
     reported: 1,
   });
-  assert.deepEqual(single.recipients[0].counts, single.totals);
+  assert.deepEqual(single.participants[0].counts, single.totals);
   assert.deepEqual(single.participant_buckets.at(-1).counts, single.unique);
   const selection = 'event=form_submitted,email_reported';
   const full = await read(selection);
   const page = await read(`${selection}&limit=1&offset=1`);
-  assert.deepEqual(full.recipients.map((r) => r.id).sort(), [20001, 20003]);
+  assert.deepEqual(
+    full.participants.map((r) => r.participant.reference),
+    [participant(20001), participant(20003)],
+  );
   assert.equal(full.event_total, 7);
   assert.equal(page.events.length, 1);
-  assert.equal(page.recipients.length, 1);
+  assert.equal(page.participants.length, 1);
   assert.deepEqual(full.totals, { accepted: 0, opened: 1, clicked: 2, submitted: 2, reported: 2 });
   assert.deepEqual(full.unique, { accepted: 0, opened: 1, clicked: 2, submitted: 1, reported: 2 });
   for (const field of [
@@ -1693,8 +1737,8 @@ test('event selection retains recipient activity within exclusive time bounds ac
   });
   for (const restriction of [
     'source=operator',
-    'recipients=20002,20003',
-    'recipient=20002',
+    `participants=${participant(20002)},${participant(20003)}`,
+    `participant=${participant(20002)}`,
     'search=does-not-exist',
   ]) {
     const empty = await read(`event=form_submitted&${restriction}`);
@@ -1736,7 +1780,7 @@ test('campaign participant series deduplicates across buckets, filters and pages
   assert.equal(result.unique.clicked, 2);
   assert.equal(result.participant_buckets[0].counts.clicked, 1);
   assert.equal(result.participant_buckets.at(-1).counts.clicked, 2);
-  const individual = await read(`recipient=${c.results[0].id}`);
+  const individual = await read(`participant=${participant(c.results[0].id)}`);
   assert.equal(individual.totals.clicked, 3);
   assert.ok(individual.participant_buckets.every((b) => b.counts.clicked === 1));
   const filtered = await read(`source=public&from=${now - 4000}&until=${now}&limit=1`);
@@ -1776,7 +1820,7 @@ test('client categories remain read-only across demo history, edits and exports'
   assert.deepEqual(edited.value.event.client, event.client);
   const response = await f.api.execute(
     new Request(
-      `https://demo.example.test/api/campaigns/${campaign.header.id}/export?format=csv&scope=events&recipient=${recipient.id}`,
+      `https://demo.example.test/api/campaigns/${campaign.header.id}/export?format=csv&scope=events&participant=${participant(recipient.id)}`,
     ),
   );
   const csv = await response.text();

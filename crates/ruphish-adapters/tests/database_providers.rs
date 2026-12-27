@@ -16,9 +16,9 @@ use sqlx::{
 };
 use std::path::PathBuf;
 
-#[path = "support/identified.rs"]
-mod identified;
-use identified::Identified;
+#[path = "support/sent_to.rs"]
+mod sent_to;
+use sent_to::selector;
 #[path = "support/reporting_filters.rs"]
 mod reporting_filters;
 
@@ -338,7 +338,7 @@ async fn mysql_event_edits_preserve_history_and_reopen() {
         .unwrap();
     let history = reopened
         .campaigns()
-        .participant_events(event_edits::OWNER, 10, &event_edits::who(11), None)
+        .participant_events(event_edits::OWNER, 10, &reference(11), None)
         .await
         .unwrap();
     assert!(!history.events.iter().any(|e| e.record.id == 101));
@@ -396,7 +396,7 @@ async fn postgres_event_edits_preserve_history_and_reopen() {
         .unwrap();
     let history = reopened
         .campaigns()
-        .participant_events(event_edits::OWNER, 10, &event_edits::who(11), None)
+        .participant_events(event_edits::OWNER, 10, &reference(11), None)
         .await
         .unwrap();
     assert!(!history.events.iter().any(|e| e.record.id == 101));
@@ -1578,8 +1578,9 @@ async fn workflows_with_commit_fault(
         b.unwrap().id,
         "idempotent launch returns the same campaign"
     );
-    assert_eq!(campaign.results().len(), 1);
-    reporting_filters::contract(db, actor, campaign.id, campaign.results()[0].id).await;
+    assert_eq!(campaign.participants.len(), 1);
+    let participant = campaign.participants[0].view.reference.clone().unwrap();
+    reporting_filters::contract(db, actor, campaign.id, &participant).await;
     assert!(matches!(
         resources
             .delete(
@@ -1657,7 +1658,7 @@ async fn workflows_with_commit_fault(
     left.unwrap();
     right.unwrap();
     let public = db.interactions();
-    let rid = &campaign.results()[0].rid;
+    let rid = &claim.message.rid;
     public
         .interact(
             "https://training.example.test",
@@ -1712,20 +1713,17 @@ async fn workflows_with_commit_fault(
         "transport retries are acknowledged without duplicating events"
     );
     assert_eq!(analysis.progression, [1, 1, 1, 1, 0]);
-    assert_eq!(analysis.rows.identified().unwrap().0.len(), 1);
+    assert_eq!(analysis.participants.len(), 1);
     assert_eq!(
         analysis
-            .rows
-            .identified()
-            .unwrap()
-            .1
+            .events
             .iter()
             .filter(|e| e.password_present == Some(true))
             .count(),
         1
     );
     let filter = || reporting::Filter {
-        recipients: vec![claim.result_id],
+        participants: vec![participant.clone()],
         from: Some(now + 3),
         until: Some(now + 4),
         event: vec![ruphish_domain::events::Kind::FormSubmitted],
@@ -1740,8 +1738,8 @@ async fn workflows_with_commit_fault(
         .await
         .unwrap();
     assert_eq!(filtered.totals, [0, 0, 0, 1, 0]);
-    assert_eq!(filtered.rows.identified().unwrap().0.len(), 1);
-    assert_eq!(filtered.rows.identified().unwrap().1.len(), 1);
+    assert_eq!(filtered.participants.len(), 1);
+    assert_eq!(filtered.events.len(), 1);
     let recipient_csv = db
         .reporting()
         .export(actor, campaign.id, filter(), "csv", "recipients")
@@ -1751,8 +1749,7 @@ async fn workflows_with_commit_fault(
     let headers = reader.headers().unwrap().clone();
     let row = reader.records().next().unwrap().unwrap();
     let field = |name: &str| &row[headers.iter().position(|h| h == name).unwrap()];
-    assert_eq!(field("First Name"), "Élise");
-    assert_eq!(field("Last Name"), "Müller");
+    assert_eq!(field("Name"), "Élise Müller");
     assert_eq!(field("Position"), "'=1+1");
     assert_eq!(
         field("Send Date (UTC)"),
@@ -1767,10 +1764,10 @@ async fn workflows_with_commit_fault(
             .to_string()
     );
     let mut invalid = filter();
-    invalid.recipients = vec![i64::MAX];
+    invalid.participants = vec![reporting::ParticipantReference::from_random([255; 16])];
     assert!(matches!(
         db.reporting().analysis(actor, campaign.id, invalid).await,
-        Err(Error::NotFound("Recipient"))
+        Err(Error::NotFound("Participant"))
     ));
     let csv = db
         .reporting()
@@ -1828,7 +1825,7 @@ async fn workflows_with_commit_fault(
             actor,
             campaign.id,
             reporting::Filter {
-                recipient: Some(claim.result_id),
+                participant: Some(participant.clone()),
                 limit: 50,
                 ..Default::default()
             },
@@ -1836,8 +1833,6 @@ async fn workflows_with_commit_fault(
         .await
         .unwrap();
     assert_eq!(recipient.totals, [1, 2, 2, 3, 0]);
-    let participant =
-        identified::participant(&*campaigns, actor, campaign.id, claim.result_id).await;
     let history = campaigns
         .participant_events(actor, campaign.id, &participant, None)
         .await
@@ -2012,12 +2007,17 @@ async fn workflows_with_commit_fault(
         .await
         .unwrap();
     assert_eq!(state.items[0].state.as_str(), "unknown");
+    let participant = selector(&uncertain, &lease.message);
+    assert_eq!(
+        state.items[0].participant.reference.as_ref(),
+        Some(&participant)
+    );
     assert!(
         campaigns
             .resolve(
                 actor,
                 uncertain.id,
-                state.items[0].id,
+                &participant,
                 state.items[0].generation + 1,
                 "resend_unknown",
                 now + 1224
@@ -2029,7 +2029,7 @@ async fn workflows_with_commit_fault(
         .resolve(
             actor,
             uncertain.id,
-            state.items[0].id,
+            &participant,
             state.items[0].generation,
             "resend_unknown",
             now + 1224,
@@ -2052,7 +2052,7 @@ async fn workflows_with_commit_fault(
     assert!(campaigns.arm(&retry, now + 1224).await.unwrap());
     campaigns.finish(&retry, Ok(()), now + 1224).await.unwrap();
     let history = campaigns
-        .delivery_attempts(actor, uncertain.id, retry.result_id, None)
+        .delivery_attempts(actor, uncertain.id, &participant, None)
         .await
         .unwrap();
     assert_eq!(history.attempts.len(), 2);
@@ -2656,10 +2656,16 @@ async fn mysql_upgrades_every_legacy_version_preserving_identity_and_recoverable
         };
         assert_eq!(targets[0].email, "elise@example.test");
         let campaign = db.campaigns().get(user.identity, 13).await.unwrap();
-        assert_eq!(campaign.events()[0].id, 51);
-        assert_eq!(campaign.results()[0].rid, "legacy-rid");
+        assert_eq!(campaign.events[0].id, 51);
+        assert_eq!(
+            sqlx::query_scalar::<_, String>("SELECT r_id FROM results WHERE campaign_id=13")
+                .fetch_one(&mut inspector)
+                .await
+                .unwrap(),
+            "legacy-rid"
+        );
         let progress = &campaign.progress(ruphish_application::datetime::now().as_second())
-            [&campaign.results()[0].id];
+            [&campaign.participants[0].id];
         assert_eq!(
             progress.status, "Submitted Data",
             "submission takes precedence over a click at {version}"
@@ -2678,7 +2684,7 @@ async fn mysql_upgrades_every_legacy_version_preserving_identity_and_recoverable
             ),
             "the latest imported event is the modification time at {version}"
         );
-        assert!(campaign.events()[0].details.is_empty());
+        assert!(campaign.events[0].details.is_empty());
         assert_eq!(
             campaign.created,
             if version < 20170828220440 {
@@ -3320,30 +3326,22 @@ async fn mysql_legacy_queue_quarantines_ambiguity_and_retains_service_configurat
         .unwrap();
     let deliveries = db.campaigns().deliveries(actor, 13, 0, 50).await.unwrap();
     assert_eq!(deliveries.items.len(), 4);
+    let row = |label: &str| {
+        let mut rows = deliveries.items.iter();
+        rows.find(|d| d.participant.label == label).unwrap()
+    };
     // The quarantined duplicate recipients keep cancelled unsent work, never a queue entry.
+    for duplicate in ["a@example.test", "b@example.test"] {
+        assert_eq!(row(duplicate).state.as_str(), "cancelled");
+    }
+    let pending = row("pending@example.test");
     assert_eq!(
-        deliveries.items[2..]
-            .iter()
-            .map(|d| (d.id, d.state.as_str()))
-            .collect::<Vec<_>>(),
-        [(43, "cancelled"), (44, "cancelled")]
-    );
-    assert_eq!(
-        (
-            deliveries.items[0].state.as_str(),
-            deliveries.items[0].retries,
-            deliveries.items[0].due
-        ),
+        (pending.state.as_str(), pending.retries, pending.due),
         ("ready", 2, 1767225600)
     );
-    assert_eq!(
-        (
-            deliveries.items[1].state.as_str(),
-            deliveries.items[1].retries
-        ),
-        ("unknown", 3)
-    );
-    assert_eq!(deliveries.items[1].code, "legacy_delivery_outcome_unknown");
+    let inflight = row("inflight@example.test");
+    assert_eq!((inflight.state.as_str(), inflight.retries), ("unknown", 3));
+    assert_eq!(inflight.code, "legacy_delivery_outcome_unknown");
     assert!(
         db.campaigns().claim(1767236400).await.unwrap().is_none(),
         "imported domains do not bypass verification"
@@ -4377,6 +4375,7 @@ async fn postgres_preferences_preserve_existing_accounts_and_survive_reopen() {
 mod query_work;
 #[path = "support/seeded_audience.rs"]
 mod seeded_audience;
+use seeded_audience::{reference, result};
 
 #[path = "support/client_observations.rs"]
 mod client_observations;

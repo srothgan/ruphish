@@ -379,7 +379,7 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
         db.interactions()
             .interact(
                 "http://127.0.0.1:8081",
-                &launched.results()[0].rid,
+                &claim.message.rid,
                 interactions::Action::View {
                     client: Default::default()
                 },

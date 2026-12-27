@@ -21,15 +21,15 @@ Use a Bearer API key. The [common changes](../common-contract-changes.md) explai
 
 | Attribute / behavior | Gophish 0.12.1 | Ruphish / client change |
 | --- | --- | --- |
-| `results` | Array of full recipient objects. | Replaced by paged `recipients`; each has numeric `id`, `email`, `name`, `delivery`, and `counts`. Report counts come only from recorded report events. |
-| `reporting_mode` | Absent. | `identified` or `pseudonymous`. Migrated campaigns are `identified`; a [pseudonymous campaign](../../../../api/results-and-exports.md#reporting-mode) returns `participants` instead of `recipients`. |
-| Recipient identity | `results[].id` is the public string token. | `recipients[].id` and `events[].recipient_id` are numeric database row IDs. Do not cast the old token. |
-| `timeline` | Array with `campaign_id`, `email`, `time`, `message`, string `details`. | Replaced by paged `events` with numeric IDs, RFC 3339 `time`, tagged `kind`, `source`, `edited`, nullable presence flags, and nullable `client`. |
+| `results` | Array of full recipient objects. | Replaced by paged `participants`; each has `participant` (`reference`, `label`, `name`), `delivery`, and `counts`. Report counts come only from recorded report events. |
+| `reporting_mode` | Absent. | `identified` or `pseudonymous`. Migrated campaigns are `identified`; a [pseudonymous campaign](../../../../api/results-and-exports.md#reporting-mode) uses the same fields without names or addresses. |
+| Recipient identity | `results[].id` is the public string token. | `participants[].participant.reference` and `events[].participant.reference` are random references valid within the campaign. They are not the old token. |
+| `timeline` | Array with `campaign_id`, `email`, `time`, `message`, string `details`. | Replaced by paged `events` with numeric event IDs, `participant`, RFC 3339 `time`, tagged `kind`, `source`, `edited`, nullable presence flags, and nullable `client`. |
 | Event kind | Human-readable `message`. | `{"type":"known","value":"link_clicked"}` or a historical tagged value. Do not compare translated labels. |
 | Captured data | `details` could encode submitted values/raw browser information; recipients contained location. | No captured values or IP/geolocation. Presence flags are boolean or null; client information uses coarse categories. |
 | Counts | No equivalent aggregate fields in this response. | `audience`, `unique`, `progression`, `totals`, and first/last observation timestamps are explicit. Count keys: accepted/opened/clicked/submitted/reported. |
-| Paging and totals | Entire result/timeline lists. | `offset`/`limit` for recipients and `event_offset`/`event_limit` for events; `recipient_total`/`event_total` describe selected totals. |
-| Filters | No equivalent selection query. | Recipient/event/source/time/client filters. Keep them fixed across page requests; exports can retrieve the full selected snapshot. |
+| Paging and totals | Entire result/timeline lists. | `offset`/`limit` for participants and `event_offset`/`event_limit` for events; `recipient_total`/`event_total` describe selected totals. |
+| Filters | No equivalent selection query. | Participant, event, source, and time filters. Keep them fixed across page requests; exports can retrieve the full selected snapshot. |
 | Time representation | RFC 3339 strings in results/timeline. | Event time remains a string; `as_of`, first/last observations, and bucket times are Unix seconds. |
 | Time series | Absent. | `buckets`, `participant_buckets`, and `bucket_seconds`; see the current reference for their different count semantics. |
 
@@ -131,11 +131,13 @@ curl --request GET "$RUPHISH_URL/api/campaigns/1/results?source=public&offset=0&
   },
   "recipient_total": 1,
   "event_total": 1,
-  "recipients": [
+  "participants": [
     {
-      "id": 1,
-      "email": "ada@example.com",
-      "name": "Ada Lovelace",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "delivery": "accepted",
       "counts": {
         "accepted": 0,
@@ -155,8 +157,11 @@ curl --request GET "$RUPHISH_URL/api/campaigns/1/results?source=public&offset=0&
       },
       "edited": false,
       "id": 3,
-      "recipient_id": 1,
-      "email": "ada@example.com",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "time": "2026-11-03T12:00:00Z",
       "kind": {
         "type": "known",
@@ -197,7 +202,7 @@ curl --request GET "$RUPHISH_URL/api/campaigns/1/results?source=public&offset=0&
 
 ## Behavior and verification
 
-Requires `view_objects`. The Ruphish example filters to `source=public` to illustrate one observed click: opened progression is 1 while observed opens and accepted counts are 0. The Gophish example is an independent legacy response; its API does not provide this source filter. Recipient and event pages are independent, and a page is not the entire campaign.
+Requires `view_objects`. The Ruphish example filters to `source=public` to illustrate one observed click: opened progression is 1 while observed opens and accepted counts are 0. The Gophish example is an independent legacy response; its API does not provide this source filter. Participant and event pages are independent, and a page is not the entire campaign.
 
 Exercise more than one recipient/event page and verify that counts come from the aggregate fields rather than the current page length. Check a historical event and nullable presence/client fields. Update any export parser using the current export reference.
 

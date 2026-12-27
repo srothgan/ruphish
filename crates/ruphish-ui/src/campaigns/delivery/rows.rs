@@ -14,6 +14,7 @@ use crate::trs;
 use leptos::{prelude::*, task::spawn_local_scoped_with_cancellation as spawn_local};
 use ruphish_contracts::campaign::reads::DeliveryRow;
 use ruphish_domain::campaign::DeliveryState;
+use ruphish_domain::reporting::ParticipantReference;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy)]
@@ -27,17 +28,10 @@ fn fetch(
     tasks: crate::shared::tasks::ViewTasks,
     api: Api,
     campaign: StoredValue<String>,
-    result: i64,
-    row: Signal<Option<DeliveryRow>>,
+    participant: StoredValue<String>,
     history: RwSignal<History>,
     older: bool,
 ) {
-    // Only an identified campaign's delivery rows name the participant whose events belong here.
-    let Some(participant) =
-        row.with_untracked(|row| row.as_ref().map(|row| row.participant.clone()))
-    else {
-        return;
-    };
     let mut request = None;
     history.update(|h| request = h.begin(older));
     let Some((request, page)) = request else {
@@ -47,27 +41,26 @@ fn fetch(
     tasks.spawn(async move {
         let read = async {
             let campaign = campaign.get_value();
+            let participant = participant.get_value();
             let mut value =
                 json!({"attempts":[],"events":[],"next_attempt":null,"next_event":null});
             if !older || page.attempt.is_some() {
                 let read: ruphish_contracts::campaign::reads::Attempts = api
                     .read(&format!(
-                        "/api/campaigns/{campaign}/delivery/{result}/attempts{}",
+                        "/api/campaigns/{campaign}/delivery/{participant}/attempts{}",
                         page.attempt
                             .map(|cursor| format!("?before={cursor}"))
                             .unwrap_or_default()
                     ))
                     .await?;
-                if read.result_id != result {
+                if read.participant != participant {
                     return Err(api.invalid_read_err());
                 }
                 value["attempts"] =
                     serde_json::to_value(read.attempts).map_err(|_| api.invalid_read_err())?;
                 value["next_attempt"] = read.next_attempt.into();
             }
-            if let Some(participant) = participant
-                && (!older || page.event.is_some())
-            {
+            if !older || page.event.is_some() {
                 let read = event_read::events(api, &campaign, &participant, events).await?;
                 for key in ["events", "next_event", "refresh_event_gap"] {
                     value[key] = read[key].clone();
@@ -83,7 +76,7 @@ fn fetch(
 pub(crate) fn recipient_row(
     api: Api,
     campaign: StoredValue<String>,
-    result: i64,
+    reference: ParticipantReference,
     row: Signal<Option<DeliveryRow>>,
     controls: Controls,
 ) -> impl IntoView {
@@ -93,15 +86,22 @@ pub(crate) fn recipient_row(
     let mut initial = History::default();
     if query
         .with(|q| q.get("recipient"))
-        .and_then(|v| v.parse::<i64>().ok())
-        == Some(result)
+        .is_some_and(|v| v == reference.as_str())
     {
         initial.toggle();
     }
     let history = RwSignal::new(initial);
     let open = Memo::new(move |_| history.with(|h| h.open));
-    let panel_id = format!("recipient-history-{result}");
-    let button_id = format!("recipient-toggle-{result}");
+    let panel_id = format!("recipient-history-{}", reference.as_str());
+    let button_id = format!("recipient-toggle-{}", reference.as_str());
+    let participant = StoredValue::new(reference.as_str().to_owned());
+    let label = Signal::derive(move || {
+        row.with(|row| {
+            row.as_ref()
+                .map(|row| row.participant.label.clone())
+                .unwrap_or_default()
+        })
+    });
     let busy = controls.busy;
     let action = controls.action;
     view! {
@@ -113,7 +113,7 @@ pub(crate) fn recipient_row(
                     id=button_id.clone()
                     aria-label=move || {
                         leptos_i18n::t_string!(
-                            i18n, messages.recipient_history_for_arg0, arg0 = (row.with(|row| row.as_ref().map(|row| row.email.clone()).unwrap_or_default())).to_string()
+                            i18n, messages.recipient_history_for_arg0, arg0 = label.get()
                         )
                     }
                     aria-expanded=move || open.get().to_string()
@@ -133,11 +133,7 @@ pub(crate) fn recipient_row(
                     </svg>
                 </button>
             </td>
-            <th scope="row">
-                {move || {
-                    row.with(|row| row.as_ref().map(|row| row.email.clone()).unwrap_or_default())
-                }}
-            </th>
+            <th scope="row">{move || label.get()}</th>
             <td>
                 <StatusBadge tone=Signal::derive(move || status_tone(
                     row.with(|row| row.as_ref().map(|row| row.state.as_str()).unwrap_or_default()),
@@ -227,7 +223,9 @@ pub(crate) fn recipient_row(
                                         .set(
                                             Some((
                                                 "retry".into(),
-                                                json!({"id":row.id,"generation":row.generation}),
+                                                json!(
+                                                    {"participant":participant.get_value(),"generation":row.generation}
+                                                ),
                                             )),
                                         )
                                 }
@@ -252,7 +250,9 @@ pub(crate) fn recipient_row(
                                         .set(
                                             Some((
                                                 "confirm_accepted".into(),
-                                                json!({"id":row.id,"generation":row.generation}),
+                                                json!(
+                                                    {"participant":participant.get_value(),"generation":row.generation}
+                                                ),
                                             )),
                                         )
                                 }
@@ -269,7 +269,9 @@ pub(crate) fn recipient_row(
                                         .set(
                                             Some((
                                                 "resend_unknown".into(),
-                                                json!({"id":row.id,"generation":row.generation}),
+                                                json!(
+                                                    {"participant":participant.get_value(),"generation":row.generation}
+                                                ),
                                             )),
                                         )
                                 }
@@ -286,7 +288,7 @@ pub(crate) fn recipient_row(
                 <div id=panel_id aria-labelledby=button_id>
                     <Show when=move || {
                         open.get()
-                    }>{recipient_detail(api, campaign, result, history, row)}</Show>
+                    }>{recipient_detail(api, campaign, participant, label, history, row)}</Show>
                 </div>
             </td>
         </tr>
@@ -296,7 +298,8 @@ pub(crate) fn recipient_row(
 pub(crate) fn recipient_detail(
     api: Api,
     campaign: StoredValue<String>,
-    result: i64,
+    participant: StoredValue<String>,
+    label: Signal<String>,
     history: RwSignal<History>,
     row: Signal<Option<DeliveryRow>>,
 ) -> impl IntoView {
@@ -307,10 +310,8 @@ pub(crate) fn recipient_detail(
     }));
     let tasks = crate::shared::tasks::ViewTasks::default();
     let load = Callback::new(move |older| {
-        fetch(tasks, api, campaign, result, row, history, older);
+        fetch(tasks, api, campaign, participant, history, older);
     });
-    let participant =
-        Memo::new(move |_| row.with(|row| row.as_ref().and_then(|row| row.participant.clone())));
     let attempts = Memo::new(move |_| history.with(|h| h.attempts.clone()));
     let copy_message = RwSignal::new(String::new());
     let open = Memo::new(move |_| history.with(|h| h.open));
@@ -333,9 +334,7 @@ pub(crate) fn recipient_detail(
                         )
                     }}
                 </span>
-                <Show when=move || {
-                    crate::campaigns::pages::editable() && participant.with(Option::is_some)
-                }>
+                <Show when=crate::campaigns::pages::editable>
                     <ActionButton
                         disabled=Signal::derive(move || !history.with(History::has_loaded))
                         on_click=move |_| { editing.set(true) }
@@ -353,16 +352,11 @@ pub(crate) fn recipient_detail(
                     load.run(history.with_untracked(|h| h.retry_older));
                 })
             >
-                <Show when=move || participant.with(Option::is_none)>
-                    <p class="analysis-context">{tr!(ui.pseudonymous_delivery_help)}</p>
-                </Show>
                 <div class="recipient-history-columns">
-                    <Show when=move || participant.with(Option::is_some)>
-                        <section>
-                            <h4>{tr!(ui.result_history)}</h4>
-                            {crate::campaigns::events::table::timeline(history)}
-                        </section>
-                    </Show>
+                    <section>
+                        <h4>{tr!(ui.result_history)}</h4>
+                        {crate::campaigns::events::table::timeline(history)}
+                    </section>
                     <section class="recipient-attempts">
                         <h4>{tr!(ui.delivery_attempts)}</h4>
                         <Show when=move || {
@@ -386,29 +380,17 @@ pub(crate) fn recipient_detail(
                 <Show when=move || {
                     editing.get()
                 }>
-                    {move || {
-                        participant
-                            .get()
-                            .map(|participant| {
-                                dialog::dialog(
-                                    api,
-                                    dialog::Subject {
-                                        campaign,
-                                        participant,
-                                        label: Signal::derive(move || {
-                                            row.with(|row| {
-                                                row.as_ref()
-                                                    .map(|row| row.email.clone())
-                                                    .unwrap_or_default()
-                                            })
-                                        }),
-                                        history,
-                                        load,
-                                    },
-                                    editing,
-                                )
-                            })
-                    }}
+                    {dialog::dialog(
+                        api,
+                        dialog::Subject {
+                            campaign,
+                            participant: participant.get_value(),
+                            label,
+                            history,
+                            load,
+                        },
+                        editing,
+                    )}
                 </Show>
                 <Show when=move || {
                     history.with(|h| h.next_attempt.is_some() || h.next_event.is_some())

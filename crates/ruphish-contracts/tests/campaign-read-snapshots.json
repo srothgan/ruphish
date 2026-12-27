@@ -85,6 +85,11 @@
     },
     "items": [
       {
+        "participant": {
+          "reference": "11111111111111111111111111111111",
+          "label": "browser@example.test",
+          "name": "Browser Tester"
+        },
         "attempt_count": 1,
         "attempts": [
           {
@@ -99,13 +104,9 @@
         ],
         "code": "",
         "due": 1792415923,
-        "email": "browser@example.test",
         "generation": 1,
-        "id": 1,
         "retries": 0,
-        "rid": "473a0bc18865e59ac780886af399e1cb",
-        "state": "accepted",
-        "participant": "11111111111111111111111111111111"
+        "state": "accepted"
       }
     ],
     "mailer_enabled": true,
@@ -135,70 +136,86 @@
     "event_total": 5,
     "events": [
       {
-        "email": "browser@example.test",
+        "participant": {
+          "reference": "11111111111111111111111111111111",
+          "label": "browser@example.test",
+          "name": "Browser Tester"
+        },
+        "client": null,
         "id": 17,
         "kind": {
           "type": "known",
           "value": "form_submitted"
         },
         "password_present": true,
-        "recipient_id": 1,
         "source": "legacy",
         "time": "2026-10-19T13:29:09Z",
         "edited": false,
         "username_present": null
       },
       {
-        "email": "browser@example.test",
+        "participant": {
+          "reference": "11111111111111111111111111111111",
+          "label": "browser@example.test",
+          "name": "Browser Tester"
+        },
+        "client": null,
         "id": 16,
         "kind": {
           "type": "known",
           "value": "link_clicked"
         },
         "password_present": null,
-        "recipient_id": 1,
         "source": "legacy",
         "time": "2026-10-19T13:26:28Z",
         "edited": false,
         "username_present": null
       },
       {
-        "email": "browser@example.test",
+        "participant": {
+          "reference": "11111111111111111111111111111111",
+          "label": "browser@example.test",
+          "name": "Browser Tester"
+        },
+        "client": null,
         "id": 15,
         "kind": {
           "type": "known",
           "value": "email_opened"
         },
         "password_present": null,
-        "recipient_id": 1,
         "source": "legacy",
         "time": "2026-10-19T13:24:43Z",
         "edited": false,
         "username_present": null
       },
       {
-        "email": "browser@example.test",
+        "participant": {
+          "reference": "11111111111111111111111111111111",
+          "label": "browser@example.test",
+          "name": "Browser Tester"
+        },
+        "client": null,
         "id": 2,
         "kind": {
           "type": "known",
           "value": "email_sent"
         },
         "password_present": null,
-        "recipient_id": 1,
         "source": "legacy",
         "time": "2026-10-19T13:18:43Z",
         "edited": false,
         "username_present": null
       },
       {
-        "email": "",
+        "participant": null,
+        "client": null,
         "id": 1,
         "kind": {
           "type": "known",
           "value": "campaign_created"
         },
         "password_present": null,
-        "recipient_id": null,
         "source": "legacy",
         "time": "2026-10-19T13:18:42Z",
         "edited": false,
@@ -215,21 +232,6 @@
       "reported": 0
     },
     "recipient_total": 1,
-    "recipients": [
-      {
-        "counts": {
-          "accepted": 1,
-          "opened": 1,
-          "clicked": 1,
-          "submitted": 1,
-          "reported": 0
-        },
-        "delivery": "accepted",
-        "email": "browser@example.test",
-        "id": 1,
-        "name": "Browser Tester"
-      }
-    ],
     "status": "Completed",
     "totals": {
       "accepted": 1,
@@ -281,6 +283,23 @@
         }
       }
     ],
-    "track_opens": true
+    "track_opens": true,
+    "participants": [
+      {
+        "participant": {
+          "reference": "11111111111111111111111111111111",
+          "label": "browser@example.test",
+          "name": "Browser Tester"
+        },
+        "counts": {
+          "accepted": 1,
+          "opened": 1,
+          "clicked": 1,
+          "submitted": 1,
+          "reported": 0
+        },
+        "delivery": "accepted"
+      }
+    ]
   }
 }

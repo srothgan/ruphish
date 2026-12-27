@@ -24,3 +24,14 @@ pub const SQLITE: &str = attribute!("printf('%032x',r.id)");
 pub const MYSQL: &str = attribute!("LOWER(LPAD(HEX(r.id),32,'0'))");
 #[allow(dead_code)] // Not every test binary seeds a server provider.
 pub const POSTGRES: &str = attribute!("lpad(to_hex(r.id),32,'0')");
+
+/// The reference these statements give the participant of an audience row.
+#[allow(dead_code)] // Not every test binary selects seeded participants.
+pub fn reference(result: i64) -> ruphish_application::reporting::ParticipantReference {
+    ruphish_application::reporting::ParticipantReference::parse(&format!("{result:032x}")).unwrap()
+}
+/// The audience row whose seeded participant a view shows.
+#[allow(dead_code)] // Not every test binary reads seeded participants back.
+pub fn result(shown: &ruphish_application::reporting::ParticipantView) -> i64 {
+    i64::from_str_radix(shown.reference.as_ref().unwrap().as_str(), 16).unwrap()
+}

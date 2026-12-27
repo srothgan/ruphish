@@ -2,20 +2,17 @@
 //! Everything outside the results view must agree on what happened and differ only in how it
 //! refers to a participant.
 use super::pseudonymous_reporting::{
-    FIREFOX, MARKERS, ORIGIN, audience, filter, journey, pseudonymous, rid, selection,
+    FIREFOX, MARKERS, ORIGIN, audience, filter, journey, selection,
 };
 use super::query_work::Inspector;
 use super::*;
 use ruphish_application::{
-    campaign::{Audience, DeliveryView, ParticipantEvent},
+    campaign::{DeliverySelection, DeliveryView},
     event_edit::{Action, Change, Presence, Value},
     integrations::WebhookEdit,
     reporting::{Mode, ParticipantReference},
 };
-use ruphish_domain::{
-    campaign::DeliveryState,
-    events::{Kind as EventKind, RecordedKind},
-};
+use ruphish_domain::events::{Kind as EventKind, RecordedKind};
 use std::{
     collections::BTreeMap,
     io::{Read, Write},
@@ -28,15 +25,18 @@ use webhook_receiver::Receiver;
 #[path = "../../../../tests/support/webhook_receiver.rs"]
 mod webhook_receiver;
 
-/// One campaign of the pair and its operational delivery view.
+/// One campaign of the pair, its public tracking identifiers and its delivery view.
 struct Launched {
     id: i64,
+    rids: BTreeMap<String, String>,
     delivery: DeliveryView,
 }
 impl Launched {
-    fn row(&self, name: &str) -> &campaign::DeliveryItem {
-        let rid = rid(&self.delivery, name);
-        self.delivery.items.iter().find(|r| r.rid == rid).unwrap()
+    /// The participant whose label contains `text`.
+    fn participant(&self, text: &str) -> ParticipantReference {
+        let mut rows = self.delivery.items.iter();
+        let row = rows.find(|r| r.participant.label.contains(text)).unwrap();
+        row.participant.reference.clone().unwrap()
     }
 }
 
@@ -52,14 +52,11 @@ async fn launch(
     input.name = format!("Side by side {mode:?}");
     let campaigns = db.campaigns();
     let created = campaigns.create(actor, input, now).await.unwrap();
-    assert_eq!(created.audience.mode(), mode);
-    let queued = campaigns
-        .deliveries(actor, created.id, 0, 50)
-        .await
-        .unwrap();
-    journey(db, &queued, now).await;
+    assert_eq!(created.reporting, mode);
+    let rids = journey(db, created.id, now).await;
     Launched {
         id: created.id,
+        rids,
         delivery: campaigns
             .deliveries(actor, created.id, 0, 50)
             .await
@@ -143,30 +140,39 @@ async fn details(
         "membership of a source group is identity"
     );
     assert_eq!(named.groups.len(), 1);
-    let Audience::Pseudonymous {
-        participants,
-        events,
-    } = &hidden.audience
-    else {
-        panic!("a pseudonymous campaign loaded identity")
-    };
+    let labels: Vec<_> = hidden.participants.iter().map(|p| &p.view.label).collect();
     assert_eq!(
-        participants
-            .iter()
-            .map(|p| p.participant.number)
-            .collect::<Vec<_>>(),
-        [1, 2, 3]
+        labels,
+        [
+            "participant-1@pseudonymous.invalid",
+            "participant-2@pseudonymous.invalid",
+            "participant-3@pseudonymous.invalid"
+        ]
     );
+    for participant in &hidden.participants {
+        assert_eq!(
+            (
+                participant.view.name.as_str(),
+                participant.position.as_str()
+            ),
+            ("", "")
+        );
+    }
+    let ada = &named.participants[0];
+    assert_eq!(ada.view.label, MARKERS[0]);
+    assert_eq!(ada.view.name, "Adalind Zebraname");
+    assert_eq!(ada.position, "Marker-Position");
     // The same things happened at the same times, whoever is asking.
-    let mut seen: Vec<_> = events.iter().map(|e| (&e.time, &e.message)).collect();
-    let mut expected: Vec<_> = named
-        .events()
-        .iter()
-        .map(|e| (&e.time, &e.message))
-        .collect();
-    seen.sort();
-    expected.sort();
-    assert_eq!(seen, expected);
+    let history = |campaign: &campaign::Campaign| {
+        let mut events: Vec<_> = campaign
+            .events
+            .iter()
+            .map(|e| (e.time.clone(), e.message.clone(), e.participant.is_some()))
+            .collect();
+        events.sort();
+        events
+    };
+    assert_eq!(history(&hidden), history(&named));
     let progress = |campaign: &campaign::Campaign| {
         let mut members: Vec<_> = campaign
             .progress(now)
@@ -181,76 +187,114 @@ async fn details(
         campaign::progression(&hidden.progress(now)),
         [2, 2, 1, 1, 1]
     );
-    for ParticipantEvent {
-        time,
-        message,
-        details,
-        ..
-    } in events
-    {
-        let text = format!("{time} {message} {details}");
-        assert!(
-            !MARKERS.iter().any(|m| text.contains(m)) && !text.contains("firefox"),
-            "{text}"
-        );
-    }
-    let (rows, _) = pseudonymous(
-        db.reporting()
-            .analysis(actor, hidden.id, filter())
-            .await
-            .unwrap(),
-    );
-    let active = rows
+    let events: Vec<_> = hidden
+        .events
         .iter()
-        .find(|p| p.counts == [1, 1, 1, 1, 1])
-        .unwrap()
-        .subject
-        .clone();
+        .map(|e| (&e.view, e.client, &e.time, &e.message, &e.details))
+        .collect();
+    let events = format!("{events:?}");
+    for secret in MARKERS.into_iter().chain(["identity-marker", "Firefox"]) {
+        assert!(!events.contains(secret), "{secret} in {events}");
+    }
+    let analysis = db
+        .reporting()
+        .analysis(actor, hidden.id, filter())
+        .await
+        .unwrap();
+    let mut rows = analysis.participants.into_iter();
+    let active = rows.find(|p| p.counts == [1, 1, 1, 1, 1]).unwrap();
     assert!(
-        participants.iter().any(|p| p.participant == active),
+        hidden
+            .participants
+            .iter()
+            .any(|p| p.view == active.participant),
         "details and results name the same participant"
     );
-    active.reference
+    active.participant.reference.unwrap()
 }
 
-/// Delivery stays operational: addresses and attempts remain, without a way to a participant.
+/// Sending works alike in both modes and refers to participants as the results do.
 async fn delivery(db: &Database, actor: auth::Identity, hidden: &Launched, named: &Launched) {
     assert_eq!(hidden.delivery.campaign.reporting, Mode::Pseudonymous);
     assert_eq!(named.delivery.campaign.reporting, Mode::Identified);
     let outcomes = |launched: &Launched| {
-        ["ada", "bob", "cyd"].map(|name| {
-            let row = launched.row(name);
-            (row.email.clone(), row.state.as_str(), row.attempt_count)
-        })
-    };
-    assert_eq!(outcomes(hidden), outcomes(named));
-    assert!(
-        hidden
+        let mut rows: Vec<_> = launched
             .delivery
             .items
             .iter()
-            .all(|r| r.participant.is_none())
-    );
-    assert!(named.delivery.items.iter().all(|r| r.participant.is_some()));
+            .map(|row| (row.state.as_str(), row.attempt_count))
+            .collect();
+        rows.sort();
+        rows
+    };
+    assert_eq!(outcomes(hidden), outcomes(named));
+    let shown = |launched: &Launched| {
+        let mut rows: Vec<_> = launched
+            .delivery
+            .items
+            .iter()
+            .map(|row| row.participant.clone())
+            .collect();
+        rows.sort_by(|a, b| a.label.cmp(&b.label));
+        rows
+    };
+    for launched in [hidden, named] {
+        let results = db
+            .reporting()
+            .analysis(actor, launched.id, filter())
+            .await
+            .unwrap();
+        let results: Vec<_> = results
+            .participants
+            .into_iter()
+            .map(|row| row.participant)
+            .collect();
+        assert_eq!(shown(launched), results);
+    }
     let campaigns = db.campaigns();
-    let failed = hidden
-        .delivery
-        .items
-        .iter()
-        .find(|r| r.state == DeliveryState::Failed)
-        .unwrap();
-    let attempts = campaigns
-        .delivery_attempts(actor, hidden.id, failed.id, None)
-        .await
-        .unwrap();
-    assert_eq!(attempts.email, failed.email);
-    assert_eq!(attempts.attempts.len(), 1);
-    assert!(matches!(
-        campaigns
-            .delivery_attempts(actor, named.id, failed.id, None)
-            .await,
-        Err(Error::NotFound(_))
-    ));
+    let failed = |launched: &Launched| {
+        let mut rows = launched.delivery.items.iter();
+        let row = rows.find(|r| r.state.as_str() == "failed").unwrap();
+        row.participant.reference.clone().unwrap()
+    };
+    for (launched, other) in [(hidden, named), (named, hidden)] {
+        let failed = failed(launched);
+        let attempts = campaigns
+            .delivery_attempts(actor, launched.id, &failed, None)
+            .await
+            .unwrap();
+        assert_eq!(attempts.participant, failed);
+        assert_eq!(attempts.attempts.len(), 1);
+        assert_eq!(
+            attempts.attempts[0].message_id.is_some(),
+            launched.id == named.id,
+            "a message identifier leads to the address in mail server logs"
+        );
+        let one = |campaign| {
+            let selection = DeliverySelection::Participant(failed.clone());
+            campaigns.select_deliveries(actor, campaign, selection, 50)
+        };
+        let selected = one(launched.id).await.unwrap();
+        assert_eq!(selected.items.len(), 1);
+        assert_eq!(
+            selected.items[0].participant.reference.as_ref(),
+            Some(&failed)
+        );
+        assert!(selected.next_after.is_none());
+        assert!(matches!(one(other.id).await, Err(Error::NotFound(_))));
+        assert!(matches!(
+            campaigns
+                .delivery_attempts(actor, other.id, &failed, None)
+                .await,
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            campaigns
+                .resolve(actor, other.id, &failed, 1, "retry", 0)
+                .await,
+            Err(Error::NotFound(_))
+        ));
+    }
 }
 
 /// The dashboard counts both campaigns alike, and it and the directory tell them apart.
@@ -354,7 +398,7 @@ async fn deliver(
     panic!("webhook jobs did not drain");
 }
 
-/// Webhooks carry each event once, by pseudonym or by address, and a retry changes nothing.
+/// Webhooks carry each event once, with the participant its campaign shows, and a retry changes nothing.
 async fn webhooks(
     db: &Database,
     inspect: &mut Inspector,
@@ -379,41 +423,48 @@ async fn webhooks(
     }
     let mut messages: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     let mut credited = 0;
+    let ada = named.participant("zebra-ada");
     for body in bodies.values() {
         let text = std::str::from_utf8(body).unwrap();
         let value: serde_json::Value = serde_json::from_str(text).unwrap();
         let campaign = value["campaign_id"].as_i64().unwrap();
         let keys: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            keys,
+            [
+                "campaign_id",
+                "client",
+                "details",
+                "message",
+                "participant",
+                "reporting_mode",
+                "time"
+            ],
+            "both modes send the same shape"
+        );
+        let participant = &value["participant"];
         if campaign == hidden.id {
             assert_eq!(value["reporting_mode"], "pseudonymous");
-            assert_eq!(
-                keys,
-                [
-                    "campaign_id",
-                    "details",
-                    "message",
-                    "participant",
-                    "reporting_mode",
-                    "time"
-                ]
-            );
-            let secrets = hidden.delivery.items.iter().map(|r| r.rid.as_str());
-            for secret in MARKERS.into_iter().chain(secrets).chain(["firefox"]) {
+            assert!(value["client"].is_null());
+            let rids = hidden.rids.values().map(String::as_str);
+            for secret in MARKERS.into_iter().chain(rids).chain(["firefox"]) {
                 assert!(!text.contains(secret), "{secret} in {text}");
             }
-            let participant = &value["participant"];
             if participant["reference"] == active.as_str() {
                 credited += 1;
-                assert_eq!(
-                    participant["label"],
-                    format!("participant-{}@pseudonymous.invalid", participant["number"])
-                );
+                assert_eq!(participant["name"], "");
+                let label = participant["label"].as_str().unwrap();
+                assert!(label.ends_with("@pseudonymous.invalid"), "{label}");
             }
         } else {
             assert_eq!(campaign, named.id);
             assert_eq!(value["reporting_mode"], "identified");
-            assert!(value.get("participant").is_none());
-            assert!(value["email"].is_string());
+            if value["message"] == "Submitted Data" {
+                assert_eq!(participant["label"], MARKERS[0]);
+                assert_eq!(participant["name"], "Adalind Zebraname");
+                assert_eq!(participant["reference"], ada.as_str());
+                assert_eq!(value["client"]["browser"], "firefox");
+            }
         }
         messages
             .entry(campaign)
@@ -462,7 +513,7 @@ async fn corrections(
     now: i64,
 ) {
     let campaigns = db.campaigns();
-    let person = named.row("ada").participant.clone().unwrap();
+    let person = named.participant("zebra-ada");
     let anonymous = campaigns
         .participant_events(actor, hidden.id, active, None)
         .await
@@ -601,7 +652,7 @@ async fn corrections(
             Err(Error::NotFound(_))
         ));
     }
-    let bob = named.row("bob").participant.clone().unwrap();
+    let bob = named.participant("zebra-bob");
     let report = identified.events[0].record.id;
     assert!(
         campaigns
@@ -644,7 +695,7 @@ async fn corrupt(
         db.interactions()
             .interact(
                 ORIGIN,
-                rid(&hidden.delivery, name),
+                &hidden.rids[name],
                 interactions::Action::View { client: FIREFOX },
                 at,
             )

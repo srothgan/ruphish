@@ -12,7 +12,7 @@ use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use ruphish_contracts::campaign::reads;
 use ruphish_domain::{
     campaign::{CampaignStatus, DeliveryState},
-    reporting::{Mode, SortDirection},
+    reporting::{Mode, ParticipantReference, SortDirection},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -2010,8 +2010,7 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
     let selected_recipient = Memo::new(move |_| {
         query_params
             .with(|q| q.get("recipient"))
-            .and_then(|v| v.parse::<i64>().ok())
-            .filter(|id| *id > 0)
+            .and_then(|v| ParticipantReference::parse(&v))
     });
     let queries = expect_context::<CampaignQueries>();
     let cursors = RwSignal::new(Vec::<String>::new());
@@ -2032,21 +2031,14 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
         .context
         .observe_polling(move || id.get_value(), visible);
     let delivery_key = Memo::new(move |_| {
-        if let Some(recipient) = selected_recipient.get() {
-            (
-                id.get_value(),
-                recipient.to_string(),
-                "recipient".into(),
-                "asc".into(),
-            )
-        } else {
-            (
-                id.get_value(),
-                after.get(),
-                sorting.current.get().column,
-                sorting.order(),
-            )
-        }
+        let recipient = selected_recipient.get();
+        CampaignQueries::delivery_key(
+            id.get_value(),
+            recipient.as_ref().map(ParticipantReference::as_str),
+            &after.get(),
+            &sorting.current.get().column,
+            &sorting.order(),
+        )
     });
     let read = if section == Section::Delivery {
         queries.delivery.observe_polling(
@@ -2068,7 +2060,11 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
         data.with(|page| {
             page.as_ref()
                 .map(|page| {
-                    crate::shared::table_sort::row_positions(page.items.iter().map(|row| row.id))
+                    crate::shared::table_sort::row_positions(
+                        page.items
+                            .iter()
+                            .filter_map(|row| row.participant.reference.clone()),
+                    )
                 })
                 .unwrap_or_default()
         })
@@ -2153,7 +2149,11 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                 ),
                 _ => (
                     "POST",
-                    format!("/api/campaigns/{}/delivery/{}", id.get_value(), row["id"]),
+                    format!(
+                        "/api/campaigns/{}/delivery/{}",
+                        id.get_value(),
+                        text(&row, "participant")
+                    ),
                     Some(json!({"action":kind,"generation":row["generation"]})),
                 ),
             };
@@ -2329,7 +2329,13 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                                                 data.with(|p| p.as_ref().is_none_or(|p| p.items.is_empty()))
                                             })
                                             sorting=sorting
-                                            columns=vec!["", "email", "state", "due", "attempt_count"]
+                                            columns=vec![
+                                                "",
+                                                "participant",
+                                                "state",
+                                                "due",
+                                                "attempt_count",
+                                            ]
                                             label=trs!(ui.campaign_delivery)
                                             headers=vec![
                                                 trs!(ui.history),
@@ -2348,20 +2354,24 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                                                     data.with(|page| {
                                                         page.as_ref()
                                                             .map(|page| {
-                                                                page.items.iter().map(|row| row.id).collect::<Vec<_>>()
+                                                                page.items
+                                                                    .iter()
+                                                                    .filter_map(|row| row.participant.reference.clone())
+                                                                    .collect::<Vec<_>>()
                                                             })
                                                             .unwrap_or_default()
                                                     })
                                                 }
-                                                key=|id| *id
-                                                children=move |result| {
+                                                key=|reference| reference.clone()
+                                                children=move |reference| {
+                                                    let key = reference.clone();
                                                     crate::campaigns::delivery::rows::recipient_row(
                                                         api,
                                                         id,
-                                                        result,
+                                                        reference,
                                                         Signal::derive(move || {
                                                             let index = positions
-                                                                .with(|positions| positions.get(&result).copied());
+                                                                .with(|positions| positions.get(&key).copied());
                                                             data.with(|page| {
                                                                 page.as_ref()
                                                                     .and_then(|page| {
@@ -2451,9 +2461,21 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                                 "confirm_accepted" => {
                                     (
                                         leptos_i18n::t_string!(i18n, ui.confirm_smtp_acceptance),
-                                        leptos_i18n::t_string!(
-                                            i18n, ui.use_the_attempt_message_id_to_verify_acceptance_in_your_mail_server_before_recor
-                                        ),
+                                        if context
+                                            .data
+                                            .with_untracked(|c| {
+                                                c.as_ref()
+                                                    .is_some_and(|c| c.reporting_mode == Mode::Pseudonymous)
+                                            })
+                                        {
+                                            leptos_i18n::t_string!(
+                                                i18n, ui.pseudonymous_confirm_acceptance
+                                            )
+                                        } else {
+                                            leptos_i18n::t_string!(
+                                                i18n, ui.use_the_attempt_message_id_to_verify_acceptance_in_your_mail_server_before_recor
+                                            )
+                                        },
                                         leptos_i18n::t_string!(i18n, ui.confirm_accepted),
                                     )
                                 }

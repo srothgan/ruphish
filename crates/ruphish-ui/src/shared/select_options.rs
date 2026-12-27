@@ -81,12 +81,12 @@ impl Options {
         }
     }
 }
-/// Show the person's name first; unnamed recipients retain an unambiguous address.
-pub fn recipient_label(name: &str, email: &str) -> String {
+/// Show the person's name first; unnamed recipients retain an unambiguous label.
+pub fn recipient_label(name: &str, label: &str) -> String {
     if name.trim().is_empty() {
-        email.into()
+        label.into()
     } else {
-        format!("{} · {email}", name.trim())
+        format!("{} · {label}", name.trim())
     }
 }
 #[cfg(test)]

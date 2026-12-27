@@ -109,16 +109,14 @@ pub(super) async fn exercise(
             .await,
         Err(Error::InUse)
     ));
-    let deliveries = campaigns
-        .deliveries(actor, campaign.id, 0, 50)
-        .await
-        .unwrap();
-    let rid = &deliveries.items[0].rid;
+    let claim = campaigns.claim(now).await.unwrap().unwrap();
+    assert_eq!(claim.campaign_id, campaign.id);
+    let rid = &claim.message.rid;
     let before = campaigns
         .get(actor, campaign.id)
         .await
         .unwrap()
-        .events()
+        .events
         .len();
     for _ in 0..2 {
         let interactions::Output::Html { html, csp } = public
@@ -142,7 +140,7 @@ pub(super) async fn exercise(
             .get(actor, campaign.id)
             .await
             .unwrap()
-            .events()
+            .events
             .len(),
         before
     );
@@ -177,7 +175,7 @@ pub(super) async fn exercise(
             .get(actor, campaign.id)
             .await
             .unwrap()
-            .events()
+            .events
             .len(),
         before + 1
     );

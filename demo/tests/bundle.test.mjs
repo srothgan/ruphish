@@ -55,11 +55,11 @@ test('the generated browser bundle logs in and reads real starter content withou
       new URL('../../crates/ruphish-ui/assets/recipient-template.csv', import.meta.url),
       'utf8',
     );
-    const review = async (content) => {
+    const review = async (content, columns) => {
       const request = new Request('https://demo.example.test/api/import/group/review', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ content }),
+        body: JSON.stringify({ content, columns }),
       });
       return bundle.requestPromise(bundle.startRequest(request, 1000, () => {}, false));
     };
@@ -78,7 +78,9 @@ test('the generated browser bundle logs in and reads real starter content withou
     );
     assert.equal(download.status, 200);
     assert.ok(download.file instanceof Blob);
-    const exported = JSON.parse((await review(await download.file.text())).body);
+    const exported = JSON.parse(
+      (await review(await download.file.text(), ['Participant', 'Name', '', 'Position'])).body,
+    );
     assert.ok(exported.columns.includes('Send Date (UTC)'));
     assert.ok(exported.columns.includes('Modified Date (UTC)'));
     assert.equal(exported.targets.length, completed.total);

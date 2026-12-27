@@ -23,9 +23,9 @@ Campaign matching uses the exact email address, including capitalization. For ex
 
 ## Pseudonymize results
 
-Turn on **Pseudonymize results** to replace names and email addresses with a label such as `participant-1@pseudonymous.invalid` in results, exports, and webhooks. The campaign is marked **Pseudonymous** wherever it is listed. The setting is off by default.
+Turn on **Pseudonymize results** to replace names and email addresses with a pseudonym such as `participant-1@pseudonymous.invalid` in **Sending**, **Results**, exports, and webhooks. The campaign is marked **Pseudonymous** wherever it is listed. The setting is off by default.
 
-You can change this while the campaign is a draft, but not after launch. **Sending** shows addresses in both cases. See [pseudonymous campaigns](../results/view-campaign-results.md#pseudonymous-campaigns) for what stays visible.
+You can change this while the campaign is a draft, but not after launch. Drafts and the launch review still show the people you select. Before you rely on it, read [how someone could still be identified](../results/view-campaign-results.md#pseudonymous-campaigns).
 
 ## Select content and the campaign address
 

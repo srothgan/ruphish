@@ -9,11 +9,11 @@ These endpoints require `view_objects`. Results distinguish observed event total
 
 ## GET `/api/campaigns/{id}/results`
 
-Read filtered counts, recipient rows, events, and time buckets.
+Read filtered counts, participant rows, events, and time buckets.
 
 **Request:** Query: reporting::Filter. **Response:** `200 OK`, `campaign::reads::Results` as `application/json`.
 
-This independent example shows an active campaign with one public click. The source filter excludes SMTP and campaign-lifecycle events from the observed counts; delivery state remains visible on the recipient row.
+This independent example shows an active campaign with one public click. The source filter excludes SMTP and campaign-lifecycle events from the observed counts; delivery state remains visible on the participant row.
 
 ```sh
 curl --request GET "$RUPHISH_URL/api/campaigns/1/results?source=public&offset=0&limit=50" \
@@ -68,11 +68,13 @@ Example response:
   },
   "recipient_total": 1,
   "event_total": 1,
-  "recipients": [
+  "participants": [
     {
-      "id": 1,
-      "email": "ada@example.com",
-      "name": "Ada Lovelace",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "delivery": "accepted",
       "counts": {
         "accepted": 0,
@@ -92,8 +94,11 @@ Example response:
       },
       "edited": false,
       "id": 3,
-      "recipient_id": 1,
-      "email": "ada@example.com",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "time": "2026-11-03T12:00:00Z",
       "kind": {
         "type": "known",
@@ -136,19 +141,17 @@ Example response:
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `recipient` | `integer or null` | Recipient row identity. |
-| `recipients` | `string` | Comma-separated recipient identities for multi-selection; empty means all. |
-| `participant` | `string or null` | Participant reference; pseudonymous campaigns only. |
-| `participants` | `string` | Comma-separated participant references for multi-selection; empty means all. Pseudonymous campaigns only. |
+| `participant` | `string or null` | Participant reference. |
+| `participants` | `string` | Comma-separated participant references for multi-selection; empty means all. |
 | `from` | `integer or null` | Inclusive UTC seconds. |
 | `until` | `integer or null` | Exclusive UTC seconds. |
-| `event` | `string` | Select recipients with any of these comma-separated event identifiers in the time/source scope, retaining all their scoped events. Empty means no selection. Validated by HTTP. |
-| `search` | `string` | Recipient search. |
+| `event` | `string` | Select participants with any of these comma-separated event identifiers in the time/source scope, retaining all their scoped events. Empty means no selection. Validated by HTTP. |
+| `search` | `string` | Text within a label or name, or a whole reference. |
 | `source` | `string` | Observation source supplied by the client; the HTTP boundary validates it. |
 | `event_sort` | `EventSort` | Event ordering before pagination. |
-| `event_order` | `SortDirection` | Event direction, independent of recipient ordering. |
-| `sort` | `RecipientSort` | Recipient ordering before pagination, independent of event ordering. |
-| `order` | `SortDirection` | Sort direction; equal values always use ascending recipient identity. |
+| `event_order` | `SortDirection` | Event direction, independent of participant ordering. |
+| `sort` | `RecipientSort` | Participant ordering before pagination, independent of event ordering. |
+| `order` | `SortDirection` | Sort direction; equal values follow ascending label order. |
 | `offset` | `integer` | Row offset. |
 | `limit` | `integer` | Page length. |
 | `format` | `string` | Download format. |
@@ -156,21 +159,20 @@ Example response:
 
 | Parameter | Accepted values and behavior |
 | --- | --- |
-| recipient / recipients | A numeric recipient ID, or comma-separated numeric IDs. Omission or an empty multi-selection selects all. |
-| participant / participants | A 32-character reference, or comma-separated references. Omission or an empty multi-selection selects all. |
+| participant / participants | A 32-character reference, or up to 200 comma-separated references. Omission or an empty multi-selection selects all. A malformed reference returns `400`, and one from another campaign `404`. |
 | from / until | Inclusive start and exclusive end in Unix seconds; start must precede end. |
-| event | Comma-separated keys: `campaign_created`, `email_sent`, `email_error`, `email_opened`, `link_clicked`, `form_submitted`, `email_reported`, `delivery_reconciled`. Selects recipients with any matching event and retains their other scoped events. |
+| event | Comma-separated keys: `campaign_created`, `email_sent`, `email_error`, `email_opened`, `link_clicked`, `form_submitted`, `email_reported`, `delivery_reconciled`. Selects participants with any matching event and retains their other scoped events. |
 | source | `operator`, `legacy`, `application`, `public`, or `mailbox`; empty means all. |
-| sort / order | Recipient sort: `email` (default), `name`, `participant` (pseudonymous campaigns, where it is the default), `delivery`, `accepted`, `opened`, `clicked`, `submitted`, `reported`. Direction: `asc` (default) or `desc`. |
+| sort / order | Participant sort: `participant` (default, by label), `name`, `delivery`, `accepted`, `opened`, `clicked`, `submitted`, `reported`. Direction: `asc` (default) or `desc`. |
 | event_sort / event_order | Event sort: `time` (default), `kind`, `source`, or `password_present`. Direction defaults to `desc`. |
-| offset / limit | Defaults 0 and 50. Limit must be 1–200. Recipient and event orderings are independent. |
-| format / scope | Export only: `csv` or `xlsx`; `events`, `recipients`, or `all`. CSV cannot use `all`. Defaults: `csv`, `events`. |
+| offset / limit | Defaults 0 and 50. Limit must be 1–200. Participant and event orderings are independent. |
+| format / scope | Export only: `csv` or `xlsx`; `events`, `recipients` (the participant table), or `all`. CSV cannot use `all`. Defaults: `csv`, `events`. |
 
 ### Response fields
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `reporting_mode` | `string` | `identified` or `pseudonymous`; selects the row fields described under [reporting mode](#reporting-mode). |
+| `reporting_mode` | `string` | `identified` or `pseudonymous`. See [reporting mode](#reporting-mode). |
 | `track_opens` | `boolean` | Whether open counts represent an enabled observation channel. |
 | `first_observed` | `ObservationTimes` | First observed UTC second per metric, before pagination; absent without valid evidence. |
 | `last_observed` | `ObservationTimes` | Latest observed UTC second per metric, before pagination. |
@@ -179,36 +181,33 @@ Example response:
 | `status` | `CampaignStatus` | Lifecycle state. |
 | `as_of` | `integer` | Snapshot UTC seconds. |
 | `audience` | `integer` | Unfiltered audience size. |
-| `unique` | `Counts` | Unique recipients per observed event type. |
-| `progression` | `Counts` | Cumulative recipient progression. |
+| `unique` | `Counts` | Unique participants per observed event type. |
+| `progression` | `Counts` | Cumulative participant progression. |
 | `totals` | `Counts` | Effective event counts. |
-| `recipient_total` | `integer` | Matching recipients before pagination. |
+| `recipient_total` | `integer` | Matching participants before pagination. |
 | `event_total` | `integer` | Matching events before pagination. |
-| `recipients` | `ResultRecipient[]` | Recipient page. |
+| `participants` | `ResultParticipant[]` | Participant page. |
 | `events` | `ResultEvent[]` | Event page. |
 | `buckets` | `Bucket[]` | Chart intervals. |
 | `participant_buckets` | `Bucket[]` | Cumulative distinct participants per action, independent of pagination. |
 | `bucket_seconds` | `integer` | Interval width in seconds. |
 
-`Counts` always contains integer `accepted`, `opened`, `clicked`, `submitted`, and `reported` members. `totals` counts observations, including repeats. `unique` counts recipients with each observed event. `progression` also counts submissions as clicks and opens, and clicks as opens; it never infers SMTP acceptance. `first_observed` and `last_observed` use those same five keys with nullable Unix timestamps, without progression inference.
+`Counts` always contains integer `accepted`, `opened`, `clicked`, `submitted`, and `reported` members. `totals` counts observations, including repeats. `unique` counts participants with each observed event. `progression` also counts submissions as clicks and opens, and clicks as opens; it never infers SMTP acceptance. `first_observed` and `last_observed` use those same five keys with nullable Unix timestamps, without progression inference.
 
-### Recipient, event, and bucket fields
+### Participant, event, and bucket fields
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `id` | `integer` | Recipient identity. |
-| `email` | `string` | Administrator-supplied address. |
-| `name` | `string` | Administrator-supplied name. |
-| `delivery` | `DeliveryState` | Current transport outcome. Every recipient has one; imported recipients without queued work carry the outcome their Gophish status recorded. |
+| `participant` | `ParticipantView` | The person this row is about. See [participants](#participants). |
+| `delivery` | `DeliveryState` | Current transport outcome. Every participant has one; imported recipients without queued work carry the outcome their Gophish status recorded. |
 | `counts` | `Counts` | Observed event counts. |
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `client` | `Info or null` | Immutable coarse request categories; absent for historical or non-client observations. |
+| `client` | `Info or null` | Immutable coarse request categories; null for historical or non-client observations and in a pseudonymous campaign. |
 | `edited` | `boolean` | Whether an operator has changed the event values since creation. |
 | `id` | `integer` | Event identity. |
-| `recipient_id` | `integer or null` | Recipient when resolvable. |
-| `email` | `string` | Administrator-supplied address. |
+| `participant` | `ParticipantView or null` | The person who caused the event; null for campaign-wide events. |
 | `time` | `string` | Normalized UTC timestamp. |
 | `kind` | `events::RecordedKind` | Event kind. |
 | `source` | `Source` | Observation provenance. |
@@ -228,46 +227,33 @@ A recorded event kind is tagged JSON, for example:
 
 Imported unrecognized kinds use `{"type":"historical","value":"Original label"}`. Presence fields record booleans, not entered usernames or passwords. Null means unknown evidence; it is different from false.
 
+### Participants
+
+Results, delivery rows, campaign details, webhooks, and exports describe a person with the same three fields, called `ParticipantView` in this reference:
+
+| Attribute | Type | Contract |
+| --- | --- | --- |
+| `reference` | `string or null` | Random 32-character reference, valid only within its campaign. Use it to select results, [delivery](delivery-and-history.md), and [events](event-corrections.md). Null only for imported history whose address matched no single recipient. |
+| `label` | `string` | The recipient's address, or the pseudonym in a pseudonymous campaign. |
+| `name` | `string` | The recipient's name; empty when unknown and in a pseudonymous campaign. |
+
 ### Reporting mode
 
 Every campaign reports in one mode, fixed when it is created. Set `reporting_mode` when [creating a campaign](campaigns.md#prepare-and-launch) or saving a [draft](campaign-drafts.md#configuration-fields); the default is `identified`.
 
-A pseudonymous campaign records and reports the same observations: totals, progression, charts, delivery states, event kinds, and event times are identical. Only the way it refers to a person differs. Rows carry a `participant` instead of recipient fields:
+Both modes use the same routes, fields, filters, and sort keys, and record the same totals, progression, charts, delivery states, event kinds, and event times. In a pseudonymous campaign, a participant looks like this:
 
 ```json
 {
-  "participant": {
-    "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
-    "number": 1,
-    "label": "participant-1@pseudonymous.invalid"
-  },
-  "delivery": "accepted",
-  "counts": {
-    "accepted": 1,
-    "opened": 1,
-    "clicked": 1,
-    "submitted": 0,
-    "reported": 0
-  }
+  "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+  "label": "participant-1@pseudonymous.invalid",
+  "name": ""
 }
 ```
 
-| Attribute | Type | Contract |
-| --- | --- | --- |
-| `reference` | `string` | Random 32-character reference, valid only within its campaign. Use it to select a participant's results and [events](event-corrections.md). |
-| `number` | `integer` | Participant number within the campaign, assigned in random order. |
-| `label` | `string` | Display text on a reserved domain that can never receive mail. It is not an address. |
+The number in the label is assigned at random, and the label can never receive mail. `position` is empty; `client` and the `message_id` of a delivery attempt are null. After the campaign is created, its responses, exports, and webhooks contain no names, addresses, or groups, and searching for a name or address finds nothing.
 
-| Identified | Pseudonymous |
-| --- | --- |
-| `recipients` with `id`, `email`, `name` | `participants` with `participant` |
-| `events` with `recipient_id`, `email`, `client` | `events` with `participant`, null for campaign-wide events |
-| Selection by `recipient` or `recipients`; `sort` by `email` (default) or `name` | Selection by `participant` or `participants`; `sort` by `participant` (default) |
-| `search` matches address and name | `search` matches label and reference |
-
-Using the other mode's selector or sort key returns `400`. Names, addresses, positions, group membership, client categories, public tracking tokens, and recipient IDs never appear in pseudonymous results, and searching for them finds nothing.
-
-Pseudonymous reporting is not anonymous. The [delivery view](delivery-and-history.md) keeps the addresses that sending needs, and exact times can be matched against it or against other systems such as mail and proxy logs.
+Pseudonymous reporting is not anonymous. The database and its backups store which recipient each pseudonym belongs to, recipient groups still contain the names, and exact times can be matched against mail or proxy logs.
 
 ### Client observations
 
@@ -298,16 +284,16 @@ curl --request GET "$RUPHISH_URL/api/campaigns/1/export?format=csv&scope=events"
 Example `text/csv; charset=utf-8` response for a selection with no events:
 
 ```csv
-Event ID,Recipient ID,Email,Time (UTC),Event,Source,Password present,Edited,Browser,Operating system,Device
+Event ID,Participant,Participant reference,Time (UTC),Event,Source,Password present,Edited,Browser,Operating system,Device
 ```
 
-For a workbook containing both tables, request `?format=xlsx&scope=all` and save the response as `.xlsx`. Its media type is `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`; the response is binary, not JSON. Export contains the selected snapshot rather than just the current on-screen page. Recipient send and modification dates are whole UTC seconds, while event times keep their recorded precision. CSV cells beginning with spreadsheet formula characters are prefixed to prevent formula execution.
+For a workbook containing both tables, request `?format=xlsx&scope=all` and save the response as `.xlsx`. Its media type is `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`; the response is binary, not JSON. Export contains the selected snapshot rather than just the current on-screen page. Participant send and modification dates are whole UTC seconds, while event times keep their recorded precision. CSV cells beginning with spreadsheet formula characters are prefixed to prevent formula execution.
 
-An export of a pseudonymous campaign uses the same routes, scopes, filters, and limits, and names participants instead of recipients:
+The tables and columns are the same in both reporting modes:
 
-| Table | Identified columns | Pseudonymous columns |
-| --- | --- | --- |
-| `recipients` | Recipient ID, Email, Name, First Name, Last Name, Position | Participant, Participant reference |
-| `events` | Recipient ID, Email, Browser, Operating system, Device | Participant, Participant reference; both empty for campaign-wide events |
+| Table | Columns |
+| --- | --- |
+| `recipients` | Participant, Participant reference, Name, Position, Delivery, Accepted events, Open events, Click events, Submission events, Report events, Send Date (UTC), Modified Date (UTC) |
+| `events` | Event ID, Participant, Participant reference, Time (UTC), Event, Source, Password present, Edited, Browser, Operating system, Device |
 
-All other columns are the same in both modes. **Participant** holds the label and **Participant reference** the reference from the results. In a workbook, the **Recipients** sheet is named **Participants**, and **Summary** lists the selected participant references.
+**Participant** holds the label and **Participant reference** the reference from the results; both are empty for campaign-wide events. For a pseudonymous campaign, **Name**, **Position**, **Browser**, **Operating system**, and **Device** are empty. A workbook always has a **Summary** sheet, and **Participants** or **Events** depending on the scope.

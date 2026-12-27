@@ -3,7 +3,6 @@ use crate::api::client::Api;
 use crate::campaigns::queries::CampaignQueries;
 use crate::campaigns::results::chart::ActivityChart;
 use crate::campaigns::results::chart::labels;
-use crate::campaigns::results::model::{identity_column, select_people, selected_people};
 use crate::campaigns::results::state::address;
 use crate::shared::components::*;
 use crate::shared::datetime::display::local_input;
@@ -46,8 +45,6 @@ pub(crate) fn filters() -> Memo<Filter> {
     Memo::new(move |_| {
         let get = |key: &str| query.with(|q| q.get(key));
         Filter {
-            recipient: None,
-            recipients: get("recipients").unwrap_or_default(),
             participants: get("participants").unwrap_or_default(),
             from: get("from").and_then(|s| s.parse().ok()),
             until: get("until").and_then(|s| s.parse().ok()),
@@ -105,7 +102,9 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             page.as_ref()
                 .map(|page| {
                     crate::shared::table_sort::row_positions(
-                        page.people.iter().map(|person| person.selector.clone()),
+                        page.participants
+                            .iter()
+                            .filter_map(|row| row.participant.reference.clone()),
                     )
                 })
                 .unwrap_or_default()
@@ -126,15 +125,12 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             )
         })
     };
-    // Constant for a campaign; the table is created only after its first results arrive.
-    let identity =
-        move || identity_column(data.with(|v| v.as_ref().map(|v| v.mode).unwrap_or_default()));
     let sorting = TableSorting {
         current: Signal::derive(move || crate::shared::table_sort::Sort {
             column: serde_json::to_value(filters.get().sort)
                 .ok()
                 .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_else(|| identity().to_owned()),
+                .unwrap_or_default(),
             order: filters.get().order,
         }),
         change: Callback::new(move |current: crate::shared::table_sort::Sort| {
@@ -150,7 +146,14 @@ fn detail(api: Api, id: i64) -> impl IntoView {
     Effect::new(move |_| {
         let filter = filters.get();
         let zone = untrack(crate::shared::datetime::display::zone);
-        selected.set(selected_people(&filter));
+        selected.set(
+            filter
+                .participants
+                .split(',')
+                .filter(|reference| !reference.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        );
         selected_event.set(filter.event.clone());
         source.set(filter.source.clone());
         from.set(local_input(filter.from, &zone));
@@ -172,13 +175,17 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                 .map_err(|e| e.message)
                 .map(|value| {
                     let rows = value
-                        .people
+                        .participants
                         .iter()
-                        .map(|p| {
-                            (
-                                p.selector.clone(),
-                                crate::shared::select_options::recipient_label(&p.name, &p.label),
-                            )
+                        .filter_map(|row| {
+                            let participant = &row.participant;
+                            Some((
+                                participant.reference.as_ref()?.as_str().to_owned(),
+                                crate::shared::select_options::recipient_label(
+                                    &participant.name,
+                                    &participant.label,
+                                ),
+                            ))
                         })
                         .collect();
                     (rows, value.recipient_total as usize)
@@ -215,7 +222,8 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             ),
         ) {
             (Ok(from), Ok(until)) if !matches!((from,until),(Some(a),Some(b)) if a>=b) => {
-                let mut filter = Filter {
+                go(Filter {
+                    participants: selected.with_untracked(|selected| selected.join(",")),
                     from,
                     until,
                     event: selected_event.get_untracked(),
@@ -225,9 +233,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                     sort: filters.get_untracked().sort,
                     order: filters.get_untracked().order,
                     ..Default::default()
-                };
-                selected.with_untracked(|selected| select_people(&mut filter, selected));
-                go(filter);
+                });
             }
             _ => message.error({
                 leptos_i18n::t_string!(
@@ -446,12 +452,12 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                     <h2>{tr!(ui.participants)}</h2>
                     <DataTable
                         empty=Signal::derive(move || {
-                            data.with(|p| p.as_ref().is_none_or(|p| p.people.is_empty()))
+                            data.with(|p| p.as_ref().is_none_or(|p| p.participants.is_empty()))
                         })
                         label=trs!(ui.recipient_observations)
                         sorting=sorting
                         columns=vec![
-                            untrack(identity),
+                            "participant",
                             "opened",
                             "clicked",
                             "submitted",
@@ -476,23 +482,23 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                 data.with(|v| {
                                     v.as_ref()
                                         .map(|v| {
-                                            v.people
+                                            v.participants
                                                 .iter()
-                                                .map(|person| person.selector.clone())
+                                                .filter_map(|row| row.participant.reference.clone())
                                                 .collect::<Vec<_>>()
                                         })
                                         .unwrap_or_default()
                                 })
                             }
-                            key=|selector| selector.clone()
-                            children=move |selector| {
-                                let selector = StoredValue::new(selector);
+                            key=|reference| reference.clone()
+                            children=move |reference| {
+                                let reference = StoredValue::new(reference);
                                 let row = Signal::derive(move || {
                                     data.get()
                                         .zip(
                                             positions
                                                 .with(|p| {
-                                                    selector.with_value(|selector| p.get(selector).copied())
+                                                    reference.with_value(|reference| p.get(reference).copied())
                                                 }),
                                         )
                                 });
@@ -503,7 +509,9 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                 {move || {
                                                     row.get()
                                                         .and_then(|(page, index)| {
-                                                            page.people.get(index).map(|person| person.label.clone())
+                                                            page.participants
+                                                                .get(index)
+                                                                .map(|row| row.participant.label.clone())
                                                         })
                                                 }}
                                             </span>
@@ -511,7 +519,9 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                 {move || {
                                                     row.get()
                                                         .and_then(|(page, index)| {
-                                                            page.people.get(index).map(|person| person.name.clone())
+                                                            page.participants
+                                                                .get(index)
+                                                                .map(|row| row.participant.name.clone())
                                                         })
                                                 }}
                                             </small>
@@ -532,9 +542,9 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                             <ActivityIndicator recorded=Signal::derive(move || {
                                                                 row.get()
                                                                     .is_some_and(|(page, position)| {
-                                                                        page.people
+                                                                        page.participants
                                                                             .get(position)
-                                                                            .is_some_and(|person| person.counts.values()[index] > 0)
+                                                                            .is_some_and(|row| row.counts.values()[index] > 0)
                                                                     })
                                                             }) />
                                                         </Show>
@@ -557,7 +567,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
                                                 view! {
                                                     <ActionLink href=crate::campaigns::results::state::recipient_address(
                                                         id,
-                                                        &selector.get_value(),
+                                                        reference.get_value().as_str(),
                                                         &origin,
                                                     )>{tr!(ui.recipient_analysis)}</ActionLink>
                                                 }

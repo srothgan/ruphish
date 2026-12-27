@@ -21,7 +21,7 @@ Downloads include all matching rows, not just the visible table page. Recipient 
 | --- | --- |
 | Recipient activity CSV | One row per recipient, including identity, delivery state, and counts of recorded events. |
 | Individual events CSV | One row per event, including time, source, edited status, and available presence/client observations. |
-| Excel | A workbook with Summary, Recipients, and Events sheets. |
+| Excel | A workbook with Summary, Participants, and Events sheets. |
 
 The individual **Recipient activity** page also offers an export for that person's history.
 
@@ -35,9 +35,9 @@ Exports contain current event values and omit deleted events. The source identif
 
 ## Pseudonymous campaigns
 
-Downloads of a [pseudonymous campaign](view-campaign-results.md#pseudonymous-campaigns) show each person's pseudonym and reference instead of their name, address, and position. Client categories are left out. Counts, delivery states, events, and times stay the same, and the reference identifies the same participant in every download of that campaign.
+Downloads of a [pseudonymous campaign](view-campaign-results.md#pseudonymous-campaigns) show pseudonyms instead of addresses and leave the name, position, browser, operating-system, and device columns empty. The participant reference stays the same in every download of that campaign, so you can use it to match rows.
 
-Exact times and small groups can still allow someone to work out who a participant is, so share these files with the same care.
+Share these files as carefully as other results. Someone may still [work out who a participant is](view-campaign-results.md#pseudonymous-campaigns).
 
 ## Interpret dates and empty values
 

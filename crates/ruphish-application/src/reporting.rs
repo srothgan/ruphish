@@ -5,7 +5,7 @@ pub use ruphish_domain::{
     campaign::{CampaignStatus, DeliveryState},
     events::{Kind, RecordedKind},
     reporting::{
-        CampaignId, Mode, Observations, ParticipantId, ParticipantReference, Pseudonym,
+        CampaignId, Mode, Observations, ParticipantId, ParticipantReference, ParticipantView,
         RecipientId, RecipientSort, Source,
     },
 };
@@ -36,16 +36,9 @@ impl Participant {
 /// One query owns filter semantics across tables, charts and exports.
 #[derive(Clone)]
 pub struct Filter {
-    /// Exact recipient row identity of an identified campaign, never an email supplied as
-    /// authorization.
-    pub recipient: Option<i64>,
-    /// Selected recipient identities of an identified campaign, intersected with the
-    /// single-recipient filter.
-    pub recipients: Vec<i64>,
-    /// Exact participant of a pseudonymous campaign.
+    /// Exact participant of the campaign.
     pub participant: Option<ParticipantReference>,
-    /// Selected participants of a pseudonymous campaign, intersected with the
-    /// single-participant filter.
+    /// Selected participants, intersected with the single-participant filter.
     pub participants: Vec<ParticipantReference>,
     /// Inclusive UTC Unix seconds.
     pub from: Option<i64>,
@@ -54,8 +47,7 @@ pub struct Filter {
     /// Select recipients with any of these event types in the time/source scope.
     /// Retain all scoped event types for those recipients; empty means no event selection.
     pub event: Vec<ruphish_domain::events::Kind>,
-    /// Case-insensitive substring of the identity reporting shows: name or email when
-    /// identified, participant label or reference when pseudonymous.
+    /// Case-insensitive substring of the label or name the campaign shows, or a whole reference.
     pub search: String,
     /// Report source, or no restriction.
     pub source: Option<Source>,
@@ -63,9 +55,9 @@ pub struct Filter {
     pub event_sort: ruphish_domain::reporting::EventSort,
     /// Event direction, independent of recipient ordering.
     pub event_order: ruphish_domain::reporting::SortDirection,
-    /// Recipient ordering before pagination; absent orders by the mode's identity column.
-    pub sort: Option<RecipientSort>,
-    /// Sort direction; equal values always use ascending recipient identity.
+    /// Participant ordering before pagination.
+    pub sort: RecipientSort,
+    /// Sort direction; equal values are always in label order.
     pub order: ruphish_domain::reporting::SortDirection,
     /// Pagination offset, bounded at the boundary.
     pub offset: usize,
@@ -78,36 +70,16 @@ impl Filter {
         if !ruphish_domain::reporting::valid_window(self.from, self.until, self.limit)
             || self.offset > 1_000_000
             || self.search.len() > 256
-            || self.recipients.len() > 200
             || self.participants.len() > 200
-            || self.recipients.iter().any(|id| *id <= 0)
         {
             return Err(Error::Invalid("analysis_invalid_filter".into()));
         }
         Ok(())
     }
-    /// Reject selectors and columns that belong to the other reporting mode, so a pseudonymous
-    /// report never accepts a recipient identity as a hidden selector.
-    pub fn validate_for(&self, mode: Mode) -> Result<(), Error> {
-        let foreign = match mode {
-            Mode::Identified => self.participant.is_some() || !self.participants.is_empty(),
-            Mode::Pseudonymous => self.recipient.is_some() || !self.recipients.is_empty(),
-        };
-        if foreign || self.sort.is_some_and(|sort| !sort.available(mode)) {
-            return Err(Error::Invalid("analysis_invalid_filter".into()));
-        }
-        Ok(())
-    }
-    /// The recipient ordering a report of `mode` applies.
-    pub fn sort_for(&self, mode: Mode) -> RecipientSort {
-        self.sort.unwrap_or(RecipientSort::default_for(mode))
-    }
 }
 impl Default for Filter {
     fn default() -> Self {
         Self {
-            recipient: None,
-            recipients: Vec::new(),
             participant: None,
             participants: Vec::new(),
             from: None,
@@ -117,19 +89,20 @@ impl Default for Filter {
             source: None,
             offset: 0,
             limit: 0,
-            sort: None,
+            sort: Default::default(),
             order: Default::default(),
             event_sort: Default::default(),
             event_order: ruphish_domain::reporting::SortDirection::Desc,
         }
     }
 }
-/// Safe event data; no arbitrary payload or network identity. `S` is how the reporting mode
-/// refers to the event's participant.
+/// Safe event data; no arbitrary payload or network identity.
 #[derive(Clone)]
-pub struct Event<S> {
-    /// Who the event belongs to, as the reporting mode may present it.
-    pub subject: S,
+pub struct Event {
+    /// Who the event belongs to; none for campaign-wide events.
+    pub participant: Option<ParticipantView>,
+    /// Coarse request categories; absent when unobserved or pseudonymous.
+    pub client: Option<ruphish_domain::events::client_info::Info>,
     /// Whether an operator has changed the event values since creation.
     pub edited: bool,
     /// Durable event identity.
@@ -145,38 +118,13 @@ pub struct Event<S> {
     /// Username presence, when explicitly recorded; never inferred.
     pub username_present: Option<bool>,
 }
-/// Identified reporting's view of an event's subject.
+/// One reported participant, with delivery and observations kept separate.
 #[derive(Clone)]
-pub struct Addressed {
-    /// Associated recipient identity if resolvable.
-    pub recipient_id: Option<i64>,
-    /// Operator-supplied addressing identity; empty for campaign-wide events.
-    pub email: String,
-    /// Immutable coarse request categories; absent for historical or non-client observations.
-    pub client: Option<ruphish_domain::events::client_info::Info>,
-}
-/// Identified reporting's view of a recipient row.
-#[derive(Clone)]
-pub struct Person {
-    /// Persistent result identity.
-    pub id: i64,
-    /// Address from campaign audience.
-    pub email: String,
-    /// Display name from campaign audience.
-    pub name: String,
-    /// Original first name from the campaign audience.
-    pub first_name: String,
-    /// Original last name from the campaign audience.
-    pub last_name: String,
-    /// Original position from the campaign audience.
+pub struct Recipient {
+    /// Who the row belongs to.
+    pub participant: ParticipantView,
+    /// Job position; empty when unknown or pseudonymous.
     pub position: String,
-}
-/// One reported participant: identity as the mode presents it, with delivery and observations
-/// kept separate.
-#[derive(Clone)]
-pub struct Recipient<S> {
-    /// Who the row belongs to, as the reporting mode may present it.
-    pub subject: S,
     /// Delivery due time in UTC seconds: scheduled, next retry, or last outcome.
     pub send_date: i64,
     /// Latest recorded event in UTC seconds, or the campaign creation time; independent of
@@ -186,36 +134,6 @@ pub struct Recipient<S> {
     pub delivery: DeliveryState,
     /// Counts in the selected window: accepted, opened, clicked, submitted, reported.
     pub counts: [i64; 5],
-}
-/// The current table pages, typed by the campaign's reporting mode. A pseudonymous page holds
-/// no recipient identity, so nothing can leak by forgetting to erase it.
-#[derive(Clone)]
-pub enum Rows {
-    /// Recipients and events with their audience identity.
-    Identified {
-        /// Current recipient page.
-        recipients: Vec<Recipient<Person>>,
-        /// Current event page.
-        events: Vec<Event<Addressed>>,
-    },
-    /// Participants and events by pseudonym; campaign-wide events have none.
-    Pseudonymous {
-        /// Current participant page.
-        participants: Vec<Recipient<Pseudonym>>,
-        /// Current event page.
-        events: Vec<Event<Option<Pseudonym>>>,
-    },
-}
-/// Borrowed recipient and event pages of an identified campaign.
-pub type IdentifiedRows<'a> = (&'a [Recipient<Person>], &'a [Event<Addressed>]);
-impl Rows {
-    /// The identified recipient and event pages; none for a pseudonymous report.
-    pub fn identified(&self) -> Option<IdentifiedRows<'_>> {
-        match self {
-            Self::Identified { recipients, events } => Some((recipients, events)),
-            Self::Pseudonymous { .. } => None,
-        }
-    }
 }
 /// Time-bucketed observed event counts.
 pub struct Bucket {
@@ -237,6 +155,8 @@ pub struct Analysis {
     pub id: i64,
     /// Campaign display name.
     pub name: String,
+    /// How the campaign refers to its participants.
+    pub mode: Mode,
     /// Lifecycle state.
     pub status: CampaignStatus,
     /// Snapshot time in UTC Unix seconds.
@@ -250,12 +170,14 @@ pub struct Analysis {
     pub progression: [i64; 5],
     /// Recorded event totals for each observed event type.
     pub totals: [i64; 5],
-    /// Matching recipients or participants, before pagination.
+    /// Matching participants, before pagination.
     pub recipient_total: i64,
     /// Matching events, before pagination.
     pub event_total: i64,
-    /// Current recipient and event pages.
-    pub rows: Rows,
+    /// Current participant page.
+    pub participants: Vec<Recipient>,
+    /// Current event page.
+    pub events: Vec<Event>,
     /// Bounded chart buckets.
     pub buckets: Vec<Bucket>,
     /// Cumulative distinct participants per action in the selected window.

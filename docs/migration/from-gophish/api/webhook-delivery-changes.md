@@ -11,10 +11,11 @@ Update receivers as well as the webhook configuration client. The request remain
 
 | Attribute / behavior | Gophish 0.12.1 | Ruphish |
 | --- | --- | --- |
-| `campaign_id`, `email`, `time`, `message` | Integer campaign ID, recipient string, RFC 3339 timestamp string, and event label string. | Same outer names/types for ordinary event delivery. |
+| `campaign_id`, `time`, `message` | Integer campaign ID, RFC 3339 timestamp string, and event label string. | Same outer names/types for ordinary event delivery. |
+| `email` | Recipient address string. | Replaced by `participant` with `reference`, `label` (the address), and `name`; null for campaign-wide events. |
 | `details` | String-encoded details could include captured values and raw browser/network information. | Sanitized string-encoded details, or empty string. No participant-entered values. It remains a string, not an outer JSON object. |
 | `client` | Absent. | Object with coarse `browser`, `os`, `device` categories, or null when not available. |
-| `reporting_mode` | Absent. | `identified` or `pseudonymous`. Check it before reading `email`: events of a [pseudonymous campaign](../../../api/webhooks.md#pseudonymous-campaigns) carry `participant` instead and no `client`. |
+| `reporting_mode` | Absent. | `identified` or `pseudonymous`. A [pseudonymous campaign](../../../api/results-and-exports.md#reporting-mode) sends a pseudonym as `label`, an empty `name`, and a null `client`. |
 | Event identity | No stable delivery ID header in the pinned sender. | `X-Ruphish-Event-ID`; deduplicate by source installation plus this ID. |
 | Signature | `X-Gophish-Signature: sha256=<hex>` over the exact request body. | Same header and HMAC-SHA256 construction. Verify the raw bytes before decoding. |
 | Receiver response | Pinned sender treated HTTP statuses below 400 as success and did not follow redirects. | Acknowledge with 2xx; redirects are not followed or accepted as successful delivery. Response body is discarded. |
@@ -43,15 +44,19 @@ POST to the receiver with `Content-Type: application/json`, the signature header
 {
   "reporting_mode": "identified",
   "campaign_id": 1,
-  "email": "ada@example.com",
+  "participant": {
+    "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+    "label": "ada@example.com",
+    "name": "Ada Lovelace"
+  },
   "time": "2026-11-03T12:00:00Z",
   "message": "Clicked Link",
-  "details": "",
   "client": {
     "browser": "firefox",
     "os": "linux",
     "device": "desktop"
-  }
+  },
+  "details": ""
 }
 ```
 

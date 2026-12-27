@@ -71,18 +71,17 @@ pub fn valid_window(from: Option<i64>, until: Option<i64>, limit: usize) -> bool
     (1..=200).contains(&limit) && !matches!((from, until), (Some(a), Some(b)) if a >= b)
 }
 
-/// Stable recipient columns accepted by analysis and export APIs. Identity columns belong to
-/// one reporting mode: `Email` and `Name` to identified campaigns, `Participant` to
-/// pseudonymous campaigns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+/// Stable participant columns accepted by analysis and export APIs.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum RecipientSort {
-    /// Audience email address.
-    Email,
-    /// Audience display name.
-    Name,
-    /// Participant number in allocation order.
+    /// The participant's label: an address, or the pseudonym in number order.
+    #[default]
     Participant,
+    /// The person's name; pseudonymous campaigns have none.
+    Name,
     /// Current delivery state.
     Delivery,
     /// Recorded SMTP acceptances.
@@ -95,23 +94,6 @@ pub enum RecipientSort {
     Submitted,
     /// Recorded reports, excluding undated historical flags.
     Reported,
-}
-impl RecipientSort {
-    /// Whether this column exists in reports of `mode`.
-    pub const fn available(self, mode: Mode) -> bool {
-        match self {
-            Self::Email | Self::Name => matches!(mode, Mode::Identified),
-            Self::Participant => matches!(mode, Mode::Pseudonymous),
-            _ => true,
-        }
-    }
-    /// The identity column a report of `mode` is ordered by when no column is requested.
-    pub const fn default_for(mode: Mode) -> Self {
-        match mode {
-            Mode::Identified => Self::Email,
-            Mode::Pseudonymous => Self::Participant,
-        }
-    }
 }
 
 /// Explicit ordering direction, shared by browser tables and API queries.
@@ -209,7 +191,8 @@ identity! {
 
 /// Unpredictable, campaign-scoped participant identity: 32 lowercase hexadecimal characters.
 /// It is generated once and stored, never derived from recipient data or other tokens.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
 pub struct ParticipantReference(String);
 impl ParticipantReference {
     /// Encode freshly generated random bytes.
@@ -236,22 +219,27 @@ impl ParticipantReference {
     }
 }
 
-/// How pseudonymous reporting presents a participant: its stored reference and its position in
-/// the campaign's allocation order. Allocation is shuffled, so the number reveals nothing about
-/// the audience order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pseudonym {
-    /// Campaign-scoped random reference.
-    pub reference: ParticipantReference,
-    /// One-based position in allocation order, stable for the campaign.
-    pub number: i64,
-}
-impl Pseudonym {
-    /// Display label in address form on a reserved, non-deliverable domain, so a copied label
-    /// can never reach a mailbox. It is presentation only, never an address field.
-    pub fn label(&self) -> String {
-        format!("participant-{}@pseudonymous.invalid", self.number)
+impl TryFrom<String> for ParticipantReference {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value).ok_or("participant reference")
     }
+}
+
+/// Who a created campaign shows, the same in its pages, API, exports and webhooks. The storage
+/// provider fills it according to the campaign's [`Mode`]; a pseudonymous campaign's address and
+/// name are never read.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ParticipantView {
+    /// The participant's selector. Absent only for imported history whose address matched no
+    /// single recipient.
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub reference: Option<ParticipantReference>,
+    /// Email address, or `participant-1@pseudonymous.invalid` on a reserved, non-deliverable
+    /// domain. Allocation is shuffled, so the number reveals nothing about the audience order.
+    pub label: String,
+    /// The person's name; empty when unnamed or pseudonymous.
+    pub name: String,
 }
 
 /// Recorded observation provenance.

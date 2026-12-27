@@ -1,4 +1,5 @@
 //! Observed-event analysis with a separate cumulative progression summary.
+use crate::database::participants::{event_columns, shown};
 use crate::reporting::{MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, METRIC_LABELS};
 use ruphish_application::{auth::Identity, reporting::*, resources::Error};
 use sqlx::{PgPool, Row};
@@ -16,38 +17,19 @@ impl Reports {
 fn storage(error: sqlx::Error) -> Error {
     crate::database::postgres::resource_error(error)
 }
-// The reported audience and its events, by reporting mode. Both expose the row key as `id` and
-// the event's owner as `subject`, so the shared selection below never sees identity. The
-// pseudonymous sources read participants and stored events only; the recipient association is
-// followed solely to the delivery row, never to the audience identity.
-const PARAMETERS: &str = r#"WITH parameters AS (SELECT $1::bigint AS campaign, $2::bigint AS since, $3::bigint AS until_time, $4::bigint AS recipient, $5::text AS event_kind, $6::text AS search, $7::text AS source_filter, $8::bigint[] AS ids)"#;
-const IDENTIFIED: &str = r#", audience AS (
- SELECT r.*,d.state AS delivery,d.due FROM results r LEFT JOIN ruphish_delivery d ON d.result_id=r.id
- WHERE r.campaign_id=(SELECT campaign FROM parameters) AND ((SELECT recipient FROM parameters) IS NULL OR r.id=(SELECT recipient FROM parameters)) AND ((SELECT search FROM parameters)='' OR strpos(lower(CONCAT(r.email,' ',COALESCE(r.first_name,''),' ',COALESCE(r.last_name,''))),lower((SELECT search FROM parameters)))>0)
- AND (cardinality((SELECT ids FROM parameters))=0 OR r.id=ANY((SELECT ids FROM parameters)::bigint[]))
+// The campaign's participants as it shows them, and its events by stored participant (`subject`).
+const PARAMETERS: &str = r#"WITH parameters AS (SELECT $1::bigint AS campaign, $2::bigint AS since, $3::bigint AS until_time, $4::bigint AS participant, $5::text AS event_kind, $6::text AS search, $7::text AS source_filter, $8::bigint[] AS ids)"#;
+const SOURCES: &str = r#", audience AS (
+ SELECT s.*,d.state AS delivery,d.due FROM __SHOWN__ s LEFT JOIN ruphish_delivery d ON d.result_id=s.result_id
+ WHERE ((SELECT participant FROM parameters) IS NULL OR s.id=(SELECT participant FROM parameters)) AND ((SELECT search FROM parameters)='' OR strpos(lower(CONCAT(s.label,' ',s.name)),lower((SELECT search FROM parameters)))>0 OR s.reference=lower((SELECT search FROM parameters)))
+ AND (cardinality((SELECT ids FROM parameters))=0 OR s.id=ANY((SELECT ids FROM parameters)::bigint[]))
 ), eligible AS (
- SELECT e.*,e.recipient_id AS subject FROM event_history e
- LEFT JOIN audience a ON a.id=e.recipient_id
- WHERE e.campaign_id=(SELECT campaign FROM parameters) AND ((SELECT since FROM parameters) IS NULL OR __EVENT_SECOND__>=(SELECT since FROM parameters)) AND ((SELECT until_time FROM parameters) IS NULL OR __EVENT_SECOND__<(SELECT until_time FROM parameters))
- AND ((SELECT source_filter FROM parameters)='' OR e.source=(SELECT source_filter FROM parameters))
- AND (((SELECT recipient FROM parameters) IS NULL AND (SELECT search FROM parameters)='' AND cardinality((SELECT ids FROM parameters))=0) OR a.id IS NOT NULL)
-)"#;
-const PSEUDONYMOUS: &str = r#", audience AS (
- SELECT * FROM (
-  SELECT p.id,p.reference,row_number() OVER (ORDER BY p.id) AS participant_number,d.state AS delivery,d.due
-  FROM ruphish_participants p JOIN ruphish_participant_recipients l ON l.participant_id=p.id
-  LEFT JOIN ruphish_delivery d ON d.result_id=l.result_id
-  WHERE p.campaign_id=(SELECT campaign FROM parameters)
- ) p
- WHERE ((SELECT recipient FROM parameters) IS NULL OR p.id=(SELECT recipient FROM parameters)) AND ((SELECT search FROM parameters)='' OR strpos(lower(CONCAT(p.reference,' participant-',p.participant_number)),lower((SELECT search FROM parameters)))>0)
- AND (cardinality((SELECT ids FROM parameters))=0 OR p.id=ANY((SELECT ids FROM parameters)::bigint[]))
-), eligible AS (
- SELECT e.id,e.campaign_id,e.time,(__MESSAGE__)::text AS message,e.metadata AS details,e.participant_id AS subject,e.source,e.edited,a.reference,a.participant_number
+ SELECT e.id,e.time,(__MESSAGE__)::text AS message,e.metadata AS details,e.participant_id AS subject,e.source,e.edited,__IDENTITY__
  FROM events e
- LEFT JOIN audience a ON a.id=e.participant_id
+ LEFT JOIN audience s ON s.id=e.participant_id
  WHERE e.campaign_id=(SELECT campaign FROM parameters) AND ((SELECT since FROM parameters) IS NULL OR __EVENT_SECOND__>=(SELECT since FROM parameters)) AND ((SELECT until_time FROM parameters) IS NULL OR __EVENT_SECOND__<(SELECT until_time FROM parameters))
  AND ((SELECT source_filter FROM parameters)='' OR e.source=(SELECT source_filter FROM parameters))
- AND (((SELECT recipient FROM parameters) IS NULL AND (SELECT search FROM parameters)='' AND cardinality((SELECT ids FROM parameters))=0) OR a.id IS NOT NULL)
+ AND (((SELECT participant FROM parameters) IS NULL AND (SELECT search FROM parameters)='' AND cardinality((SELECT ids FROM parameters))=0) OR s.id IS NOT NULL)
 )"#;
 // Qualify rows by event kind within the time/source scope, then retain all eligible event kinds
 // for that selection. Without an event filter, preserve unattributed history and rows without
@@ -56,9 +38,6 @@ const SELECTION: &str = r#"
 , selected AS (SELECT * FROM audience a WHERE ((SELECT event_kind FROM parameters)='[]' AND (SELECT source_filter FROM parameters)='') OR EXISTS(SELECT 1 FROM eligible e WHERE e.subject=a.id AND ((SELECT event_kind FROM parameters)='[]' OR e.message IN (SELECT jsonb_array_elements_text((SELECT event_kind FROM parameters)::jsonb)))))
 , observed AS (SELECT e.* FROM eligible e WHERE (SELECT event_kind FROM parameters)='[]' OR EXISTS(SELECT 1 FROM selected s WHERE s.id=e.subject))
 "#;
-/// A participant's reference and label as an export writes them; empty for campaign-wide events.
-const PSEUDONYM_TEXT: &str =
-    "COALESCE(reference||'participant-'||participant_number||'@pseudonymous.invalid','')";
 const COUNTS: &str = r#"
     CAST(sum(CASE WHEN e.message='Email Sent' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS accepted,
     CAST(sum(CASE WHEN e.message='Email Opened' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS opened,
@@ -67,55 +46,6 @@ const COUNTS: &str = r#"
     CAST(sum(CASE WHEN e.message='Email Reported' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS reports
 "#;
 
-/// The selected rows' internal keys: recipient rows of an identified campaign, participants of a
-/// pseudonymous one. Every selector must belong to the campaign.
-async fn selection(
-    tx: &mut sqlx::PgConnection,
-    id: i64,
-    mode: Mode,
-    f: &Filter,
-) -> Result<(Option<i64>, Vec<i64>), Error> {
-    match mode {
-        Mode::Identified => {
-            if let Some(recipient) = f.recipient {
-                let exists: bool = sqlx::query_scalar(
-                    "SELECT EXISTS(SELECT 1 FROM results WHERE id=$1 AND campaign_id=$2)",
-                )
-                .bind(recipient)
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(storage)?;
-                if !exists {
-                    return Err(Error::NotFound("Recipient"));
-                }
-            }
-            let missing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM unnest($1::bigint[]) AS s(value) WHERE NOT EXISTS(SELECT 1 FROM results r WHERE r.id=s.value AND r.campaign_id=$2))")
-                .bind(&f.recipients).bind(id).fetch_one(&mut *tx).await.map_err(storage)?;
-            if missing {
-                return Err(Error::NotFound("Recipient"));
-            }
-            Ok((f.recipient, f.recipients.clone()))
-        }
-        Mode::Pseudonymous => {
-            let mut keys = Vec::with_capacity(f.participants.len() + 1);
-            for reference in f.participant.iter().chain(&f.participants) {
-                let key: Option<i64> = sqlx::query_scalar(
-                    "SELECT id FROM ruphish_participants WHERE campaign_id=$1 AND reference=$2",
-                )
-                .bind(id)
-                .bind(reference.as_str())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?;
-                keys.push(key.ok_or(Error::NotFound("Participant"))?);
-            }
-            let single = f.participant.as_ref().and(keys.first().copied());
-            let many = keys.split_off(usize::from(single.is_some()));
-            Ok((single, many))
-        }
-    }
-}
 #[async_trait::async_trait]
 impl Snapshots for Reports {
     async fn snapshot(
@@ -137,25 +67,34 @@ impl Snapshots for Reports {
             .map_err(storage)?
             .ok_or(Error::NotFound("Campaign"))?;
         let mode = crate::reporting::mode(campaign.try_get("reporting_mode").map_err(storage)?)?;
-        f.validate_for(mode)?;
-        let (single, selected_ids) = selection(&mut tx, id, mode, f).await?;
-        let audience: i64 = sqlx::query_scalar(match mode {
-            Mode::Identified => "SELECT count(*) FROM results WHERE campaign_id=$1",
-            Mode::Pseudonymous => "SELECT count(*) FROM ruphish_participants WHERE campaign_id=$1",
-        })
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(storage)?;
+        let mut keys = Vec::with_capacity(f.participants.len() + 1);
+        for reference in f.participant.iter().chain(&f.participants) {
+            let (participant, _) = crate::database::postgres::participants::select(
+                &mut tx,
+                CampaignId::new(id),
+                reference,
+            )
+            .await?;
+            keys.push(participant.id().get());
+        }
+        let single = f.participant.as_ref().and(keys.first().copied());
+        let selected_ids = keys.split_off(usize::from(single.is_some()));
+        let audience: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM ruphish_participants WHERE campaign_id=$1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(storage)?;
         let event_kinds =
             serde_json::to_string(&f.event.iter().map(|kind| kind.label()).collect::<Vec<_>>())
                 .map_err(|_| Error::Internal)?;
-        let sources = match mode {
-            Mode::Identified => IDENTIFIED.to_owned(),
-            Mode::Pseudonymous => {
-                PSEUDONYMOUS.replace("__MESSAGE__", &crate::reporting::event_message())
-            }
-        };
+        let sources = SOURCES
+            .replace(
+                "__SHOWN__",
+                &shown(mode, "(SELECT campaign FROM parameters)"),
+            )
+            .replace("__IDENTITY__", event_columns(mode))
+            .replace("__MESSAGE__", &crate::reporting::event_message());
         let cte = format!("{PARAMETERS}{sources}{SELECTION}").replace(
             "__EVENT_SECOND__",
             "(CASE WHEN e.time>='1000' THEN floor(extract(epoch FROM e.time::timestamptz))::bigint END)",
@@ -230,20 +169,12 @@ impl Snapshots for Reports {
             return Err(Error::Invalid("export_too_large: narrow the time range or recipient filter (100000 rows per sheet maximum)".into()));
         }
         if export {
-            // The text that names a row's subject in an event and in a recipient row.
-            let (subject, row) = match mode {
-                Mode::Identified => (
-                    "COALESCE(email,'')",
-                    "COALESCE(email,''),COALESCE(first_name,''),COALESCE(last_name,''),COALESCE(position,'')",
-                ),
-                Mode::Pseudonymous => (PSEUDONYM_TEXT, PSEUDONYM_TEXT),
-            };
             // Each recipient row also carries its two derived 20-byte timestamps.
-            let size = query!(format!(r#"
-                    SELECT COALESCE((SELECT CAST(sum(octet_length(CONCAT({subject},COALESCE(time,''),COALESCE(message,''),COALESCE(details,'')))) AS BIGINT)
-                    FROM observed),0) + COALESCE((SELECT CAST(sum(octet_length(CONCAT({row}))+40) AS BIGINT)
+            let size = query!(r#"
+                    SELECT COALESCE((SELECT CAST(sum(octet_length(CONCAT(COALESCE(reference,''),COALESCE(label,''),COALESCE(time,''),COALESCE(message,''),COALESCE(details,'')))) AS BIGINT)
+                    FROM observed),0) + COALESCE((SELECT CAST(sum(octet_length(CONCAT(reference,label,name,position))+40) AS BIGINT)
                     FROM selected),0) AS bytes
-                "#))
+                "#)
                 .fetch_one(&mut *tx).await.map_err(storage)?.try_get::<i64,_>("bytes").map_err(storage)?;
             if size > MAX_EXPORT_BYTES {
                 return Err(Error::Invalid(
@@ -264,63 +195,33 @@ impl Snapshots for Reports {
         .fetch_all(&mut *tx)
         .await
         .map_err(storage)?;
-        let recipient_order = crate::reporting::recipient_order(f, mode, "postgres");
+        let recipient_order = crate::reporting::recipient_order(f, "postgres");
         let created = crate::reporting::created_second(
             campaign
                 .try_get::<Option<String>, _>("created_date")
                 .map_err(storage)?,
         );
-        let rows = match mode {
-            Mode::Identified => {
-                let recipient_rows = query!(format!(r#"
-                SELECT recipient_rows.*,(SELECT max(CASE WHEN h.time>='1000' THEN floor(extract(epoch FROM h.time::timestamptz))::bigint END) FROM event_history h WHERE h.recipient_id=recipient_rows.id) AS latest FROM (
-                SELECT a.id,a.email,CONCAT(COALESCE(a.first_name,''),' ',COALESCE(a.last_name,'')) AS name,
-                    a.delivery,
-                    COALESCE(a.first_name,'') AS first_name,COALESCE(a.last_name,'') AS last_name,
-                    COALESCE(a.position,'') AS position,a.due,{COUNTS}
+        let recipient_rows = query!(format!(
+            r#"
+                SELECT people.*,(SELECT max(CASE WHEN h.time>='1000' THEN floor(extract(epoch FROM h.time::timestamptz))::bigint END) FROM events h WHERE h.participant_id=people.id) AS latest FROM (
+                SELECT a.id,a.reference,a.number,a.label,a.name,a.position,a.delivery,a.due,{COUNTS}
                 FROM selected a
                 LEFT JOIN observed e ON e.subject=a.id
-                GROUP BY a.id,a.email,a.first_name,a.last_name,a.delivery,a.position,a.due
-                ) recipient_rows ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
-            "#)).fetch_all(&mut *tx).await.map_err(storage)?;
-                Rows::Identified {
-                    recipients: recipient_rows
-                        .iter()
-                        .map(|row| crate::reporting::recipient(row, created, storage))
-                        .collect::<Result<_, _>>()?,
-                    events: event_rows
-                        .iter()
-                        .map(|row| {
-                            let subject = crate::reporting::addressed(row, storage)?;
-                            crate::reporting::event(row, subject, storage)
-                        })
-                        .collect::<Result<_, _>>()?,
-                }
-            }
-            Mode::Pseudonymous => {
-                let participant_rows = query!(format!(r#"
-                SELECT participant_rows.*,(SELECT max(CASE WHEN h.time>='1000' THEN floor(extract(epoch FROM h.time::timestamptz))::bigint END) FROM events h WHERE h.participant_id=participant_rows.id) AS latest FROM (
-                SELECT a.id,a.reference,a.participant_number,a.delivery,a.due,{COUNTS}
-                FROM selected a
-                LEFT JOIN observed e ON e.subject=a.id
-                GROUP BY a.id,a.reference,a.participant_number,a.delivery,a.due
-                ) participant_rows ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
-            "#)).fetch_all(&mut *tx).await.map_err(storage)?;
-                Rows::Pseudonymous {
-                    participants: participant_rows
-                        .iter()
-                        .map(|row| crate::reporting::participant(row, created, storage))
-                        .collect::<Result<_, _>>()?,
-                    events: event_rows
-                        .iter()
-                        .map(|row| {
-                            let subject = crate::reporting::pseudonym(row, storage)?;
-                            crate::reporting::event(row, subject, storage)
-                        })
-                        .collect::<Result<_, _>>()?,
-                }
-            }
-        };
+                GROUP BY a.id,a.reference,a.number,a.label,a.name,a.position,a.delivery,a.due
+                ) people ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
+            "#
+        ))
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(storage)?;
+        let participants = recipient_rows
+            .iter()
+            .map(|row| crate::reporting::recipient(row, created, storage))
+            .collect::<Result<_, _>>()?;
+        let events = event_rows
+            .iter()
+            .map(|row| crate::reporting::event(row, storage))
+            .collect::<Result<_, _>>()?;
         let first = counts
             .try_get::<Option<i64>, _>("first")
             .map_err(storage)?
@@ -402,7 +303,9 @@ impl Snapshots for Reports {
             totals,
             event_total,
             recipient_total,
-            rows,
+            mode,
+            participants,
+            events,
             buckets: buckets
                 .into_iter()
                 .map(|(time, counts)| Bucket { time, counts })

@@ -12,6 +12,8 @@ import { seed } from '../seed/sqlite.mjs';
 import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
 
 const complete = () => dataset(1793016000);
+/** The sample's participant reference of a recipient of an identified campaign. */
+const participant = (recipient) => recipient.toString(16).padStart(32, '0');
 
 test('the sole dataset seeds installed SQLite schema, survives reopen, and disables outbound integrations', async () => {
   const state = await mkdtemp(join(tmpdir(), 'ruphish-demo-seed-'));
@@ -157,7 +159,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       }
     }
     for (const recipient of [20001, 20010, 20024, 20028]) {
-      const path = `/api/campaigns/2/results?recipients=${recipient}`;
+      const path = `/api/campaigns/2/results?participants=${participant(recipient)}`;
       const live = await fetch(`http://127.0.0.1:${port}${path}`, {
         headers: { Authorization: `Bearer ${apiKey}` },
       });
@@ -174,7 +176,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       ['source=public', { accepted: 0, opened: 460, clicked: 54, submitted: 10, reported: 68 }],
       ['source=application', { accepted: 617, opened: 0, clicked: 0, submitted: 0, reported: 0 }],
       [
-        'source=public&recipients=20010&event=email_opened,link_clicked',
+        `source=public&participants=${participant(20010)}&event=email_opened,link_clicked`,
         { accepted: 0, opened: 3, clicked: 2, submitted: 0, reported: 0 },
       ],
       ['source=mailbox', { accepted: 0, opened: 0, clicked: 0, submitted: 0, reported: 67 }],
@@ -201,8 +203,25 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       assert.deepEqual(actual.first_observed, sample.first_observed, path);
       assert.deepEqual(actual.last_observed, sample.last_observed, path);
     }
-    const exportPath =
-      '/api/campaigns/3/export?format=csv&scope=recipients&recipients=30001,30002&limit=1&offset=1';
+    for (const [id, query] of [
+      [3, 'results?limit=5'],
+      [3, 'results?sort=participant&order=desc&limit=5'],
+      [6, 'results?limit=5'],
+      [3, 'delivery?limit=5'],
+      [6, 'delivery?limit=5'],
+    ]) {
+      const path = `/api/campaigns/${id}/${query}`;
+      const live = await fetch(`http://127.0.0.1:${port}${path}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      const simulated = await demo.execute(new Request(`https://demo.example.test${path}`));
+      const people = async (response) => {
+        const value = await response.json();
+        return (value.participants ?? value.items).map((row) => row.participant);
+      };
+      assert.deepEqual(await people(simulated), await people(live), path);
+    }
+    const exportPath = `/api/campaigns/3/export?format=csv&scope=recipients&participants=${participant(30001)},${participant(30002)}&limit=1&offset=1`;
     const live = await fetch(`http://127.0.0.1:${port}${exportPath}`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
@@ -212,8 +231,8 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
     const liveCsv = await live.text();
     const demoCsv = await simulated.text();
     for (const columns of [
-      null,
-      ['Email', 'Send Date (UTC)', 'Modified Date (UTC)', 'Accepted events'],
+      ['Participant', 'Name', 'Position', 'Participant reference'],
+      ['Participant', 'Send Date (UTC)', 'Modified Date (UTC)', 'Accepted events'],
     ]) {
       const actual = await (
         await post('/api/import/group/review', { content: liveCsv, columns })
@@ -224,7 +243,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       assert.deepEqual(
         sample,
         actual,
-        'demo exports must match real server headers and recipient values',
+        'demo exports must match real server headers and participant values',
       );
       assert.equal(actual.targets.length, 2);
       assert.deepEqual(actual.errors, []);

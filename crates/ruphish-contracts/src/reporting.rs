@@ -2,17 +2,11 @@
 use serde::{Deserialize, Serialize};
 /// URL filters shared by analysis and download links.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Filter {
-    /// Recipient row identity; identified campaigns only.
-    pub recipient: Option<i64>,
-    /// Comma-separated recipient identities for multi-selection; empty means all. Identified
-    /// campaigns only.
-    pub recipients: String,
-    /// Participant reference; pseudonymous campaigns only.
+    /// Participant reference.
     pub participant: Option<String>,
     /// Comma-separated participant references for multi-selection; empty means all.
-    /// Pseudonymous campaigns only.
     pub participants: String,
     /// Inclusive UTC seconds.
     pub from: Option<i64>,
@@ -22,7 +16,7 @@ pub struct Filter {
     /// time/source scope, retaining all their scoped events. Empty means no selection.
     /// Validated by HTTP.
     pub event: String,
-    /// Search over the identity the campaign's reporting shows.
+    /// Search over the label and name the campaign shows, or a whole reference.
     pub search: String,
     /// Observation source supplied by the client; the HTTP boundary validates it.
     pub source: String,
@@ -30,10 +24,9 @@ pub struct Filter {
     pub event_sort: ruphish_domain::reporting::EventSort,
     /// Event direction, independent of recipient ordering.
     pub event_order: ruphish_domain::reporting::SortDirection,
-    /// Recipient ordering before pagination, independent of event ordering; absent orders by
-    /// the reporting mode's identity column.
-    pub sort: Option<ruphish_domain::reporting::RecipientSort>,
-    /// Sort direction; equal values always use ascending recipient identity.
+    /// Participant ordering before pagination, independent of event ordering.
+    pub sort: ruphish_domain::reporting::RecipientSort,
+    /// Sort direction; equal values are always in label order.
     pub order: ruphish_domain::reporting::SortDirection,
     /// Row offset.
     pub offset: usize,
@@ -47,8 +40,6 @@ pub struct Filter {
 impl Default for Filter {
     fn default() -> Self {
         Self {
-            recipient: None,
-            recipients: String::new(),
             participant: None,
             participants: String::new(),
             from: None,
@@ -58,7 +49,7 @@ impl Default for Filter {
             source: String::new(),
             event_sort: Default::default(),
             event_order: ruphish_domain::reporting::SortDirection::Desc,
-            sort: None,
+            sort: Default::default(),
             order: Default::default(),
             offset: 0,
             limit: 50,

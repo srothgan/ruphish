@@ -8,14 +8,16 @@ use ruphish_ui::shared::table_sort::Value;
 use ruphish_ui::shared::table_sort::ratio;
 use ruphish_ui::shared::table_sort::timestamp;
 
+const PARTICIPANTS: &str = "00000000000000000000000000000009,00000000000000000000000000000012";
+
 #[test]
 fn table_sort_and_page_bookmarks_survive_refresh_and_download_without_page_truncation() {
     let filter = Filter {
-        sort: Some(RecipientSort::Opened),
+        sort: RecipientSort::Opened,
         order: SortDirection::Desc,
         offset: 50,
         limit: 25,
-        recipients: "9,12".into(),
+        participants: PARTICIPANTS.into(),
         source: "public".into(),
         from: Some(100),
         until: Some(200),
@@ -29,10 +31,10 @@ fn table_sort_and_page_bookmarks_survive_refresh_and_download_without_page_trunc
     download.scope = "recipients".into();
     let exported: Filter =
         serde_urlencoded::from_str(&results_state::query(&download, true)).unwrap();
-    assert_eq!(exported.sort, Some(RecipientSort::Opened));
+    assert_eq!(exported.sort, RecipientSort::Opened);
     assert_eq!(exported.order, SortDirection::Desc);
     assert_eq!(exported.offset, 0);
-    assert_eq!(exported.recipients, "9,12");
+    assert_eq!(exported.participants, PARTICIPANTS);
     assert_eq!((exported.from, exported.until), (Some(100), Some(200)));
     let mut refreshed = vec![(12, 2), (9, 2), (7, 10)];
     let state = Sort {

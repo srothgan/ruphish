@@ -1,13 +1,12 @@
-//! Campaign participants: reporting identities and their restricted recipient association.
+//! Campaign participants: who a created campaign shows, and the restricted recipient association.
 //!
-//! Reporting refers to participants by campaign-scoped references. The statements here are
-//! the only ones that write, resolve or remove the association between a participant and the
-//! audience row it was allocated for. Identified reads of event identity use the `event_history`
-//! view; pseudonymous reads use participants and `events`, and follow the association only to the
-//! delivery state.
+//! [`shown`] is the only place that decides what a campaign reveals about its audience: every
+//! page, API, export and webhook of a created campaign selects from it. The other statements here
+//! are the only ones that write, resolve or remove the association between a participant and the
+//! audience row it was allocated for.
 //! Every provider runs the one `repository!` implementation with its own connection type.
 use ruphish_application::resources::Error;
-use ruphish_domain::reporting::{Mode, ParticipantReference, RecipientId};
+use ruphish_domain::reporting::{Mode, ParticipantReference, ParticipantView, RecipientId};
 use std::collections::HashSet;
 
 /// New participant identity, inserted in allocation order.
@@ -17,15 +16,88 @@ pub(crate) const PARTICIPANT: &str =
 pub(crate) const RECIPIENT: &str = "INSERT INTO ruphish_participant_recipients(participant_id,result_id) SELECT id,? FROM ruphish_participants WHERE campaign_id=? AND reference=?";
 /// The participant of an audience row within one campaign, binding the result then the campaign.
 pub(crate) const RESOLVE: &str = "SELECT l.participant_id FROM ruphish_participant_recipients l JOIN ruphish_participants p ON p.id=l.participant_id WHERE l.result_id=? AND p.campaign_id=?";
-/// The reference of a delivery row's recipient, for a query aliasing `ruphish_delivery` as `d`.
-/// Delivery is addressed, so only an identified campaign's rows may name their participant.
-pub(crate) const fn delivery_reference(mode: Mode) -> &'static str {
+/// The participant and audience row a reference selects, binding the campaign then the reference.
+pub(crate) const SELECT: &str = "SELECT p.id,l.result_id FROM ruphish_participants p JOIN ruphish_participant_recipients l ON l.participant_id=p.id WHERE p.campaign_id=? AND p.reference=?";
+
+/// The participants of the campaign `campaign` (a placeholder or closed SQL expression) as a
+/// derived table: stored `id`, `reference` and `result_id` for joining, then the `label`,
+/// `name` and `position` the campaign shows. A pseudonymous campaign numbers its shuffled
+/// participants and never reads the audience row. `number` orders those labels and is zero for
+/// addresses.
+pub(crate) fn shown(mode: Mode, campaign: &str) -> String {
+    let (columns, audience) = match mode {
+        Mode::Identified => (
+            "0 AS number,COALESCE(r.email,'') AS label,TRIM(CONCAT(COALESCE(r.first_name,''),' ',COALESCE(r.last_name,''))) AS name,COALESCE(r.position,'') AS position",
+            " JOIN results r ON r.id=l.result_id",
+        ),
+        Mode::Pseudonymous => (
+            "row_number() OVER (ORDER BY p.id) AS number,CONCAT('participant-',row_number() OVER (ORDER BY p.id),'@pseudonymous.invalid') AS label,'' AS name,'' AS position",
+            "",
+        ),
+    };
+    format!(
+        "(SELECT p.id,p.reference,l.result_id,{columns} FROM ruphish_participants p JOIN ruphish_participant_recipients l ON l.participant_id=p.id{audience} WHERE p.campaign_id={campaign})"
+    )
+}
+/// Identity columns of an `events` row `e` joined to its [`shown`] participant `s`. Identified
+/// campaigns also show the address of imported history that matched no single recipient, and the
+/// coarse client categories.
+pub(crate) fn event_columns(mode: Mode) -> &'static str {
     match mode {
         Mode::Identified => {
-            "(SELECT p.reference FROM ruphish_participant_recipients l JOIN ruphish_participants p ON p.id=l.participant_id WHERE l.result_id=d.result_id)"
+            "e.participant_id,s.reference,COALESCE(s.label,(SELECT NULLIF(a.email,'') FROM ruphish_legacy_event_attributions a WHERE a.event_id=e.id)) AS label,s.name,e.client"
         }
+        Mode::Pseudonymous => "e.participant_id,s.reference,s.label,s.name,NULL AS client",
+    }
+}
+/// A delivery attempt's message identifier: mail servers link it to the recipient address.
+pub(crate) const fn message_id(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Identified => "message_id",
         Mode::Pseudonymous => "NULL",
     }
+}
+/// The `reference`, `label` and `name` columns of [`shown`]; none for campaign-wide events.
+/// A stored reference that is not canonical is corrupt state, never presented.
+pub(crate) fn view<R>(
+    row: &R,
+    storage: fn(sqlx::Error) -> Error,
+) -> Result<Option<ParticipantView>, Error>
+where
+    R: sqlx::Row,
+    for<'c> &'c str: sqlx::ColumnIndex<R>,
+    for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+{
+    let text = |column: &str| row.try_get::<Option<String>, _>(column).map_err(storage);
+    let Some(label) = text("label")? else {
+        return Ok(None);
+    };
+    Ok(Some(ParticipantView {
+        reference: text("reference")?
+            .map(|value| ParticipantReference::parse(&value).ok_or(Error::Internal))
+            .transpose()?,
+        label,
+        name: text("name")?.unwrap_or_default(),
+    }))
+}
+/// The participant of a row selecting [`event_columns`]. A stored participant that cannot be
+/// shown is corrupt state, not a campaign-wide event.
+pub(crate) fn event_view<R>(
+    row: &R,
+    storage: fn(sqlx::Error) -> Error,
+) -> Result<Option<ParticipantView>, Error>
+where
+    R: sqlx::Row,
+    for<'c> &'c str: sqlx::ColumnIndex<R>,
+    for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+{
+    let view = view(row, storage)?;
+    let stored: Option<i64> = row.try_get("participant_id").map_err(storage)?;
+    if view.is_none() && stored.is_some() {
+        return Err(Error::Internal);
+    }
+    Ok(view)
 }
 /// Whether a participant already recorded a request, binding the participant then the request.
 pub(crate) const RECEIPT_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM ruphish_participant_receipts WHERE participant_id=? AND request_id=?)";
@@ -41,22 +113,22 @@ pub(crate) const CAMPAIGN_REMOVAL: [&str; 3] = [
     "DELETE FROM ruphish_participants WHERE campaign_id=?",
 ];
 
-/// Audience rows in a random order, each with a fresh reference unique within the campaign.
-/// The order keeps participant storage order independent of the audience order.
-pub(crate) fn allocation(
-    recipients: &[RecipientId],
-) -> Result<Vec<(RecipientId, ParticipantReference)>, Error> {
-    allocation_from(recipients, |bytes| {
-        getrandom::fill(bytes).map_err(|_| Error::Internal)
-    })
+/// The order in which a new campaign stores and sends to its recipients. Send times are visible, so
+/// a pseudonymous campaign is not sent in the known order of its groups.
+pub(crate) fn sending_order<T>(mode: Mode, mut recipients: Vec<T>) -> Result<Vec<T>, Error> {
+    if mode == Mode::Pseudonymous {
+        shuffle(&mut recipients, &mut random)?;
+    }
+    Ok(recipients)
 }
-
-/// `allocation` drawing its order and references from `fill`.
-fn allocation_from(
-    recipients: &[RecipientId],
-    mut fill: impl FnMut(&mut [u8]) -> Result<(), Error>,
-) -> Result<Vec<(RecipientId, ParticipantReference)>, Error> {
-    let mut order = recipients.to_vec();
+fn random(bytes: &mut [u8]) -> Result<(), Error> {
+    getrandom::fill(bytes).map_err(|_| Error::Internal)
+}
+/// Fisher-Yates over one draw from `fill`.
+fn shuffle<T>(
+    order: &mut [T],
+    fill: &mut impl FnMut(&mut [u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
     let mut entropy = vec![0; order.len().saturating_mul(8)];
     fill(&mut entropy)?;
     for index in (1..order.len()).rev() {
@@ -70,6 +142,24 @@ fn allocation_from(
         let other = usize::try_from(draw % bound).map_err(|_| Error::Internal)?;
         order.swap(index, other);
     }
+    Ok(())
+}
+
+/// Audience rows in a random order, each with a fresh reference unique within the campaign.
+/// The order keeps participant storage order independent of the audience order.
+pub(crate) fn allocation(
+    recipients: &[RecipientId],
+) -> Result<Vec<(RecipientId, ParticipantReference)>, Error> {
+    allocation_from(recipients, random)
+}
+
+/// `allocation` drawing its order and references from `fill`.
+fn allocation_from(
+    recipients: &[RecipientId],
+    mut fill: impl FnMut(&mut [u8]) -> Result<(), Error>,
+) -> Result<Vec<(RecipientId, ParticipantReference)>, Error> {
+    let mut order = recipients.to_vec();
+    shuffle(&mut order, &mut fill)?;
     let mut seen = HashSet::with_capacity(order.len());
     let mut allocated = Vec::with_capacity(order.len());
     for recipient in order {
@@ -93,11 +183,13 @@ macro_rules! repository {
         use crate::database::events::{NewEvent, Subject};
         use crate::database::participants::{
             CAMPAIGN_REMOVAL, EVENT_COUNT, PARTICIPANT, RECEIPT, RECEIPT_EXISTS, RECIPIENT,
-            RESOLVE, allocation,
+            RESOLVE, SELECT, allocation,
         };
         use ruphish_application::{
             interactions::{Action, check_event_capacity},
-            reporting::{CampaignId, Participant, ParticipantId, RecipientId},
+            reporting::{
+                CampaignId, Participant, ParticipantId, ParticipantReference, RecipientId,
+            },
             resources::Error,
         };
 
@@ -145,6 +237,25 @@ macro_rules! repository {
                 .fetch_optional(c)
                 .await?;
             Ok(id.map(|id| Participant::resolved(campaign, ParticipantId::new(id))))
+        }
+
+        /// The participant that `reference` selects in `campaign`, with its audience row.
+        pub(super) async fn select(
+            c: &mut $connection,
+            campaign: CampaignId,
+            reference: &ParticipantReference,
+        ) -> Result<(Participant, RecipientId), Error> {
+            let (id, recipient): (i64, i64) = sqlx::query_as(sql(SELECT))
+                .bind(campaign.get())
+                .bind(reference.as_str())
+                .fetch_optional(c)
+                .await
+                .map_err(super::resource_error)?
+                .ok_or(Error::NotFound("Participant"))?;
+            Ok((
+                Participant::resolved(campaign, ParticipantId::new(id)),
+                RecipientId::new(recipient),
+            ))
         }
 
         /// The event subject for `recipient` in `campaign`; a row without a participant there
@@ -257,6 +368,21 @@ mod tests {
         let mut assigned: Vec<_> = allocated.iter().map(|(r, _)| r.get()).collect();
         assigned.sort_unstable();
         assert_eq!(assigned, [11, 12, 13], "every recipient is allocated once");
+    }
+
+    #[test]
+    fn only_a_pseudonymous_campaign_is_sent_in_random_order() {
+        let groups: Vec<u32> = (0..200).collect();
+        let named = sending_order(Mode::Identified, groups.clone()).unwrap();
+        assert_eq!(named, groups);
+        // Two of 200! orders: an unshuffled or fixed order would repeat.
+        let first = sending_order(Mode::Pseudonymous, groups.clone()).unwrap();
+        let second = sending_order(Mode::Pseudonymous, groups.clone()).unwrap();
+        assert_ne!(first, groups);
+        assert_ne!(first, second);
+        let mut sent = first;
+        sent.sort_unstable();
+        assert_eq!(sent, groups, "everyone is sent to once");
     }
 
     #[test]

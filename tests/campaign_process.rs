@@ -218,8 +218,8 @@ fn normalize(value: &mut Value) {
                     || (key == "completed_date" && !value.is_null())
                 {
                     *value = json!("<time>");
-                } else if key == "id" && value.is_string() {
-                    *value = json!("<rid>");
+                } else if key == "reference" && value.is_string() {
+                    *value = json!("<reference>");
                 } else {
                     normalize(value);
                 }
@@ -317,11 +317,12 @@ fn captured_go_campaign_api_cases_run_against_the_new_executable() {
             assert_eq!(actual["id"], case["json"]["id"]);
             assert_eq!(actual["name"], case["json"]["name"]);
             assert_eq!(actual["recipient_total"], 2);
-            assert_eq!(actual["recipients"][0]["email"], "alice@example.test");
-            assert_eq!(actual["recipients"][1]["email"], "bob@example.test");
+            let people = &actual["participants"];
+            assert_eq!(people[0]["participant"]["label"], "alice@example.test");
+            assert_eq!(people[1]["participant"]["label"], "bob@example.test");
             assert_eq!(actual["totals"]["clicked"], 0);
             let campaign = read(&base, "/api/campaigns/1");
-            actual = json!({"id":campaign["id"],"name":campaign["name"],"status":campaign["status"],"results":campaign["results"],"timeline":campaign["timeline"]});
+            actual = json!({"id":campaign["id"],"name":campaign["name"],"status":campaign["status"],"participants":campaign["participants"],"timeline":campaign["timeline"]});
         }
         actual = serde_json::from_str(&serde_json::to_string(&actual).unwrap().replace(
             &origin(&base, "training.example.test"),
@@ -437,7 +438,41 @@ fn captured_go_campaign_api_cases_run_against_the_new_executable() {
                 _ => {}
             }
         }
+        /// The recorded results and timeline, with each person as Ruphish names participants.
+        fn participants(v: &mut Value) {
+            if let Value::Array(campaigns) = v {
+                return campaigns.iter_mut().for_each(participants);
+            }
+            let Some(campaign) = v.as_object_mut().filter(|o| o.contains_key("results")) else {
+                return;
+            };
+            let mut people = std::collections::BTreeMap::new();
+            let mut results = campaign.remove("results").unwrap();
+            for row in results.as_array_mut().unwrap() {
+                let row = row.as_object_mut().unwrap();
+                assert_eq!(row.remove("id"), Some(json!("<rid>")));
+                let mut text = |key: &str| row.remove(key).unwrap().as_str().unwrap().to_owned();
+                let label = text("email");
+                let name = format!("{} {}", text("first_name"), text("last_name"));
+                let person = json!({"reference":"<reference>","label":label,"name":name.trim()});
+                row.insert("participant".into(), person.clone());
+                people.insert(label, person);
+            }
+            campaign.insert("participants".into(), results);
+            for event in campaign
+                .get_mut("timeline")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                let event = event.as_object_mut().unwrap();
+                let email = event.remove("email").unwrap();
+                let person = people.get(email.as_str().unwrap()).cloned();
+                event.insert("participant".into(), person.unwrap_or_default());
+            }
+        }
         exceptions(&mut expected);
+        participants(&mut expected);
         normalize(&mut expected);
         normalize(&mut actual);
         assert_eq!(actual, expected, "Go case {id}");
@@ -662,16 +697,17 @@ fn executable_launch_delivers_personalized_mail_once_and_persists_acceptance_acr
     smtp.thread.join().unwrap();
     let state = wait_state(&base, id, "accepted");
     assert_eq!(state["items"][0]["attempts"].as_array().unwrap().len(), 1);
-    let recipient = state["items"][0]["id"].as_i64().unwrap();
+    let participant = state["items"][0]["participant"]["reference"]
+        .as_str()
+        .unwrap();
     let history = read(
         &base,
-        &format!("/api/campaigns/{id}/delivery/{recipient}/attempts"),
+        &format!("/api/campaigns/{id}/delivery/{participant}/attempts"),
     );
     assert_eq!(history["attempts"].as_array().unwrap().len(), 1);
     assert_eq!(history["attempts"][0]["state"], "accepted");
     assert!(history["attempts"][0]["finished"].is_number());
     assert!(mail.contains(history["attempts"][0]["message_id"].as_str().unwrap()));
-    let participant = state["items"][0]["participant"].as_str().unwrap();
     let observed = read(
         &base,
         &format!("/api/campaigns/{id}/participants/{participant}/events"),
@@ -718,7 +754,10 @@ fn killed_after_data_is_unknown_after_restart_and_requires_explicit_reconciliati
     assert_eq!(row["code"], "delivery_outcome_unknown");
     post(
         &base,
-        &format!("/api/campaigns/{id}/delivery/{}", row["id"]),
+        &format!(
+            "/api/campaigns/{id}/delivery/{}",
+            row["participant"]["reference"].as_str().unwrap()
+        ),
         &json!({"generation":row["generation"],"action":"confirm_accepted"}),
     );
     wait_state(&base, id, "accepted");
@@ -1389,27 +1428,32 @@ fn campaign_pages_include_all_creators_and_only_offer_valid_next_cursors() {
                 "Counts cover the whole campaign"
             );
             for row in items {
-                let id = row["id"].as_i64().unwrap();
-                assert!(id > after);
-                assert!(!seen.contains(&id), "Rows must not repeat across pages");
-                seen.push(id);
+                let participant = row["participant"]["reference"].clone();
+                assert!(participant.is_string());
+                assert!(
+                    !seen.contains(&participant),
+                    "Rows must not repeat across pages"
+                );
+                seen.push(participant);
             }
             match page["next_after"].as_i64() {
                 Some(next) => {
-                    assert_eq!(Some(&next), seen.last());
+                    assert!(next > after);
                     after = next;
                 }
                 None => break,
             }
         }
         assert_eq!(seen.len(), 201);
-        let exact_last = read(&base, &format!("{endpoint}?limit=200&after={}", seen[0]));
+        let after =
+            |rows: usize| read(&base, &format!("{endpoint}?limit={rows}"))["next_after"].clone();
+        let exact_last = read(&base, &format!("{endpoint}?limit=200&after={}", after(1)));
         assert_eq!(exact_last["items"].as_array().unwrap().len(), 200);
         assert!(exact_last["next_after"].is_null());
-        let two = read(&base, &format!("{endpoint}?after={}", seen[198]));
+        let two = read(&base, &format!("{endpoint}?after={}", after(199)));
         assert_eq!(two["items"].as_array().unwrap().len(), 2);
         assert!(two["next_after"].is_null());
-        let exhausted = read(&base, &format!("{endpoint}?after={}", seen[200]));
+        let exhausted = read(&base, &format!("{endpoint}?after={}", i64::MAX));
         assert_eq!(exhausted["items"], json!([]));
         assert!(exhausted["next_after"].is_null());
     }
@@ -1457,12 +1501,21 @@ fn campaign_context_and_recipient_history_are_complete_bounded_and_shared() {
     body["send_by_date"] = json!("2030-05-01T10:25:00Z");
     let campaign = post(&base, "/api/campaigns/", &body);
     let id = campaign["id"].as_i64().unwrap();
-    let endpoint = format!("/api/campaigns/{id}/delivery");
+    let endpoint = format!("/api/campaigns/{id}/delivery?sort=participant");
     let view = read(&base, &endpoint);
-    let a = view["items"][0]["id"].as_i64().unwrap();
-    let b = view["items"][1]["id"].as_i64().unwrap();
+    assert_eq!(
+        view["items"][0]["participant"]["label"],
+        "alice@example.test"
+    );
+    let reference = |row: usize| {
+        view["items"][row]["participant"]["reference"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (a, b) = (reference(0), reference(1));
     let participant = |row: usize| {
-        let reference = view["items"][row]["participant"].as_str().unwrap();
+        let reference = reference(row);
         format!("/api/campaigns/{id}/participants/{reference}/events")
     };
     let attempts_path = format!("/api/campaigns/{id}/delivery/{a}/attempts");
@@ -1510,17 +1563,17 @@ fn campaign_context_and_recipient_history_are_complete_bounded_and_shared() {
             r#"
         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<105)
         INSERT INTO ruphish_delivery_attempt(result_id,generation,started,finished,state,message_id)
-        SELECT {a},x,1900000000+x,1900000001+x,'accepted','attempt-'||x||'@example.test' FROM n;
+        SELECT l.result_id,x,1900000000+x,1900000001+x,'accepted','attempt-'||x||'@example.test' FROM n JOIN ruphish_participants p ON p.reference='{a}' JOIN ruphish_participant_recipients l ON l.participant_id=p.id;
         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<105)
         INSERT INTO events(campaign_id,participant_id,time,kind,metadata)
-        SELECT {id},l.participant_id,'2030-05-01T09:25:00Z','email_sent','{{"password":"participant-secret-canary","password_present":true}}' FROM n JOIN ruphish_participant_recipients l ON l.result_id={a};
+        SELECT {id},p.id,'2030-05-01T09:25:00Z','email_sent','{{"password":"participant-secret-canary","password_present":true}}' FROM n JOIN ruphish_participants p ON p.reference='{a}';
         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<150)
         INSERT INTO events(campaign_id,participant_id,time,kind,metadata)
         SELECT {id},l.participant_id,'2030-05-01T10:25:00Z','email_opened','' FROM n JOIN results r ON r.campaign_id={id} AND r.email='bob@example.test' JOIN ruphish_participant_recipients l ON l.result_id=r.id;"#
         ),
     );
     let first_attempts = read(&base, &attempts_path);
-    assert_eq!(first_attempts["email"], "alice@example.test");
+    assert_eq!(first_attempts["participant"], a);
     assert_eq!(first_attempts["attempts"].as_array().unwrap().len(), 100);
     assert_eq!(first_attempts["attempts"][0]["generation"], 105);
     let first = read(&base, &events_path);
@@ -1598,11 +1651,27 @@ fn campaign_context_and_recipient_history_are_complete_bounded_and_shared() {
     for path in [&attempts_path, &events_path] {
         assert_eq!(status(path, None), 401, "{path}");
     }
+    let selected = format!("/api/campaigns/{id}/delivery?participant={a}");
+    let page = read(&base, &selected);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["participant"]["reference"], a);
+    assert!(page["next_after"].is_null() && page["next_cursor"].is_null());
+    for invalid in [
+        format!("/api/campaigns/{id}/delivery?participant=1"),
+        format!("/api/campaigns/{id}/delivery?participant=alice@example.test"),
+        format!("{selected}&limit=1"),
+        format!("{selected}&after=1"),
+        format!("{selected}&sort=participant"),
+    ] {
+        assert_eq!(status(&invalid, admin), 400, "{invalid}");
+    }
     for missing in [
+        format!("/api/campaigns/{id}/delivery?participant={:032x}", 0),
         format!("/api/campaigns/{id}/delivery/999999/attempts"),
+        format!("/api/campaigns/{id}/delivery/{:032x}/attempts", 0),
         format!("/api/campaigns/{id}/participants/{:032x}/events", 0),
         // A recipient id or address is not a participant reference.
-        format!("/api/campaigns/{id}/participants/{a}/events"),
+        format!("/api/campaigns/{id}/participants/1/events"),
         format!("/api/campaigns/{id}/participants/alice@example.test/events"),
         // The combined recipient history was replaced by the two routes above.
         format!("/api/campaigns/{id}/recipients/{a}/history"),
@@ -1643,4 +1712,344 @@ fn campaign_context_and_recipient_history_are_complete_bounded_and_shared() {
     let missing = read(&base, &endpoint);
     assert_eq!(missing["campaign"]["template"]["id"], 0);
     process.stop();
+}
+
+/// Route patterns declared for created campaigns in the HTTP sources, so an endpoint added later
+/// is missing from the test below until it is called there. Reviewing and testing happen before a
+/// campaign exists, while its creator still chooses the recipients.
+fn campaign_routes() -> std::collections::BTreeSet<String> {
+    fn collect(directory: &Path, routes: &mut std::collections::BTreeSet<String>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect(&path, routes);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = std::fs::read_to_string(path).unwrap();
+                for call in source.split(".route(").skip(1) {
+                    let pattern = call.split('"').nth(1).unwrap();
+                    if pattern.starts_with("/api/campaigns")
+                        && !["/api/campaigns/prepare", "/api/campaigns/test"].contains(&pattern)
+                    {
+                        routes.insert(pattern.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    let mut routes = std::collections::BTreeSet::new();
+    collect(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../ruphish-http/src"),
+        &mut routes,
+    );
+    assert!(!routes.is_empty());
+    routes
+}
+
+/// A pseudonymous campaign from creation to deletion: no campaign API answers an administrator or
+/// a viewer with a person's name, address, link token, stored identity or message identifier.
+#[test]
+fn no_campaign_api_of_a_pseudonymous_campaign_identifies_a_person() {
+    const PEOPLE: [&str; 9] = [
+        "zebra-ada@identity-marker.test",
+        "zebra-bob@identity-marker.test",
+        "Adamarker",
+        "Bobmarker",
+        "Zebraname",
+        "Othername",
+        "Marker-Position",
+        "Other-Position",
+        "firefox",
+    ];
+    // Fields that only ever carry an identity; numeric identities have no other marker.
+    fn identity_fields(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Array(items) => items.iter().for_each(|item| identity_fields(item, found)),
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    let identity = [
+                        "email",
+                        "rid",
+                        "result_id",
+                        "recipient_id",
+                        "first_name",
+                        "last_name",
+                        "message_id",
+                    ]
+                    .contains(&name.as_str());
+                    if identity && !value.is_null() {
+                        found.push(format!("field {name}"));
+                    }
+                    identity_fields(value, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    let Probe {
+        address,
+        received,
+        reply,
+        thread,
+    } = probe_many(2);
+    let mails = std::thread::spawn(move || {
+        (0..2)
+            .map(|_| {
+                let mail = received.recv().unwrap();
+                reply.send(Some("250 Accepted\r\n")).unwrap();
+                mail
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut config = resources(&base, &address);
+    let group = |name: &str, targets: Value| json!({"id": post(&base, "/api/groups/", &json!({"name":name,"targets":targets}))["id"]});
+    config["selection"]["groups"] = json!([
+        group(
+            "First",
+            json!([{"email":PEOPLE[0],"first_name":PEOPLE[2],"last_name":PEOPLE[4],"position":PEOPLE[6]},{"email":PEOPLE[1],"first_name":PEOPLE[3],"last_name":PEOPLE[4],"position":PEOPLE[6]}])
+        ),
+        group(
+            "Second",
+            json!([{"email":PEOPLE[0],"first_name":PEOPLE[2],"last_name":PEOPLE[5],"position":PEOPLE[7]}])
+        ),
+    ]);
+    config["reporting_mode"] = json!("pseudonymous");
+    sql(
+        directory.path(),
+        "INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) SELECT 2,'reader','reader-key',id,0,0 FROM roles WHERE slug='viewer'; INSERT INTO ruphish_auth_state VALUES(2,0);",
+    );
+
+    let mut called = std::collections::BTreeSet::new();
+    let mut leaks = std::collections::BTreeSet::new();
+    let mut secrets: Vec<String> = PEOPLE.map(str::to_owned).to_vec();
+    macro_rules! call {
+        ($token:expr, $method:expr, $pattern:expr, $path:expr, $body:expr) => {{
+            let path: String = $path.to_string();
+            let mut request = client()
+                .request($method.parse().unwrap(), format!("{base}{path}"))
+                .bearer_auth($token)
+                .header("idempotency-key", format!("identity-{:016}", called.len()));
+            let body: Value = $body;
+            if !body.is_null() {
+                request = request.json(&body);
+            }
+            let response = request.send().unwrap();
+            let status = response.status().as_u16();
+            let bytes = response.bytes().unwrap();
+            let mut text = String::from_utf8_lossy(&bytes).into_owned();
+            if bytes.starts_with(b"PK") {
+                let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).unwrap();
+                for index in 0..archive.len() {
+                    std::io::Read::read_to_string(&mut archive.by_index(index).unwrap(), &mut text)
+                        .unwrap();
+                }
+            }
+            let value: Value = serde_json::from_str(&text).unwrap_or_default();
+            let mut found = Vec::new();
+            identity_fields(&value, &mut found);
+            found.extend(secrets.iter().filter(|s| text.contains(*s)).cloned());
+            for found in found {
+                leaks.insert(format!("{} {}: {found}", $method, $pattern));
+            }
+            called.insert($pattern.to_owned());
+            (status, value)
+        }};
+    }
+    const ADMIN: &str = "synthetic-bootstrap-token";
+
+    // Launch, delivery and an observed click.
+    let (status, created) = call!(ADMIN, "POST", "/api/campaigns/", "/api/campaigns/", config);
+    assert_eq!(status, 201, "{created}");
+    let id = created["id"].as_i64().unwrap();
+    let mails = mails.join().unwrap();
+    thread.join().unwrap();
+    assert!(mails.iter().any(|mail| mail.contains(PEOPLE[0])));
+    assert!(mails.iter().any(|mail| mail.contains(PEOPLE[1])));
+    while read(&base, &format!("/api/campaigns/{id}/context"))["status"] == "Queued"
+        || database(
+            directory.path(),
+            &format!("SELECT 1 FROM ruphish_delivery WHERE campaign_id={id} AND state='accepted'"),
+        )
+        .len()
+            < 2
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    database(
+        directory.path(),
+        &format!(
+            r#"INSERT INTO events(campaign_id,participant_id,time,kind,metadata,client,source) SELECT {id},participant_id,'2030-01-01T00:00:00Z','link_clicked','{{}}','{{"browser":"firefox","os":"linux","device":"desktop"}}','public' FROM ruphish_participant_recipients l JOIN results r ON r.id=l.result_id WHERE r.campaign_id={id} AND r.email='{}';"#,
+            PEOPLE[0]
+        ),
+    );
+    use sqlx::Row;
+    let stored = database(
+        directory.path(),
+        &format!(
+            "SELECT p.reference,r.r_id,r.email,a.message_id FROM ruphish_participants p JOIN ruphish_participant_recipients l ON l.participant_id=p.id JOIN results r ON r.id=l.result_id JOIN ruphish_delivery_attempt a ON a.result_id=r.id WHERE p.campaign_id={id}"
+        ),
+    );
+    assert_eq!(stored.len(), 2);
+    let mut reference = String::new();
+    for row in &stored {
+        secrets.push(row.get("r_id"));
+        secrets.push(row.get("message_id"));
+        if row.get::<&str, _>("email") == PEOPLE[0] {
+            reference = row.get("reference");
+        }
+    }
+    assert!(secrets.iter().all(|secret| !secret.is_empty()));
+
+    // Every read, for an administrator and a viewer.
+    for token in [ADMIN, "reader-key"] {
+        for (pattern, path) in [
+            ("/api/campaigns", "/api/campaigns".to_owned()),
+            ("/api/campaigns/", "/api/campaigns/".to_owned()),
+            (
+                "/api/campaigns/summary",
+                "/api/campaigns/summary".to_owned(),
+            ),
+            (
+                "/api/campaigns/overview",
+                "/api/campaigns/overview".to_owned(),
+            ),
+            (
+                "/api/campaigns/directory",
+                "/api/campaigns/directory".to_owned(),
+            ),
+            ("/api/campaigns/{id}", format!("/api/campaigns/{id}")),
+            (
+                "/api/campaigns/{id}/summary",
+                format!("/api/campaigns/{id}/summary"),
+            ),
+            (
+                "/api/campaigns/{id}/context",
+                format!("/api/campaigns/{id}/context"),
+            ),
+            (
+                "/api/campaigns/{id}/draft",
+                format!("/api/campaigns/{id}/draft"),
+            ),
+            (
+                "/api/campaigns/{id}/results",
+                format!("/api/campaigns/{id}/results"),
+            ),
+            (
+                "/api/campaigns/{id}/results",
+                format!("/api/campaigns/{id}/results?participants={reference}&sort=name"),
+            ),
+            (
+                "/api/campaigns/{id}/export",
+                format!("/api/campaigns/{id}/export?format=csv&scope=recipients"),
+            ),
+            (
+                "/api/campaigns/{id}/export",
+                format!("/api/campaigns/{id}/export?format=csv&scope=events"),
+            ),
+            (
+                "/api/campaigns/{id}/export",
+                format!("/api/campaigns/{id}/export?format=xlsx&scope=all"),
+            ),
+            (
+                "/api/campaigns/{id}/delivery",
+                format!("/api/campaigns/{id}/delivery"),
+            ),
+            (
+                "/api/campaigns/{id}/delivery",
+                format!("/api/campaigns/{id}/delivery?sort=participant&limit=1"),
+            ),
+            (
+                "/api/campaigns/{id}/delivery/{participant}/attempts",
+                format!("/api/campaigns/{id}/delivery/{reference}/attempts"),
+            ),
+            (
+                "/api/campaigns/{campaign}/participants/{participant}/events",
+                format!("/api/campaigns/{id}/participants/{reference}/events"),
+            ),
+        ] {
+            let (status, body) = call!(token, "GET", pattern, path, Value::Null);
+            if status != 200 {
+                leaks.insert(format!("GET {path} answered {status}: {body}"));
+            }
+        }
+    }
+
+    // Corrections, retries, completion and removal.
+    let (status, body) = call!(
+        ADMIN,
+        "POST",
+        "/api/campaigns/{campaign}/participants/{participant}/events",
+        format!("/api/campaigns/{id}/participants/{reference}/events"),
+        json!({"request_id":"identity-correction-1","event_id":null,"revision":0,"action":"add","value":{"kind":"email_opened","time":ruphish_application::datetime::utc(ruphish_application::datetime::now()),"presence":{}}})
+    );
+    assert_eq!(status, 200, "{body}");
+    database(
+        directory.path(),
+        &format!("UPDATE ruphish_delivery SET state='unknown' WHERE campaign_id={id}"),
+    );
+    let generation: i64 = database(
+        directory.path(),
+        &format!("SELECT max(generation) FROM ruphish_delivery WHERE campaign_id={id}"),
+    )[0]
+    .get(0);
+    let (status, body) = call!(
+        ADMIN,
+        "POST",
+        "/api/campaigns/{id}/delivery/{participant}",
+        format!("/api/campaigns/{id}/delivery/{reference}"),
+        json!({"generation":generation,"action":"confirm_accepted"})
+    );
+    if status != 200 {
+        leaks.insert(format!(
+            "POST delivery by reference answered {status}: {body}"
+        ));
+    }
+    for (method, pattern, path) in [
+        (
+            "POST",
+            "/api/campaigns/{id}/complete",
+            format!("/api/campaigns/{id}/complete"),
+        ),
+        (
+            "DELETE",
+            "/api/campaigns/{id}",
+            format!("/api/campaigns/{id}"),
+        ),
+    ] {
+        let (status, body) = call!(ADMIN, method, pattern, path, Value::Null);
+        assert_eq!(status, 200, "{path}: {body}");
+    }
+    let (status, closing) = call!(
+        ADMIN,
+        "POST",
+        "/api/campaigns/complete-all/preview",
+        "/api/campaigns/complete-all/preview",
+        Value::Null
+    );
+    assert_eq!(status, 200, "{closing}");
+    let (status, body) = call!(
+        ADMIN,
+        "POST",
+        "/api/campaigns/complete-all",
+        "/api/campaigns/complete-all",
+        json!({"token":closing["token"],"confirmation":"CLOSE ALL"})
+    );
+    assert_eq!(status, 200, "{body}");
+
+    assert!(
+        leaks.is_empty(),
+        "a pseudonymous campaign identified a person:\n{}",
+        leaks.into_iter().collect::<Vec<_>>().join("\n")
+    );
+    assert_eq!(
+        called,
+        campaign_routes(),
+        "call every campaign route, including a new one, in this test"
+    );
+    process.stop();
+    let output = process.output();
+    for secret in &secrets[..8] {
+        assert!(!output.contains(secret.as_str()), "{secret} in the log");
+    }
 }

@@ -20,6 +20,7 @@ use axum::{
 };
 use ruphish_application::{
     campaign as app,
+    reporting::{Mode, ParticipantReference},
     resources::{Error, Kind},
 };
 use ruphish_contracts::campaign as wire;
@@ -51,10 +52,10 @@ pub(crate) fn routes() -> Router<AuthState> {
         .route("/api/campaigns/{id}/complete", post(complete))
         .route("/api/campaigns/{id}/delivery", get(deliveries))
         .route(
-            "/api/campaigns/{id}/delivery/{result}/attempts",
+            "/api/campaigns/{id}/delivery/{participant}/attempts",
             get(delivery_attempts),
         )
-        .route("/api/campaigns/{id}/delivery/{result}", post(resolve))
+        .route("/api/campaigns/{id}/delivery/{participant}", post(resolve))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
 }
 async fn slash(context: Context) -> Result<Response, Rejection> {
@@ -75,72 +76,26 @@ async fn slash(context: Context) -> Result<Response, Rejection> {
     )
         .into_response())
 }
-fn encode_result(r: &app::RecipientResult, progress: &app::Progress) -> details::Recipient {
+fn encode_participants(
+    c: &app::Campaign,
+    now: i64,
+) -> Result<Vec<details::Participant>, Rejection> {
     use crate::response::seconds_date;
-    details::Recipient {
-        id: r.rid.clone(),
-        recipient: crate::resources::recipient(&r.recipient),
-        status: progress.status.into(),
-        reported: progress.evidence.reported,
-        send_date: seconds_date(progress.send_date),
-        modified_date: progress.modified_date.and_then(seconds_date),
-    }
-}
-fn encode_participant(
-    p: &app::ParticipantResult,
-    progress: &app::Progress,
-) -> details::Participant {
-    use crate::response::seconds_date;
-    details::Participant {
-        participant: crate::reporting::pseudonym(&p.participant),
-        status: progress.status.into(),
-        reported: progress.evidence.reported,
-        send_date: seconds_date(progress.send_date),
-        modified_date: progress.modified_date.and_then(seconds_date),
-    }
-}
-fn encode_audience(c: &app::Campaign, now: i64) -> Result<details::Audience, Rejection> {
     let progress = c.progress(now);
-    let of = |member: i64| progress.get(&member).ok_or_else(|| error(Error::Internal));
-    Ok(match &c.audience {
-        app::Audience::Identified { recipients, events } => details::Audience::Identified {
-            results: recipients
-                .iter()
-                .map(|r| Ok(encode_result(r, of(r.id)?)))
-                .collect::<Result<_, Rejection>>()?,
-            timeline: events
-                .iter()
-                .map(|e| details::Event {
-                    client: e.client,
-                    campaign_id: c.id,
-                    email: e.email.clone(),
-                    time: date(&e.time),
-                    message: e.message.clone(),
-                    details: e.details.clone(),
-                })
-                .collect(),
-            groups: None,
-        },
-        app::Audience::Pseudonymous {
-            participants,
-            events,
-        } => details::Audience::Pseudonymous {
-            participants: participants
-                .iter()
-                .map(|p| Ok(encode_participant(p, of(p.participant.number)?)))
-                .collect::<Result<_, Rejection>>()?,
-            timeline: events
-                .iter()
-                .map(|e| details::ParticipantEvent {
-                    campaign_id: c.id,
-                    participant: e.participant.as_ref().map(crate::reporting::pseudonym),
-                    time: date(&e.time),
-                    message: e.message.clone(),
-                    details: e.details.clone(),
-                })
-                .collect(),
-        },
-    })
+    c.participants
+        .iter()
+        .map(|p| {
+            let progress = progress.get(&p.id).ok_or_else(|| error(Error::Internal))?;
+            Ok(details::Participant {
+                participant: p.view.clone(),
+                position: p.position.clone(),
+                status: progress.status.into(),
+                reported: progress.evidence.reported,
+                send_date: seconds_date(progress.send_date),
+                modified_date: progress.modified_date.and_then(seconds_date),
+            })
+        })
+        .collect()
 }
 fn attributions(
     c: &app::Campaign,
@@ -192,7 +147,21 @@ fn encode_campaign(
         template: template.ok_or_else(|| error(Error::Internal))?,
         page: page.ok_or_else(|| error(Error::Internal))?,
         smtp: smtp.ok_or_else(|| error(Error::Internal))?,
-        audience: encode_audience(c, now)?,
+        reporting_mode: c.reporting,
+        participants: encode_participants(c, now)?,
+        timeline: c
+            .events
+            .iter()
+            .map(|e| details::Event {
+                campaign_id: c.id,
+                participant: e.view.clone(),
+                client: e.client,
+                time: date(&e.time),
+                message: e.message.clone(),
+                details: e.details.clone(),
+            })
+            .collect(),
+        groups: None,
     })
 }
 fn encode_summary(c: &app::Campaign, lookup: &Lookup, now: i64) -> details::Summary {
@@ -205,7 +174,7 @@ fn encode_summary(c: &app::Campaign, lookup: &Lookup, now: i64) -> details::Summ
         .count();
     details::Summary {
         metadata: metadata(c, lookup),
-        reporting_mode: c.audience.mode(),
+        reporting_mode: c.reporting,
         stats: details::Counts {
             total: progress.len(),
             sent,
@@ -440,28 +409,24 @@ async fn create(context: Context, body: Bytes) -> Result<Response, Rejection> {
     let lookup = Lookup::from_identities(campaign.identities);
     let campaign = campaign.record;
     let mut value = encode_campaign(&campaign, &lookup, now)?;
-    match &mut value.audience {
-        details::Audience::Identified {
-            timeline, groups, ..
-        } => {
-            timeline.clear();
-            *groups = Some(
-                campaign
-                    .groups
-                    .iter()
-                    .map(|group| {
-                        let resource::Resource { metadata, content } = encode(group, &lookup);
-                        match content {
-                            resource::Content::Group(content) => {
-                                Ok(resource::Resource { metadata, content })
-                            }
-                            _ => Err(error(Error::Internal)),
+    value.timeline.clear();
+    // Group membership is identity.
+    if campaign.reporting == Mode::Identified {
+        value.groups = Some(
+            campaign
+                .groups
+                .iter()
+                .map(|group| {
+                    let resource::Resource { metadata, content } = encode(group, &lookup);
+                    match content {
+                        resource::Content::Group(content) => {
+                            Ok(resource::Resource { metadata, content })
                         }
-                    })
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
-        }
-        details::Audience::Pseudonymous { timeline, .. } => timeline.clear(),
+                        _ => Err(error(Error::Internal)),
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        );
     }
     response(StatusCode::CREATED, &value, None)
 }
@@ -651,11 +616,23 @@ async fn deliveries(
     let user = context.api(None).await?;
     let invalid = || error(Error::Invalid("Invalid delivery page query".into()));
     let Query(page) = query.map_err(|_| invalid())?;
-    let sorting = if let Some(sort) = page.sort {
+    let selection = if let Some(participant) = &page.participant {
+        if page.after != 0
+            || page.limit.is_some()
+            || page.sort.is_some()
+            || page.order.is_some()
+            || !page.cursor.is_empty()
+        {
+            return Err(invalid());
+        }
+        app::DeliverySelection::Participant(
+            ParticipantReference::parse(participant).ok_or_else(invalid)?,
+        )
+    } else if let Some(sort) = page.sort {
         if page.after != 0 || page.limit.is_some_and(|limit| !(1..=200).contains(&limit)) {
             return Err(invalid());
         }
-        Some(directory::sorted_page(
+        app::DeliverySelection::Sorted(directory::sorted_page(
             sort,
             page.order.unwrap_or_default(),
             format!("delivery:{}:{id}", user.identity.id),
@@ -665,17 +642,11 @@ async fn deliveries(
         if !page.cursor.is_empty() || page.order.is_some() {
             return Err(invalid());
         }
-        None
+        app::DeliverySelection::After(page.after)
     };
     let view = context
         .campaigns()
-        .deliveries_sorted(
-            user.identity,
-            id,
-            page.after,
-            page.limit.unwrap_or(50),
-            sorting,
-        )
+        .select_deliveries(user.identity, id, selection, page.limit.unwrap_or(50))
         .await
         .map_err(error)?;
     let campaign = &view.campaign;
@@ -687,10 +658,7 @@ async fn deliveries(
             .items
             .iter()
             .map(|r| reads::DeliveryRow {
-                id: r.id,
-                participant: r.participant.as_ref().map(|p| p.as_str().to_owned()),
-                rid: r.rid.clone(),
-                email: r.email.clone(),
+                participant: r.participant.clone(),
                 attempt_count: r.attempt_count,
                 state: r.state,
                 due: r.due,
@@ -710,20 +678,20 @@ async fn deliveries(
 use ruphish_contracts::campaign::request::HistoryPage;
 async fn delivery_attempts(
     context: Context,
-    Path((campaign, result)): Path<(i64, i64)>,
+    Path((campaign, participant)): Path<(i64, String)>,
     Query(page): Query<HistoryPage>,
 ) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
+    let participant = crate::event_edit::reference(&participant)?;
     let history = context
         .campaigns()
-        .delivery_attempts(user.identity, campaign, result, page.before)
+        .delivery_attempts(user.identity, campaign, &participant, page.before)
         .await
         .map_err(error)?;
     response(
         StatusCode::OK,
         &reads::Attempts {
-            result_id: history.result_id,
-            email: history.email,
+            participant: history.participant.as_str().to_owned(),
             attempts: history.attempts.iter().map(encode_attempt).collect(),
             next_attempt: history.next_attempt,
         },
@@ -745,10 +713,11 @@ fn encode_attempt(a: &app::Attempt) -> reads::Attempt {
 use ruphish_contracts::campaign::request::Resolve;
 async fn resolve(
     context: Context,
-    Path((campaign, result)): Path<(i64, i64)>,
+    Path((campaign, participant)): Path<(i64, String)>,
     body: Bytes,
 ) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
+    let participant = crate::event_edit::reference(&participant)?;
     let r: Resolve =
         ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES).map_err(|_| {
             failure(
@@ -762,7 +731,7 @@ async fn resolve(
         .resolve(
             user.identity,
             campaign,
-            result,
+            &participant,
             r.generation,
             &r.action,
             now(),
@@ -850,7 +819,7 @@ async fn duplicate(context: Context, Path(id): Path<i64>) -> Result<Response, Re
             url: campaign.url,
             selection,
             policy: campaign.policy.as_ref().map(read_policy),
-            reporting_mode: campaign.audience.mode(),
+            reporting_mode: campaign.reporting,
         },
         None,
     )

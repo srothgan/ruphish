@@ -223,7 +223,6 @@ test('verified domain -> SMTP inbox -> public events -> completion, without part
     },
   });
   const campaignPath = `/api/campaigns/${campaign.id}`;
-  const rid = campaign.results[0].id;
   await until(
     (signal) => api(`${campaignPath}/delivery`, 'GET', undefined, signal),
     deliveryAccepted,
@@ -238,16 +237,16 @@ test('verified domain -> SMTP inbox -> public events -> completion, without part
   );
   const message = inbox.messages.find((item) => item.To.some((to) => to.Address === email));
   const received = await fetchJson(`${inboxBase}/api/v1/message/${message.ID}`);
-  assert(
-    received.HTML.includes(`${origin}?rid=${rid}`),
-    'SMTP content must bind the recipient link',
-  );
+  // Only the message carries the participant's token; the API never returns it.
+  const rid = received.HTML.split(`${origin}?rid=`)[1]?.match(/^[\w-]+/)?.[0];
+  assert(rid, 'SMTP content must bind the recipient link');
   assert(
     received.HTML.includes(`/track?rid=${rid}`),
     'SMTP content must include the tracking image',
   );
 
   const before = await api(campaignPath);
+  assert(!JSON.stringify(before).includes(rid), 'The API must not return the tracking token');
   assert.equal(
     (await publicRequest(`/track?rid=${rid}`, { host: `${unregistered}:8443` })).status,
     404,
@@ -289,14 +288,14 @@ test('verified domain -> SMTP inbox -> public events -> completion, without part
   for (const name of ['Email Opened', 'Clicked Link', 'Submitted Data']) {
     assert.equal(tracked.timeline.filter((item) => item.message === name).length, 1, name);
   }
-  assert.equal(tracked.results[0].status, 'Submitted Data');
+  assert.equal(tracked.participants[0].status, 'Submitted Data');
   assert.deepEqual(
     JSON.parse(tracked.timeline.find((item) => item.message === 'Submitted Data').details),
     { password_present: true },
   );
   assert.equal((await publicRequest(`/track?rid=${rid}`)).status, 200);
   assert.equal(
-    (await api(campaignPath)).results[0].status,
+    (await api(campaignPath)).participants[0].status,
     'Submitted Data',
     'Late image loads must not regress submission state',
   );

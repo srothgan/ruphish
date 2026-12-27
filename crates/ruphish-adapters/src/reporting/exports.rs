@@ -35,90 +35,62 @@ impl Table {
     }
 }
 
-/// The scope's tables in workbook order, building only those requested.
-fn tables(
-    scope: &str,
-    activity: impl FnOnce() -> Table,
-    events: impl FnOnce() -> Table,
-) -> Vec<Table> {
-    let activity = (scope != "events").then(activity);
-    let events = (scope != "recipients").then(events);
-    activity.into_iter().chain(events).collect()
-}
-
-/// Delivery state and event counts, without who they belong to.
-fn activity<S>(track_opens: bool, r: &Recipient<S>) -> Vec<String> {
-    let mut cells = vec![r.delivery.as_str().to_owned()];
-    cells.extend(r.counts.iter().enumerate().map(|(i, count)| {
-        if i == 1 && !track_opens {
-            "Not tracked".into()
-        } else {
-            count.to_string()
-        }
-    }));
-    cells
-}
-
-/// What an event records, without who or which client it belongs to.
-fn observation<S>(e: &Event<S>) -> [String; 5] {
+/// A participant's label and reference cells, blank for campaign-wide events.
+fn identity(participant: Option<&ParticipantView>) -> [String; 2] {
     [
-        e.time.clone(),
-        e.kind.label().into(),
-        e.source.as_str().into(),
-        e.password_present
-            .map(|v| v.to_string())
+        participant.map(|p| p.label.clone()).unwrap_or_default(),
+        participant
+            .and_then(|p| p.reference.as_ref())
+            .map(|reference| reference.as_str().to_owned())
             .unwrap_or_default(),
-        e.edited.to_string(),
     ]
 }
 
-fn recipients(track_opens: bool, recipients: &[Recipient<Person>]) -> Table {
+fn participants(a: &Analysis) -> Table {
     Table::new(
-        "Recipients",
+        "Participants",
         &[
-            "Recipient ID",
-            "Email",
+            "Participant",
+            "Participant reference",
             "Name",
+            "Position",
             "Delivery",
             "Accepted events",
             "Open events",
             "Click events",
             "Submission events",
             "Report events",
-            "First Name",
-            "Last Name",
-            "Position",
             "Send Date (UTC)",
             "Modified Date (UTC)",
         ],
-        recipients.iter().map(|r| {
-            let person = &r.subject;
-            let mut cells = vec![
-                person.id.to_string(),
-                person.email.clone(),
-                person.name.clone(),
-            ];
-            cells.extend(activity(track_opens, r));
+        a.participants.iter().map(|r| {
+            let mut cells = identity(Some(&r.participant)).to_vec();
             cells.extend([
-                person.first_name.clone(),
-                person.last_name.clone(),
-                person.position.clone(),
-                date(Some(r.send_date)),
-                date(r.modified_date),
+                r.participant.name.clone(),
+                r.position.clone(),
+                r.delivery.as_str().to_owned(),
             ]);
+            cells.extend(r.counts.iter().enumerate().map(|(i, count)| {
+                if i == 1 && !a.track_opens {
+                    "Not tracked".into()
+                } else {
+                    count.to_string()
+                }
+            }));
+            cells.extend([date(Some(r.send_date)), date(r.modified_date)]);
             cells
         }),
-        |row, column| row > 0 && (column == 0 || (4..=8).contains(&column)),
+        |row, column| row > 0 && (5..=9).contains(&column),
     )
 }
 
-fn events(events: &[Event<Addressed>]) -> Table {
+fn events(a: &Analysis) -> Table {
     Table::new(
         "Events",
         &[
             "Event ID",
-            "Recipient ID",
-            "Email",
+            "Participant",
+            "Participant reference",
             "Time (UTC)",
             "Event",
             "Source",
@@ -128,105 +100,34 @@ fn events(events: &[Event<Addressed>]) -> Table {
             "Operating system",
             "Device",
         ],
-        events.iter().map(|e| {
-            let client = e.subject.client;
-            let mut cells = vec![
-                e.id.to_string(),
-                e.subject
-                    .recipient_id
+        a.events.iter().map(|e| {
+            let mut cells = vec![e.id.to_string()];
+            cells.extend(identity(e.participant.as_ref()));
+            cells.extend([
+                e.time.clone(),
+                e.kind.label().into(),
+                e.source.as_str().into(),
+                e.password_present
                     .map(|v| v.to_string())
                     .unwrap_or_default(),
-                e.subject.email.clone(),
-            ];
-            cells.extend(observation(e));
-            cells.extend([
-                client.map(|c| c.browser.key()).unwrap_or_default().into(),
-                client.map(|c| c.os.key()).unwrap_or_default().into(),
-                client.map(|c| c.device.key()).unwrap_or_default().into(),
+                e.edited.to_string(),
+                e.client.map(|c| c.browser.key()).unwrap_or_default().into(),
+                e.client.map(|c| c.os.key()).unwrap_or_default().into(),
+                e.client.map(|c| c.device.key()).unwrap_or_default().into(),
             ]);
-            cells
-        }),
-        |row, column| row > 0 && column <= 1,
-    )
-}
-
-fn participants(track_opens: bool, participants: &[Recipient<Pseudonym>]) -> Table {
-    Table::new(
-        "Participants",
-        &[
-            "Participant",
-            "Participant reference",
-            "Delivery",
-            "Accepted events",
-            "Open events",
-            "Click events",
-            "Submission events",
-            "Report events",
-            "Send Date (UTC)",
-            "Modified Date (UTC)",
-        ],
-        participants.iter().map(|r| {
-            let mut cells = vec![r.subject.label(), r.subject.reference.as_str().to_owned()];
-            cells.extend(activity(track_opens, r));
-            cells.extend([date(Some(r.send_date)), date(r.modified_date)]);
-            cells
-        }),
-        |row, column| row > 0 && (3..=7).contains(&column),
-    )
-}
-
-/// Campaign-wide events have no participant and leave both of its cells blank.
-fn participant_events(events: &[Event<Option<Pseudonym>>]) -> Table {
-    Table::new(
-        "Events",
-        &[
-            "Event ID",
-            "Participant",
-            "Participant reference",
-            "Time (UTC)",
-            "Event",
-            "Source",
-            "Password present",
-            "Edited",
-        ],
-        events.iter().map(|e| {
-            let subject = e.subject.as_ref();
-            let mut cells = vec![
-                e.id.to_string(),
-                subject.map(Pseudonym::label).unwrap_or_default(),
-                subject
-                    .map(|p| p.reference.as_str().to_owned())
-                    .unwrap_or_default(),
-            ];
-            cells.extend(observation(e));
             cells
         }),
         |row, column| row > 0 && column == 0,
     )
 }
 
-/// The snapshot's selection and totals, naming participants as its reporting mode does.
+/// The snapshot's selection and totals.
 fn summary(a: &Analysis, f: &Filter) -> Table {
-    let (noun, search, selected, selection) = match &a.rows {
-        Rows::Identified { .. } => (
-            "recipient",
-            "Recipient search",
-            "Selected recipient IDs",
-            f.recipients
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>(),
-        ),
-        Rows::Pseudonymous { .. } => (
-            "participant",
-            "Participant search",
-            "Selected participant references",
-            f.participants
-                .iter()
-                .map(|reference| reference.as_str().to_owned())
-                .collect(),
-        ),
-    };
+    let selection: Vec<_> = f
+        .participants
+        .iter()
+        .map(ParticipantReference::as_str)
+        .collect();
     let mut summary = vec![
         vec!["Campaign".into(), a.name.clone()],
         vec!["Campaign ID".into(), a.id.to_string()],
@@ -240,8 +141,11 @@ fn summary(a: &Analysis, f: &Filter) -> Table {
             "Until (exclusive UTC seconds)".into(),
             f.until.map(|v| v.to_string()).unwrap_or_default(),
         ],
-        vec![search.into(), f.search.clone()],
-        vec![selected.into(), selection.join(",")],
+        vec!["Participant search".into(), f.search.clone()],
+        vec![
+            "Selected participant references".into(),
+            selection.join(","),
+        ],
         vec![
             "Event filter".into(),
             f.event
@@ -263,7 +167,7 @@ fn summary(a: &Analysis, f: &Filter) -> Table {
         .enumerate()
     {
         summary.push(vec![
-            format!("{name} unique {noun}s"),
+            format!("{name} unique participants"),
             if index == 1 && !a.track_opens {
                 "Not tracked".into()
             } else {
@@ -284,7 +188,7 @@ fn summary(a: &Analysis, f: &Filter) -> Table {
         a.event_total.to_string(),
     ]);
     summary.push(vec![
-        format!("Filtered {noun} rows"),
+        "Filtered participant rows".into(),
         a.recipient_total.to_string(),
     ]);
     Table {
@@ -300,24 +204,13 @@ pub(crate) fn generate(
     format: &str,
     scope: &str,
 ) -> Result<Download, Error> {
-    let tables = match &a.rows {
-        Rows::Identified {
-            recipients: people,
-            events: observed,
-        } => tables(
-            scope,
-            || recipients(a.track_opens, people),
-            || events(observed),
-        ),
-        Rows::Pseudonymous {
-            participants: people,
-            events: observed,
-        } => tables(
-            scope,
-            || participants(a.track_opens, people),
-            || participant_events(observed),
-        ),
-    };
+    let mut tables = Vec::new();
+    if scope != "events" {
+        tables.push(participants(&a));
+    }
+    if scope != "recipients" {
+        tables.push(events(&a));
+    }
     if format == "csv" {
         // The caller admits one table per CSV file.
         let mut writer = csv::Writer::from_writer(Vec::new());

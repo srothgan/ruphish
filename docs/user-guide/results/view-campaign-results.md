@@ -53,11 +53,15 @@ Message context helps identify the related content. Do not treat the currently d
 
 ## Pseudonymous campaigns
 
-A campaign marked **Pseudonymous** shows each person as a pseudonym, such as `participant-1@pseudonymous.invalid`, instead of a name and address. You [turn this on when creating the campaign](../campaigns/create-a-campaign.md#pseudonymize-results), and it cannot be changed after launch.
+A campaign marked **Pseudonymous** shows each person as a pseudonym, such as `participant-1@pseudonymous.invalid`, instead of a name and address, in **Sending**, **Results**, exports, and webhooks. This is [chosen when the campaign is created](../campaigns/create-a-campaign.md#pseudonymize-results).
 
-Counts, charts, delivery states, events, times, and filters work the same way. Client categories are left out. Nobody can reveal the person behind a pseudonym in the results, including administrators.
+Counts, charts, delivery states, events, times, and filters work the same way. Browser and device categories, positions, and message identifiers are not shown. Nobody can look up the person behind a pseudonym in Ruphish, including administrators.
 
-Pseudonyms are not anonymity. **Sending** still shows addresses because delivery needs them, and exact times or a small group can reveal who someone is.
+A pseudonym does not make someone anonymous:
+
+- The database stores which recipient each pseudonym belongs to until you delete the campaign. Backups contain this too, so protect both like recipient data.
+- Names and addresses remain visible in your [recipient groups](../resources/recipient-groups.md).
+- Exact times can be compared with mail-server or proxy logs, and a small group can reveal who someone is.
 
 ## Refresh and continue
 

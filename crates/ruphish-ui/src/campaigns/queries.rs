@@ -2,7 +2,6 @@
 use crate::api::client::Api;
 use crate::api::error::ApiError;
 use crate::api::query::Query;
-use crate::campaigns::results::model::{Results, person_filter};
 use crate::campaigns::results::state as results_state;
 use crate::overview::queries::OverviewQueries;
 use leptos::prelude::*;
@@ -18,9 +17,9 @@ pub(crate) struct CampaignQueries {
     overview: OverviewQueries,
     pub context: Query<String, reads::Header>,
     pub directory: Query<(String, String, String, String), reads::Directory>,
-    pub delivery: Query<(String, String, String, String), Arc<reads::Delivery>>,
-    pub results: Query<(i64, String), Arc<Results>>,
-    pub recipient_results: Query<(i64, String, usize), Results>,
+    pub delivery: Query<(String, String), Arc<reads::Delivery>>,
+    pub results: Query<(i64, String), Arc<reads::Results>>,
+    pub recipient_results: Query<(i64, String, usize), reads::Results>,
     pub draft: Query<String, Value>,
 }
 
@@ -53,40 +52,15 @@ impl CampaignQueries {
                     api.read(&format!("/api/campaigns/directory?{query}")).await
                 },
             ),
-            delivery: Query::new(
-                client,
-                move |(id, cursor, sort, order): (String, String, String, String)| async move {
-                    let recipient = (sort == "recipient")
-                        .then(|| cursor.parse::<i64>().ok())
-                        .flatten();
-                    let query = if let Some(recipient) = recipient {
-                        format!("after={}&limit=1", recipient.saturating_sub(1))
-                    } else {
-                        url::form_urlencoded::Serializer::new(String::new())
-                            .extend_pairs([("cursor", cursor), ("sort", sort), ("order", order)])
-                            .finish()
-                    };
-                    let mut value: reads::Delivery = api
-                        .read(&format!("/api/campaigns/{id}/delivery?{query}"))
-                        .await?;
-                    if value.campaign.id.to_string() != id {
-                        return Err(api.invalid_read_err());
-                    }
-                    if let Some(recipient) = recipient {
-                        value.items.retain(|row| row.id == recipient);
-                        if value.items.is_empty() {
-                            return Err(ApiError::http(
-                                404,
-                                "RECIPIENT_NOT_FOUND".into(),
-                                leptos_i18n::t_string!(api.i18n, ui.record_not_found_body).into(),
-                            ));
-                        }
-                        value.next_after = None;
-                        value.next_cursor = None;
-                    }
-                    Ok(Arc::new(value))
-                },
-            )
+            delivery: Query::new(client, move |(id, query): (String, String)| async move {
+                let value: reads::Delivery = api
+                    .read(&format!("/api/campaigns/{id}/delivery?{query}"))
+                    .await?;
+                if value.campaign.id.to_string() != id {
+                    return Err(api.invalid_read_err());
+                }
+                Ok(Arc::new(value))
+            })
             .with_automatic_refresh(|v| {
                 v.campaign.status != ruphish_domain::campaign::CampaignStatus::Completed
             }),
@@ -100,21 +74,16 @@ impl CampaignQueries {
             }),
             recipient_results: Query::new(
                 client,
-                move |(id, person, count): (i64, String, usize)| async move {
-                    let mut filter =
-                        person_filter(&person).ok_or_else(|| api.invalid_read_err())?;
-                    filter.limit = count.clamp(1, 200);
-                    filter.event_order = ruphish_domain::reporting::SortDirection::Asc;
+                move |(id, participant, count): (i64, String, usize)| async move {
+                    let mut filter = Filter {
+                        participant: Some(participant),
+                        limit: count.clamp(1, 200),
+                        event_order: ruphish_domain::reporting::SortDirection::Asc,
+                        ..Default::default()
+                    };
                     let mut result =
                         Self::read_results_query(api, id, &results_state::query(&filter, false))
                             .await?;
-                    if !result.people.iter().any(|p| p.selector == person) {
-                        return Err(ApiError::http(
-                            404,
-                            "RECIPIENT_NOT_FOUND".into(),
-                            leptos_i18n::t_string!(api.i18n, ui.record_not_found_body).into(),
-                        ));
-                    }
                     // One cached prefix owns the visible history. Reload revalidates the entire
                     // prefix; loading more never replaces already visible events with another page.
                     let mut offset = result.events.len();
@@ -202,6 +171,21 @@ impl CampaignQueries {
         }
     }
 
+    pub fn delivery_key(
+        id: String,
+        participant: Option<&str>,
+        cursor: &str,
+        sort: &str,
+        order: &str,
+    ) -> (String, String) {
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        match participant {
+            Some(participant) => query.append_pair("participant", participant),
+            None => query.extend_pairs([("cursor", cursor), ("sort", sort), ("order", order)]),
+        };
+        (id, query.finish())
+    }
+
     pub fn results_key(id: i64, filter: &Filter) -> (i64, String) {
         (id, results_state::query(filter, false))
     }
@@ -211,7 +195,7 @@ impl CampaignQueries {
         api: Api,
         id: i64,
         filter: &Filter,
-    ) -> Result<Arc<Results>, ApiError> {
+    ) -> Result<Arc<reads::Results>, ApiError> {
         let snapshot = self.results.fetch(Self::results_key(id, filter)).await;
         if let Some(error) = snapshot.error {
             return Err(error);
@@ -219,14 +203,18 @@ impl CampaignQueries {
         snapshot.data.ok_or_else(|| api.invalid_read_err())
     }
 
-    async fn read_results_query(api: Api, id: i64, query: &str) -> Result<Results, ApiError> {
+    async fn read_results_query(
+        api: Api,
+        id: i64,
+        query: &str,
+    ) -> Result<reads::Results, ApiError> {
         let value: reads::Results = api
             .read(&format!("/api/campaigns/{id}/results?{query}"))
             .await?;
-        if value.summary.id != id {
+        if value.id != id {
             return Err(api.invalid_read_err());
         }
-        Ok(value.into())
+        Ok(value)
     }
 
     pub async fn read_draft(api: Api, id: &str) -> Result<Value, ApiError> {
@@ -259,7 +247,7 @@ impl CampaignQueries {
         self.overview.campaigns_changed();
         self.directory.invalidate_where(|_| true);
         self.delivery
-            .invalidate_where(|(campaign, _, _, _)| campaign == id);
+            .invalidate_where(|(campaign, _)| campaign == id);
         self.results
             .invalidate_where(|(campaign, _)| campaign.to_string() == id);
         self.recipient_results
@@ -286,8 +274,7 @@ impl CampaignQueries {
             if let Ok(id) = id.parse() {
                 self.overview.campaign_deleted(id);
             }
-            self.delivery
-                .forget_where(|(campaign, _, _, _)| campaign == id);
+            self.delivery.forget_where(|(campaign, _)| campaign == id);
             self.results
                 .forget_where(|(campaign, _)| campaign.to_string() == id);
             self.recipient_results

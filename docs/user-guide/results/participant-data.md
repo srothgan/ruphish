@@ -48,6 +48,8 @@ Use synthetic values when checking a page's forms and network requests.
 
 ## Who can access the records
 
+A [pseudonymous campaign](view-campaign-results.md#pseudonymous-campaigns) hides names and addresses from everyone who uses Ruphish, but the database still stores them.
+
 Campaign resources and results are shared according to account permissions. Configured webhooks can receive events from campaigns across the installation. Downloads and external services create copies outside Ruphish's own records.
 
 Completing a campaign preserves history. Deleting it removes associated application records, but not exports, backups, external webhook copies, or separately retained logs.

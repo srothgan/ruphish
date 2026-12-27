@@ -506,6 +506,20 @@ fn seed(directory: &Path, sql: &str) -> Vec<sqlx::sqlite::SqliteRow> {
     rows
 }
 
+/// The public tracking identifier in the message to a campaign's first recipient. No API returns
+/// it: whoever holds it can record that person's activity.
+fn tracking_id(directory: &Path, campaign: &serde_json::Value) -> String {
+    use sqlx::Row;
+    database(
+        directory,
+        &format!(
+            "SELECT r_id FROM results WHERE campaign_id={} ORDER BY id",
+            campaign["id"]
+        ),
+    )[0]
+    .get("r_id")
+}
+
 /// Inserts events addressed by email, as `rows` (a `VALUES` list or `SELECT`) of
 /// `campaign_id,email,time,kind,metadata`, after their audience is seeded. Each event belongs
 /// to the campaign's only participant with that address; any other keeps the address as a

@@ -61,7 +61,7 @@ fn fixed_http_and_ip_origins_respect_verification_and_transport_across_restart()
         );
         change_policy(&base, false);
         let campaign = post(&base, "/api/campaigns/", &input);
-        let rid = campaign["results"][0]["id"].as_str().unwrap().to_owned();
+        let rid = tracking_id(directory.path(), &campaign);
         let path = format!("/api/campaigns/{}", campaign["id"]);
         let (scheme, host) = origin.split_once("://").unwrap();
         let headers = format!("X-Forwarded-Host: {host}\r\nX-Forwarded-Proto: {scheme}\r\n");
@@ -158,7 +158,7 @@ fn proxy_authority_rejects_ambiguous_or_untrusted_headers_without_tracking() {
     let public = process.ready()["phish"].as_str().unwrap().to_owned();
     let campaign = post(&base, "/api/campaigns/", &resources(&base, "127.0.0.1:1"));
     let path = format!("/api/campaigns/{}", campaign["id"]);
-    let rid = campaign["results"][0]["id"].as_str().unwrap();
+    let rid = tracking_id(directory.path(), &campaign);
     let origin = origin(&base, "training.example.test");
     let authority = origin.trim_start_matches("https://");
     let other = super::origin(&base, "example.test");
@@ -239,7 +239,7 @@ fn proxy_authority_rejects_ambiguous_or_untrusted_headers_without_tracking() {
         200
     );
     let accepted = read(&base, &path);
-    assert_eq!(accepted["results"][0]["status"], "Submitted Data");
+    assert_eq!(accepted["participants"][0]["status"], "Submitted Data");
     for name in ["Email Opened", "Clicked Link", "Submitted Data"] {
         assert_eq!(
             accepted["timeline"]
@@ -285,7 +285,7 @@ fn client_categories_are_coarse_per_event_and_never_capture_raw_headers() {
     let public = process.ready()["phish"].as_str().unwrap().to_owned();
     let input = resources(&base, "127.0.0.1:1");
     let campaign = post(&base, "/api/campaigns/", &input);
-    let rid = campaign["results"][0]["id"].as_str().unwrap();
+    let rid = tracking_id(directory.path(), &campaign);
     let path = format!("/api/campaigns/{}", campaign["id"]);
     let origin = origin(&base, "training.example.test");
     let authority = origin.trim_start_matches("https://");
@@ -443,7 +443,9 @@ fn client_categories_are_coarse_per_event_and_never_capture_raw_headers() {
         .find(|e| e["kind"]["value"] == "form_submitted")
         .unwrap();
     let delivery = read(&base, &format!("{path}/delivery"));
-    let participant = delivery["items"][0]["participant"].as_str().unwrap();
+    let participant = delivery["items"][0]["participant"]["reference"]
+        .as_str()
+        .unwrap();
     let change = json!({"request_id":"client-observation-injection", "event_id":observed["id"], "revision":0, "action":"edit", "value":{"time":observed["time"], "kind":"form_submitted", "presence":{"username_present":null,"password_present":true}, "client":{"browser":"firefox","os":"linux","device":"desktop"}}});
     let rejection = client()
         .post(format!("{base}{path}/participants/{participant}/events"))

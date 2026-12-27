@@ -118,7 +118,7 @@ pub(super) async fn exercise(
         .interactions()
         .interact(
             "https://training.example.test",
-            &launched.results()[0].rid,
+            &claim.message.rid,
             interactions::Action::View {
                 client: Default::default(),
             },
@@ -181,13 +181,13 @@ pub(super) async fn exercise(
         .items[0]
         .due;
     // The retry is dated by its due time; the earlier recorded visit outranks its status.
-    let (campaign_id, retried) = (launched.id, retry.result_id);
+    let (campaign_id, retried) = (launched.id, launched.participants[0].id);
     let progress = |at: i64| {
         let campaigns = &campaigns;
         async move {
             let read = campaigns.get(actor, campaign_id).await.unwrap();
             let delivery = read
-                .results()
+                .participants
                 .iter()
                 .find(|r| r.id == retried)
                 .unwrap()
@@ -280,7 +280,7 @@ pub(super) async fn exercise(
         db.interactions()
             .interact(
                 "https://training.example.test",
-                &launched.results()[0].rid,
+                &claim.message.rid,
                 interactions::Action::View {
                     client: Default::default()
                 },

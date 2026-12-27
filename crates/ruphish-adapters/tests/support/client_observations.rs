@@ -14,7 +14,9 @@ pub(super) async fn exercise(
     input.idempotency = None;
     let campaigns = db.campaigns();
     let campaign = campaigns.create(actor, input, now).await.unwrap();
-    let recipient = &campaign.results()[0];
+    let claim = campaigns.claim(now).await.unwrap().unwrap();
+    assert_eq!(claim.campaign_id, campaign.id);
+    let rid = &claim.message.rid;
     let public = db.interactions();
     let desktop = Info {
         browser: Browser::Firefox,
@@ -45,18 +47,13 @@ pub(super) async fn exercise(
         },
     ] {
         public
-            .interact(
-                "https://training.example.test",
-                &recipient.rid,
-                action,
-                now + 1,
-            )
+            .interact("https://training.example.test", rid, action, now + 1)
             .await
             .unwrap();
     }
     let saved = campaigns.get(actor, campaign.id).await.unwrap();
     let submitted = saved
-        .events()
+        .events
         .iter()
         .find(|e| e.message == "Submitted Data")
         .unwrap();
@@ -67,18 +64,18 @@ pub(super) async fn exercise(
     );
     assert_eq!(
         saved
-            .events()
+            .events
             .iter()
             .filter(|e| e.message == "Submitted Data")
             .count(),
         1
     );
-    for e in saved.events() {
+    for e in &saved.events {
         if !matches!(e.message.as_str(), "Clicked Link" | "Submitted Data") {
             assert_eq!(e.client, None);
         }
     }
-    let participant = identified::participant(&*campaigns, actor, campaign.id, recipient.id).await;
+    let participant = selector(&campaign, &claim.message);
     let history = campaigns
         .participant_events(actor, campaign.id, &participant, None)
         .await
@@ -133,14 +130,10 @@ pub(super) async fn exercise(
         .unwrap();
     assert_eq!(
         analysis
-            .rows
-            .identified()
-            .unwrap()
-            .1
+            .events
             .iter()
             .find(|e| e.id == submitted.id)
             .unwrap()
-            .subject
             .client,
         Some(phone)
     );
@@ -215,7 +208,7 @@ pub(super) async fn exercise(
         public
             .interact(
                 "https://training.example.test",
-                &recipient.rid,
+                rid,
                 interactions::Action::View { client: desktop },
                 now + 4
             )
@@ -227,9 +220,9 @@ pub(super) async fn exercise(
             .get(actor, campaign.id)
             .await
             .unwrap()
-            .events()
+            .events
             .len(),
-        saved.events().len()
+        saved.events.len()
     );
     campaigns.delete(actor, campaign.id).await.unwrap();
 }

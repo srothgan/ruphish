@@ -1,10 +1,37 @@
 //! Real executable reporting, integration APIs, verified IMAP and restart behavior.
 use super::mailbox;
+use super::seeded_audience::{reference, result};
 use super::*;
 use sqlx::Row;
-/// Event route of an audience row inserted by [`seed`], whose participant reference is its id.
+/// Event route of an audience row inserted by [`seed`].
 fn participant_events(campaign: i64, recipient: i64) -> String {
-    format!("/api/campaigns/{campaign}/participants/{recipient:032x}/events")
+    format!(
+        "/api/campaigns/{campaign}/participants/{}/events",
+        reference(recipient).as_str()
+    )
+}
+/// Attempts route of an audience row inserted by [`seed`].
+fn delivery_attempts(campaign: i64, recipient: i64) -> String {
+    format!(
+        "/api/campaigns/{campaign}/delivery/{}/attempts",
+        reference(recipient).as_str()
+    )
+}
+/// Audience rows whose seeded participants `rows` show, in order.
+fn shown(rows: &Value) -> Vec<i64> {
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .map(|row| result(&serde_json::from_value(row["participant"].clone()).unwrap()))
+        .collect()
+}
+/// A comma-separated selection of seeded participants.
+fn selection(recipients: &[i64]) -> String {
+    let references: Vec<_> = recipients
+        .iter()
+        .map(|id| reference(*id).as_str().to_owned())
+        .collect();
+    format!("participants={}", references.join(","))
 }
 fn request(
     client: &reqwest::blocking::Client,
@@ -105,20 +132,9 @@ fn engagement_corrections_never_change_delivery_failure_counts() {
         "engagement corrections never change delivery failure counts"
     );
     let results = get(&api, &base, "/api/campaigns/93/results");
-    let delivery: Vec<_> = results["recipients"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| (r["id"].clone(), r["delivery"].clone()))
-        .collect();
-    assert!(
-        delivery.contains(&(json!(93), json!("failed"))),
-        "{delivery:?}"
-    );
-    assert!(
-        delivery.contains(&(json!(94), json!("accepted"))),
-        "{delivery:?}"
-    );
+    assert_eq!(shown(&results["participants"]), [94, 93]);
+    assert_eq!(results["participants"][0]["delivery"], "accepted");
+    assert_eq!(results["participants"][1]["delivery"], "failed");
     process.stop();
 }
 
@@ -150,6 +166,7 @@ fn pseudonymous_campaigns_report_over_http_without_identity() {
     );
     let api = client();
     let ada = participant_events(95, 951);
+    let attempts = delivery_attempts(95, 951);
     let fetch = |token: &str, path: &str| {
         let response = api
             .get(format!("{base}{path}"))
@@ -164,6 +181,9 @@ fn pseudonymous_campaigns_report_over_http_without_identity() {
             "/api/campaigns/95",
             "/api/campaigns/95/summary",
             "/api/campaigns/95/context",
+            "/api/campaigns/95/delivery",
+            "/api/campaigns/95/delivery?sort=participant",
+            &attempts,
             "/api/campaigns/95/results",
             "/api/campaigns/95/results?search=participant-1",
             "/api/campaigns/95/export?format=csv&scope=recipients",
@@ -186,7 +206,7 @@ fn pseudonymous_campaigns_report_over_http_without_identity() {
     // The same campaign still reports who did what, when, by pseudonym.
     let details = get(&api, &base, "/api/campaigns/95");
     assert_eq!(details["reporting_mode"], "pseudonymous");
-    assert!(details.get("results").is_none() && details.get("groups").is_none());
+    assert!(details.get("groups").is_none());
     let first = &details["participants"][0];
     assert_eq!(
         first["participant"]["label"],
@@ -229,17 +249,13 @@ fn pseudonymous_campaigns_report_over_http_without_identity() {
         assert!(!workbook.contains(identity), "{identity} in the workbook");
     }
 
-    // Operating the delivery still needs the address; it leads to no participant.
+    // Sending refers to the same participants, never to an address.
     let delivery = get(&api, &base, "/api/campaigns/95/delivery");
-    assert_eq!(delivery["items"][0]["email"], IDENTITY[0]);
-    assert!(
-        delivery["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["participant"].is_null())
+    assert_eq!(shown(&delivery["items"]), [951, 952]);
+    assert_eq!(
+        delivery["items"][0]["participant"],
+        first["participant"].clone()
     );
-    assert!(!delivery.to_string().contains(&format!("{:032x}", 951)));
 
     // Identity selects nothing and is not repeated in a refusal.
     let nothing = get(&api, &base, "/api/campaigns/95/results?search=Zebraname");
@@ -248,6 +264,8 @@ fn pseudonymous_campaigns_report_over_http_without_identity() {
         ("/api/campaigns/95/results?recipient=951".to_owned(), 400),
         ("/api/campaigns/95/results?sort=email".to_owned(), 400),
         ("/api/campaigns/95/export?recipients=951".to_owned(), 400),
+        ("/api/campaigns/95/delivery?sort=email".to_owned(), 400),
+        ("/api/campaigns/95/delivery/951/attempts".to_owned(), 404),
         ("/api/campaigns/95/export?sort=email".to_owned(), 400),
         ("/api/campaigns/95/export?format=json".to_owned(), 400),
         (participant_events(95, 1), 404),
@@ -288,6 +306,7 @@ fn pseudonymous_campaigns_report_over_http_without_identity() {
     );
     for path in [
         "/api/campaigns/95",
+        "/api/campaigns/95/delivery",
         "/api/campaigns/95/results",
         "/api/campaigns/95/export",
     ] {
@@ -394,7 +413,14 @@ fn event_edits_share_access_and_enforce_csrf_closed_metadata_and_replay_after_re
         request(&api, &base, reqwest::Method::POST, path, Some(&reused)).status(),
         412
     );
-    let results = get(&api, &base, "/api/campaigns/91/results?recipient=91");
+    let results = get(
+        &api,
+        &base,
+        &format!(
+            "/api/campaigns/91/results?participant={}",
+            reference(91).as_str()
+        ),
+    );
     let submission = results["events"]
         .as_array()
         .unwrap()
@@ -527,7 +553,7 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
     seed(directory.path(), &setup);
     assert_eq!(
         client
-            .get(format!("{base}/api/campaigns/91/results?sort=email"))
+            .get(format!("{base}/api/campaigns/91/results?sort=participant"))
             .send()
             .unwrap()
             .status(),
@@ -536,37 +562,29 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
     let page = get(
         &client,
         &base,
-        "/api/campaigns/91/results?sort=email&order=desc&offset=50&limit=5",
+        "/api/campaigns/91/results?sort=participant&order=desc&offset=50&limit=5",
     );
     assert_eq!(page["recipient_total"], 55);
-    assert_eq!(
-        page["recipients"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["id"].as_i64().unwrap())
-            .collect::<Vec<_>>(),
-        [1004, 1003, 1002, 1001, 1000]
-    );
+    assert_eq!(shown(&page["participants"]), [1004, 1003, 1002, 1001, 1000]);
     let exported = request(
         &client,
         &base,
         reqwest::Method::GET,
-        "/api/campaigns/91/export?format=csv&scope=recipients&sort=email&order=desc&offset=50&limit=5",
+        "/api/campaigns/91/export?format=csv&scope=recipients&sort=participant&order=desc&offset=50&limit=5",
         None,
     );
     assert_eq!(exported.status(), 200);
     let csv = exported.text().unwrap();
-    assert!(csv.starts_with("Recipient ID,"));
+    assert!(csv.starts_with("Participant,Participant reference,"));
     let ids: Vec<i64> = csv
         .lines()
         .skip(1)
-        .map(|line| line.split(',').next().unwrap().parse().unwrap())
+        .map(|line| i64::from_str_radix(line.split(',').nth(1).unwrap(), 16).unwrap())
         .collect();
     assert_eq!(ids, (1000..1055).rev().collect::<Vec<_>>());
     for path in [
         "/api/campaigns/91/results?sort=unknown",
-        "/api/campaigns/91/results?sort=email%3BDROP%20TABLE%20results",
+        "/api/campaigns/91/results?sort=participant%3BDROP%20TABLE%20results",
         "/api/campaigns/91/results?order=descending",
         "/api/campaigns/91/results?event_sort=unknown",
         "/api/campaigns/91/export?format=csv&scope=recipients&sort=unknown",
@@ -582,7 +600,7 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
             &client,
             &base,
             reqwest::Method::GET,
-            "/api/campaigns/93/results?sort=email",
+            "/api/campaigns/93/results?sort=participant",
             None
         )
         .status(),
@@ -593,7 +611,7 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
             &client,
             &base,
             reqwest::Method::GET,
-            "/api/campaigns/91/results?sort=name&recipient=2000",
+            &format!("/api/campaigns/91/results?sort=name&{}", selection(&[2000])),
             None
         )
         .status(),
@@ -601,7 +619,7 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
     );
     assert_eq!(
         client
-            .get(format!("{base}/api/campaigns/91/delivery?sort=email"))
+            .get(format!("{base}/api/campaigns/91/delivery?sort=participant"))
             .bearer_auth("other-sort-key")
             .send()
             .unwrap()
@@ -611,10 +629,9 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
     let first = get(
         &client,
         &base,
-        "/api/campaigns/91/delivery?sort=email&order=desc&limit=2",
+        "/api/campaigns/91/delivery?sort=participant&order=desc&limit=2",
     );
-    assert_eq!(first["items"][0]["id"], 1054);
-    assert_eq!(first["items"][1]["id"], 1053);
+    assert_eq!(shown(&first["items"]), [1054, 1053]);
     let cursor = first["next_cursor"].as_str().unwrap();
     let mut cursor_url = reqwest::Url::parse("http://fixture.test").unwrap();
     cursor_url.query_pairs_mut().append_pair("cursor", cursor);
@@ -626,17 +643,16 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
     let second = get(
         &client,
         &base,
-        &format!("/api/campaigns/91/delivery?sort=email&order=desc&limit=2&{encoded}"),
+        &format!("/api/campaigns/91/delivery?sort=participant&order=desc&limit=2&{encoded}"),
     );
-    assert_eq!(second["items"][0]["id"], 1052);
-    assert_eq!(second["items"][1]["id"], 1051);
+    assert_eq!(shown(&second["items"]), [1052, 1051]);
     for path in [
-        format!("/api/campaigns/91/delivery?sort=email&order=asc&{encoded}"),
+        format!("/api/campaigns/91/delivery?sort=participant&order=asc&{encoded}"),
         format!("/api/campaigns/91/delivery?sort=due&order=desc&{encoded}"),
-        format!("/api/campaigns/92/delivery?sort=email&order=desc&{encoded}"),
+        format!("/api/campaigns/92/delivery?sort=participant&order=desc&{encoded}"),
         format!("/api/campaigns/91/delivery?{encoded}"),
-        format!("/api/campaigns/91/delivery?sort=email&order=desc&after=1&{encoded}"),
-        "/api/campaigns/91/delivery?sort=email&cursor=%7B".into(),
+        format!("/api/campaigns/91/delivery?sort=participant&order=desc&after=1&{encoded}"),
+        "/api/campaigns/91/delivery?sort=participant&cursor=%7B".into(),
     ] {
         assert_eq!(
             request(&client, &base, reqwest::Method::GET, &path, None).status(),
@@ -650,7 +666,7 @@ fn sorted_analysis_exports_and_delivery_cursors_survive_rejections_deletion_and_
     let resumed = get(
         &client,
         &base,
-        &format!("/api/campaigns/91/delivery?sort=email&order=desc&limit=2&{encoded}"),
+        &format!("/api/campaigns/91/delivery?sort=participant&order=desc&limit=2&{encoded}"),
     );
     assert_eq!(resumed["items"], second["items"]);
     assert_eq!(
@@ -1234,9 +1250,9 @@ fn reporting_api_shares_access_preserves_secrets_and_rejects_stale_and_malformed
     );
     let analysis = get(&client, &base, "/api/campaigns/91/results");
     // A stored report flag without a report event is not a report: events are the authority.
-    assert_eq!(analysis["recipients"][0]["counts"]["reported"], 0);
+    assert_eq!(analysis["participants"][0]["counts"]["reported"], 0);
     assert!(
-        analysis["recipients"][0]
+        analysis["participants"][0]
             .get("historical_reported")
             .is_none()
     );
@@ -1313,18 +1329,19 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         "/api/campaigns/91/results?search=ALICE%20EXAMPLE",
     );
     assert_eq!(by_name["recipient_total"], 1);
-    assert_eq!(by_name["recipients"][0]["id"], 91);
+    assert_eq!(shown(&by_name["participants"]), [91]);
     let by_email = get(
         &client,
         &base,
         "/api/campaigns/91/results?search=b%40example.test",
     );
     assert_eq!(by_email["recipient_total"], 1);
-    assert_eq!(by_email["recipients"][0]["id"], 92);
+    assert_eq!(shown(&by_email["participants"]), [92]);
+    let both = selection(&[91, 92]);
     let selected = get(
         &client,
         &base,
-        "/api/campaigns/91/results?recipients=91,92&limit=1",
+        &format!("/api/campaigns/91/results?{both}&limit=1"),
     );
     assert_eq!(selected["recipient_total"], 2);
     assert_eq!(selected["event_total"], 3);
@@ -1332,13 +1349,13 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         selected["unique"],
         json!({"accepted":0,"opened":1,"clicked":1,"submitted":0,"reported":1})
     );
-    assert_eq!(selected["recipients"][0]["id"], 91);
+    assert_eq!(shown(&selected["participants"]), [91]);
     let next = get(
         &client,
         &base,
-        "/api/campaigns/91/results?recipients=91,92&limit=1&offset=1",
+        &format!("/api/campaigns/91/results?{both}&limit=1&offset=1"),
     );
-    assert_eq!(next["recipients"][0]["id"], 92);
+    assert_eq!(shown(&next["participants"]), [92]);
     assert_eq!(next["totals"], selected["totals"]);
     assert_eq!(next["participant_buckets"], selected["participant_buckets"]);
     assert_eq!(
@@ -1376,7 +1393,9 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
     let union = get(
         &client,
         &base,
-        "/api/campaigns/91/results?recipients=91,92&event=email_opened,link_clicked&limit=1&offset=1",
+        &format!(
+            "/api/campaigns/91/results?{both}&event=email_opened,link_clicked&limit=1&offset=1"
+        ),
     );
     assert_eq!(union["event_total"], 3);
     assert_eq!(
@@ -1389,32 +1408,41 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
     let all_union = get(
         &client,
         &base,
-        "/api/campaigns/91/results?recipients=91,92&event=email_opened,link_clicked",
+        &format!("/api/campaigns/91/results?{both}&event=email_opened,link_clicked"),
     );
     assert_eq!(union["buckets"], all_union["buckets"]);
     let union_export = request(
         &client,
         &base,
         reqwest::Method::GET,
-        "/api/campaigns/91/export?recipients=91,92&event=email_opened,link_clicked&limit=1&offset=1&format=csv&scope=events",
+        &format!(
+            "/api/campaigns/91/export?{both}&event=email_opened,link_clicked&limit=1&offset=1&format=csv&scope=events"
+        ),
         None,
     );
     assert_eq!(union_export.status(), 200);
     assert_eq!(union_export.text().unwrap().lines().count(), 4);
-    let duplicate = get(&client, &base, "/api/campaigns/91/results?recipients=91,91");
+    let duplicate = get(
+        &client,
+        &base,
+        &format!("/api/campaigns/91/results?{}", selection(&[91, 91])),
+    );
     assert_eq!(duplicate["recipient_total"], 1);
     assert_eq!(duplicate["event_total"], 2);
     let intersect = get(
         &client,
         &base,
-        "/api/campaigns/91/results?recipients=91,92&recipient=92&event=link_clicked",
+        &format!(
+            "/api/campaigns/91/results?{both}&participant={}&event=link_clicked",
+            reference(92).as_str()
+        ),
     );
     assert_eq!(intersect["event_total"], 1);
     let csv = request(
         &client,
         &base,
         reqwest::Method::GET,
-        "/api/campaigns/91/export?recipients=91,92&format=csv&scope=events",
+        &format!("/api/campaigns/91/export?{both}&format=csv&scope=events"),
         None,
     );
     assert_eq!(csv.status(), 200);
@@ -1425,7 +1453,7 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         &client,
         &base,
         reqwest::Method::GET,
-        "/api/campaigns/91/export?recipients=91,92&limit=1&offset=1&format=csv&scope=recipients",
+        &format!("/api/campaigns/91/export?{both}&limit=1&offset=1&format=csv&scope=recipients"),
         None,
     );
     assert_eq!(recipients.status(), 200);
@@ -1435,7 +1463,7 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         lines
             .next()
             .unwrap()
-            .ends_with(",First Name,Last Name,Position,Send Date (UTC),Modified Date (UTC)")
+            .starts_with("Participant,Participant reference,Name,Position,Delivery,")
     );
     let rows: Vec<_> = lines.collect();
     assert_eq!(
@@ -1445,7 +1473,10 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
     );
     // Send date is the delivery due time; modification is the latest recipient event.
     assert!(
-        rows[0].ends_with(",Alice,Example,'=1+1,2026-10-01T12:00:00Z,2026-10-31T12:00:01Z"),
+        rows[0].starts_with(&format!(
+            "a@example.test,{},Alice Example,'=1+1,accepted,",
+            reference(91).as_str()
+        )) && rows[0].ends_with(",2026-10-01T12:00:00Z,2026-10-31T12:00:01Z"),
         "{}",
         rows[0]
     );
@@ -1453,19 +1484,22 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
         &client,
         &base,
         reqwest::Method::GET,
-        "/api/campaigns/91/export?recipients=91,92&format=xlsx&scope=all",
+        &format!("/api/campaigns/91/export?{both}&format=xlsx&scope=all"),
         None,
     );
     assert_eq!(excel.status(), 200);
     assert!(excel.bytes().unwrap().starts_with(b"PK"));
     for (query, status) in [
-        ("recipients=91,94", 404),
-        ("recipients=91,999999", 404),
-        ("recipients=91,x", 400),
-        ("recipients=91,", 400),
-        ("recipients=0", 400),
-        ("recipients=-1", 400),
-        ("recipients=91%20OR%201=1", 400),
+        (selection(&[91, 94]).as_str(), 404),
+        (&selection(&[91, 999_999]), 404),
+        // Only a participant reference is a selector.
+        (&format!("{},x", selection(&[91])), 400),
+        ("participants=91", 400),
+        ("participants=a@example.test", 400),
+        ("participants=91%20OR%201=1", 400),
+        // The selectors this API had before.
+        ("recipient=91", 400),
+        ("recipients=91", 400),
         ("event=Submitted%20Data", 400),
         ("event=unknown", 400),
         ("event=%27%20OR%201=1--", 400),
@@ -1482,13 +1516,13 @@ fn analysis_multiselect_filters_chart_pages_and_exports_and_rejects_invalid_iden
             assert_eq!(response.status().as_u16(), status, "{route}?{query}");
         }
     }
-    let excessive = std::iter::repeat_n("91", 201).collect::<Vec<_>>().join(",");
+    let excessive = selection(&[91; 201]);
     assert_eq!(
         request(
             &client,
             &base,
             reqwest::Method::GET,
-            &format!("/api/campaigns/91/results?recipients={excessive}"),
+            &format!("/api/campaigns/91/results?{excessive}"),
             None
         )
         .status(),
@@ -1565,7 +1599,7 @@ fn consolidated_campaign_reads_share_identity_scope_and_bounded_history() {
     for path in [
         "/api/campaigns/91/context",
         "/api/campaigns/91/results",
-        "/api/campaigns/91/delivery/91/attempts",
+        &delivery_attempts(91, 91),
         &events_path,
     ] {
         assert_eq!(
@@ -1583,10 +1617,10 @@ fn consolidated_campaign_reads_share_identity_scope_and_bounded_history() {
         );
     }
     for path in [
-        "/api/campaigns/91/delivery/92/attempts",
+        &delivery_attempts(91, 92),
         &participant_events(91, 92),
         "/api/campaigns/999/context",
-        "/api/campaigns/91/results?recipient=92",
+        &format!("/api/campaigns/91/results?{}", selection(&[92])),
     ] {
         assert_eq!(
             request(&client, &base, reqwest::Method::GET, path, None).status(),

@@ -38,7 +38,7 @@ Event corrections require `modify_objects` and address a participant by its refe
 
 ## POST `/api/campaigns/{id}/participants/{participant}/events`
 
-Add an operator observation to a participant’s history. Take `participant` from the [delivery view](delivery-and-history.md) or, in a pseudonymous campaign, from [results](results-and-exports.md#reporting-mode).
+Add an operator observation to a participant’s history. Take the `reference` from a [delivery row](delivery-and-history.md) or from [results](results-and-exports.md#participants).
 
 **Request:** ruphish_domain::event_edit::Change. **Response:** `200 OK`, `ruphish_domain::event_edit::Outcome` as `application/json`.
 
@@ -105,7 +105,7 @@ Example response:
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `client` | `Info or null` | Immutable coarse request categories; absent for historical or non-client observations and in pseudonymous campaigns. |
+| `client` | `Info or null` | Immutable coarse request categories; null for historical or non-client observations and in a pseudonymous campaign. |
 | `id` | `integer` | Persistent event identity. |
 | `source` | `string` | Origin stays unchanged when an event is edited. |
 | `revision` | `integer` | Row version for rejecting concurrent edits; not an edited indicator. |

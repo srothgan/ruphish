@@ -41,15 +41,21 @@ export function ordered(rows, selected, value, identity = (row) => row.id) {
   );
 }
 const countColumns = ['accepted', 'opened', 'clicked', 'submitted', 'reported'];
-const identityColumns = { identified: ['email', 'name'], pseudonymous: ['participant'] };
-export function recipientOrder(rows, query, mode) {
-  const columns = [...identityColumns[mode], 'delivery', ...countColumns];
-  return ordered(rows, selection(query, columns), (row, key) =>
-    key === 'participant'
-      ? row.participant.number
-      : countColumns.includes(key)
-        ? row.counts[countColumns.indexOf(key)]
-        : row[key],
+/** Order results rows; equal values keep their label order, given by `rank`. */
+export function recipientOrder(rows, query) {
+  const columns = ['participant', 'name', 'delivery', ...countColumns];
+  return ordered(
+    rows,
+    selection(query, columns),
+    (row, key) =>
+      key === 'participant'
+        ? row.rank
+        : key === 'name'
+          ? row.participant.name
+          : countColumns.includes(key)
+            ? row.counts[countColumns.indexOf(key)]
+            : row[key],
+    (row) => row.rank,
   );
 }
 export function instantKey(value) {

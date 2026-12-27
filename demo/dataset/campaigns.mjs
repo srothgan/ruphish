@@ -45,8 +45,14 @@ export function campaigns(now, { recipients, templates, pages, smtp, domains }) 
       domain_id: 1,
       domain_block: null,
     };
+    // Pseudonymous campaigns are numbered in a random order that hides the audience order.
     const participants =
-      header.reporting_mode === 'pseudonymous' ? pseudonyms(header.total, key) : null;
+      header.reporting_mode === 'pseudonymous'
+        ? pseudonyms(header.total, key)
+        : Array.from({ length: header.total }, (_, n) => ({
+            number: n + 1,
+            reference: (id * 10000 + n + 1).toString(16).padStart(32, '0'),
+          }));
     const results = Array.from({ length: c.size + c.failed }, (_, n) => {
       const failed = n >= c.size;
       const person = failed
@@ -113,7 +119,7 @@ export function campaigns(now, { recipients, templates, pages, smtp, domains }) 
             ];
       return {
         ...person,
-        participant: participants?.[n] ?? null,
+        participant: participants[n],
         id: resultId,
         rid: `demo-recipient-${resultId}`,
         state,
