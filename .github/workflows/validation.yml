@@ -7,6 +7,10 @@ on:
         type: boolean
         default: false
         description: Run every suite, including the bounded performance measurement
+    outputs:
+      product:
+        description: Whether the product checks were selected
+        value: ${{ jobs.changes.outputs.product }}
 
 permissions:
   contents: read
@@ -232,32 +236,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, macos-15]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    # Use the native shell: Git Bash makes Windows children ignore Ctrl+C.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/toolchain
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: admin-distribution
-          path: dist/admin
-      - name: Install collector and platform asset dependencies
-        run: npm ci --prefix crates/ruphish-ui/web
-      - name: Native static checks
-        run: cargo clippy --workspace --exclude ruphish-ui --exclude ruphish-fuzz --all-targets --locked -- -D warnings
-      - name: Complete platform functionality
-        # Keep disposable fixtures on job storage, not Windows' user-profile disk.
-        env:
-          TMPDIR: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-        run: cargo test --workspace --exclude ruphish-ui --exclude ruphish-fuzz --locked -- --nocapture
-      - name: Platform asset promotion
-        run: node --test crates/ruphish-ui/web/tests/distribution.test.mjs
+        # Pull requests run macOS separately, so that waiting for a runner cannot block the gate.
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["windows-2025", "macos-15"]') }}
+    uses: ./.github/workflows/platform.yml
+    with:
+      runner: ${{ matrix.runner }}
 
   dependencies:
     name: Rust dependency policy

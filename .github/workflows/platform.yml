@@ -1,0 +1,50 @@
+name: Platform acceptance
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+        description: GitHub-hosted runner to test on
+      optional:
+        type: boolean
+        default: false
+        description: Report a failure without failing the calling workflow
+
+permissions:
+  contents: read
+
+env:
+  NO_COLOR: 'true'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  acceptance:
+    name: Acceptance
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    continue-on-error: ${{ inputs.optional }}
+    # Use the native shell: Git Bash makes Windows children ignore Ctrl+C.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/toolchain
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: admin-distribution
+          path: dist/admin
+      - name: Install collector and platform asset dependencies
+        run: npm ci --prefix crates/ruphish-ui/web
+      - name: Native static checks
+        run: cargo clippy --workspace --exclude ruphish-ui --exclude ruphish-fuzz --all-targets --locked -- -D warnings
+      - name: Complete platform functionality
+        # Keep disposable fixtures on job storage, not Windows' user-profile disk.
+        env:
+          TMPDIR: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: cargo test --workspace --exclude ruphish-ui --exclude ruphish-fuzz --locked -- --nocapture
+      - name: Platform asset promotion
+        run: node --test crates/ruphish-ui/web/tests/distribution.test.mjs

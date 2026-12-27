@@ -28,6 +28,15 @@ jobs:
     uses: ./.github/workflows/validation.yml
     with:
       full: ${{ github.event_name == 'workflow_dispatch' }}
+  # Not required by the gate: macOS runners can stay queued for a long time.
+  macos:
+    name: Optional macOS acceptance
+    needs: checks
+    if: github.event_name == 'pull_request' && needs.checks.outputs.product == 'true'
+    uses: ./.github/workflows/platform.yml
+    with:
+      runner: macos-15
+      optional: true
   demo-read:
     if: *cache-reader
     uses: ./.github/workflows/demo.yml

@@ -43,7 +43,10 @@ test('only main push, dispatch and nightly builds can populate shared caches', (
   ];
   for (const [name, event_name, ref, expected] of scenarios) {
     const workflow = workflows[name];
-    const calls = Object.values(jobs(workflow)).filter((job) => /^ {4}uses:/m.test(job));
+    // The optional macOS job follows the selected suite and inherits the workflow's cache mode.
+    const { macos, ...suiteJobs } = jobs(workflow);
+    assert.equal(mode(macos ?? ''), undefined);
+    const calls = Object.values(suiteJobs).filter((job) => /^ {4}uses:/m.test(job));
     const active = calls.filter((job) => selected(workflow, job, { event_name, ref }));
     const suites = active.map((job) => job.match(/^ {4}uses: (.+)$/m)[1]);
     assert.equal(active.length, name === 'pr.yml' ? 2 : 1, `${event_name}: selected suites`);
@@ -83,7 +86,7 @@ test('cache modes use supported literals at workflow or job scope', () => {
     }
   }
   // Reusable suites inherit the caller's token restriction, including release's none.
-  for (const name of ['validation.yml', 'demo.yml']) {
+  for (const name of ['validation.yml', 'platform.yml', 'demo.yml']) {
     assert.equal(rootMode(workflows[name]), undefined);
   }
 });
