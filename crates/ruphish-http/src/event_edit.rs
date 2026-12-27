@@ -79,7 +79,7 @@ async fn change(
     body: Bytes,
 ) -> Result<Response, Rejection> {
     let user = c.api(None).await?;
-    user.require("modify_objects")
+    user.require(ruphish_application::auth::Permission::Modify)
         .map_err(|e| error(e.into()))?;
     let participant = reference(&participant)?;
     let request: Change = ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES)

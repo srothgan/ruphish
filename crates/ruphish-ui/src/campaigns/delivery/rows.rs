@@ -334,7 +334,7 @@ pub(crate) fn recipient_detail(
                         )
                     }}
                 </span>
-                <Show when=crate::campaigns::pages::editable>
+                <Show when=crate::account::access::can_modify>
                     <ActionButton
                         disabled=Signal::derive(move || !history.with(History::has_loaded))
                         on_click=move |_| { editing.set(true) }

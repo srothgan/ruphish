@@ -4,6 +4,8 @@ use super::*;
 mod campaign_draft_process;
 #[path = "proxy_process.rs"]
 mod proxy_process;
+#[path = "viewer_process.rs"]
+mod viewer_process;
 use std::{
     io::{BufRead, BufReader},
     net::TcpListener,
@@ -1714,35 +1716,17 @@ fn campaign_context_and_recipient_history_are_complete_bounded_and_shared() {
     process.stop();
 }
 
-/// Route patterns declared for created campaigns in the HTTP sources, so an endpoint added later
-/// is missing from the test below until it is called there. Reviewing and testing happen before a
-/// campaign exists, while its creator still chooses the recipients.
+/// Route patterns declared for created campaigns. Reviewing and testing happen before a campaign
+/// exists, while its creator still chooses the recipients.
 fn campaign_routes() -> std::collections::BTreeSet<String> {
-    fn collect(directory: &Path, routes: &mut std::collections::BTreeSet<String>) {
-        for entry in std::fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                collect(&path, routes);
-            } else if path.extension().is_some_and(|extension| extension == "rs") {
-                let source = std::fs::read_to_string(path).unwrap();
-                for call in source.split(".route(").skip(1) {
-                    let pattern = call.split('"').nth(1).unwrap();
-                    if pattern.starts_with("/api/campaigns")
-                        && !["/api/campaigns/prepare", "/api/campaigns/test"].contains(&pattern)
-                    {
-                        routes.insert(pattern.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    let mut routes = std::collections::BTreeSet::new();
-    collect(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../ruphish-http/src"),
-        &mut routes,
-    );
-    assert!(!routes.is_empty());
-    routes
+    viewer_process::declared_operations()
+        .into_iter()
+        .map(|(_, pattern)| pattern)
+        .filter(|pattern| {
+            pattern.starts_with("/api/campaigns")
+                && !["/api/campaigns/prepare", "/api/campaigns/test"].contains(&pattern.as_str())
+        })
+        .collect()
 }
 
 /// A pseudonymous campaign from creation to deletion: no campaign API answers an administrator or

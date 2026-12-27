@@ -18,6 +18,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 ### Fixes
 
 - Start normally on a PostgreSQL database restored with `pg_dump` and `pg_restore`, instead of rejecting its schema as unsupported (#163) (by [@srothgan](https://github.com/srothgan)).
+- Let every account replace its own API key, offer the Viewer role in the account form, and protect the last administrator by permission instead of role name (#115) (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 

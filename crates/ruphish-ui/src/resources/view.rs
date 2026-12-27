@@ -1,8 +1,8 @@
 //! Read-only resource pages, distinct from the create/edit draft lifecycle.
+use crate::account::access::can_modify;
 use crate::api::client::Api;
 use crate::preview_document;
 use crate::resources::pages::Family;
-use crate::resources::pages::ResourceAccess;
 use crate::resources::pages::download;
 use crate::shared::components::*;
 use crate::shared::feedback::Message;
@@ -22,7 +22,7 @@ pub(super) fn show(api: Api, token: String, family: Family, id: String) -> impl 
     let data = Signal::derive(move || read.data.get().map(|(value, _)| value));
     let revision = Signal::derive(move || read.data.get().and_then(|(_, revision)| revision));
     let message = Message::new(String::new());
-    let can_edit = use_context::<ResourceAccess>().is_some_and(|access| access.0);
+    let can_edit = can_modify();
     let deletion = ResourceDeletion::new();
     let token = StoredValue::new(token);
     let downloading = RwSignal::new(false);

@@ -1,5 +1,6 @@
 //! Explicit authentication wire types. Password hashes and session secrets never belong here.
 use crate::common::Timestamp;
+use ruphish_domain::account::Permission;
 use ruphish_domain::account::preferences::Preferences as DomainPreferences;
 pub use ruphish_domain::navigation::login_destination;
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,13 @@ pub struct BrowserUser {
     pub password_change_required: bool,
     /// Current persisted permissions for presentation; server remains authoritative.
     pub permissions: Vec<String>,
+}
+
+impl BrowserUser {
+    /// Whether to offer an action; the server decides whether it is allowed.
+    pub fn permits(&self, permission: Permission) -> bool {
+        permission.granted_by(&self.permissions)
+    }
 }
 
 impl Default for Preferences {

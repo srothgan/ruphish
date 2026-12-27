@@ -22,7 +22,7 @@ pub(crate) fn routes() -> Router<AuthState> {
 
 async fn authorize(context: &Context) -> Result<(), Rejection> {
     let user = context.api(None).await?;
-    if !user.permits("modify_system") {
+    if !user.permits(ruphish_application::auth::Permission::Administer) {
         return Err(failure(
             StatusCode::FORBIDDEN,
             ErrorCode::AuthForbidden,

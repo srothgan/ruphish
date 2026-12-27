@@ -5,7 +5,11 @@ pub(crate) mod webhook;
 
 use crate::database::mysql::InsertId;
 use crate::outbound::Policy;
-use ruphish_application::{auth::Identity, integrations::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    integrations::*,
+    resources::Error,
+};
 use sqlx::{MySqlPool, Row, mysql::MySqlRow};
 
 #[derive(Clone)]
@@ -80,7 +84,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::View).await?;
         sqlx::query(
             r#"
                 SELECT w.*,s.revision,s.owner_id,s.created_at,s.edited_by,s.edited_at
@@ -101,7 +105,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::View).await?;
         load_webhook(&mut tx, id).await
     }
     async fn save_webhook(
@@ -114,7 +118,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::mysql::settings::require_integration(&mut tx, false).await?;
         let id = if let Some(id) = id {
             let r = sqlx::query(
@@ -213,7 +217,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         sqlx::query("SELECT id FROM webhooks WHERE id=? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -232,7 +236,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::mysql::settings::require_integration(&mut tx, false).await?;
         let r = sqlx::query("SELECT w.url,w.secret FROM webhooks w JOIN ruphish_webhook_state s ON s.webhook_id=w.id WHERE w.id=? ")
             .bind(id)
@@ -252,7 +256,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::View).await?;
         sqlx::query("SELECT * FROM ruphish_mailboxes  ORDER BY name,id")
             .fetch_all(&mut *tx)
             .await
@@ -265,7 +269,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::View).await?;
         load_mailbox(&mut tx, id).await
     }
     async fn save_mailbox(
@@ -278,7 +282,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::mysql::settings::require_integration(&mut tx, true).await?;
         let duplicate: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM ruphish_mailboxes WHERE name=? AND id!=?)",
@@ -422,7 +426,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         let current =
             sqlx::query_scalar::<_, i64>("SELECT revision FROM ruphish_mailboxes WHERE id=? ")
                 .bind(id)
@@ -470,7 +474,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::mysql::settings::require_integration(&mut tx, true).await?;
         let r = sqlx::query("SELECT * FROM ruphish_mailboxes WHERE id=?  FOR UPDATE")
             .bind(id)
@@ -493,7 +497,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::mysql::settings::require_integration(&mut tx, true).await?;
         let changed = sqlx::query(r#"
                 UPDATE ruphish_mailboxes
@@ -527,7 +531,7 @@ impl Repository for Integrations {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(db)?;
-        crate::database::mysql::resources::authorize(&mut tx, who, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::mysql::settings::require_integration(&mut tx, true).await?;
         let row = sqlx::query("SELECT enabled FROM ruphish_mailboxes WHERE id=? ")
             .bind(id)

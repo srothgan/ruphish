@@ -1,5 +1,9 @@
 //! Persisted company policy and administrator-only campaign closure.
-use ruphish_application::{auth::Identity, resources::Error, settings::*};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    resources::Error,
+    settings::*,
+};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 
 /// Provider implementation sharing the startup-owned pool.
@@ -71,10 +75,15 @@ pub(super) async fn require_integration(
         }))
     }
 }
-async fn authorize(c: &mut SqliteConnection, caller: Identity, write: bool) -> Result<(), Error> {
-    crate::database::sqlite::resources::authorize(c, caller, write)
+/// Company policy always requires administration in addition to `permission`.
+async fn authorize(
+    c: &mut SqliteConnection,
+    caller: Identity,
+    permission: Permission,
+) -> Result<(), Error> {
+    crate::database::sqlite::resources::authorize(c, caller, permission)
         .await?
-        .require("modify_system")?;
+        .require(Permission::Administer)?;
     Ok(())
 }
 async fn active(c: &mut SqliteConnection) -> Result<Vec<i64>, Error> {
@@ -93,7 +102,7 @@ impl Repository for SettingsStore {
     /// Read policy after checking administrator permission.
     async fn get(&self, caller: Identity) -> Result<Settings, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let value = load(&mut tx).await?;
         tx.commit().await.map_err(storage)?;
         Ok(value)
@@ -123,7 +132,7 @@ impl Repository for SettingsStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let old = load(&mut tx).await?;
         if old.revision != revision {
             return Err(Error::Changed);
@@ -194,7 +203,7 @@ impl Repository for SettingsStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let ids = active(&mut tx).await?;
         let campaigns = ids.len() as i64;
         let pending_deliveries = pending(&mut tx).await?;
@@ -233,7 +242,7 @@ impl Repository for SettingsStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let row=sqlx::query("SELECT campaign_ids,expires_at,result FROM ruphish_campaign_closures WHERE token=? AND actor_id=?")
             .bind(token).bind(caller.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(Error::NotFound("Confirmation"))?;
         if let Some(result) = row

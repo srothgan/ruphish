@@ -1,5 +1,9 @@
 //! Authorized domain persistence and revision-fenced verification leases.
-use ruphish_application::{auth::Identity, domains::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    domains::*,
+    resources::Error,
+};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 
 #[derive(Clone)]
@@ -147,7 +151,7 @@ pub(super) async fn eligible(
 impl Repository for Domains {
     async fn list(&self, caller: Identity) -> Result<Vec<Domain>, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let result = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT}  ORDER BY d.id")))
             .fetch_all(&mut *tx)
             .await
@@ -160,7 +164,7 @@ impl Repository for Domains {
     }
     async fn get(&self, caller: Identity, id: i64) -> Result<Domain, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let result = load(&mut tx, id).await?;
         tx.commit().await.map_err(storage)?;
         Ok(result)
@@ -180,7 +184,7 @@ impl Repository for Domains {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let id = if let Some(id) = id {
             let old = load(&mut tx, id).await?;
             ruphish_application::resources::require_revision(old.revision, edit.revision)?;
@@ -237,7 +241,7 @@ impl Repository for Domains {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let old = load(&mut tx, id).await?;
         ruphish_application::resources::require_revision(old.revision, Some(revision))?;
         if old.campaigns > 0 {
@@ -267,7 +271,7 @@ impl Repository for Domains {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         crate::database::sqlite::settings::require_verification(&mut tx).await?;
         let old = load(&mut tx, id).await?;
         if !origin(&old.origin, false).is_ok_and(|o| o.verification_supported()) {

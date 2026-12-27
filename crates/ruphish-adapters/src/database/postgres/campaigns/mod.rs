@@ -21,7 +21,7 @@ use ruphish_application::campaign::idempotency::Operation;
 
 use ruphish_application::datetime;
 use ruphish_application::{
-    auth::Identity,
+    auth::{Identity, Permission},
     campaign::*,
     resources::{Content, Error, Kind, Recipient, Resource},
 };
@@ -291,7 +291,7 @@ async fn header(c: &mut PgConnection, id: i64) -> Result<CampaignHeader, Error> 
 impl Repository for Campaigns {
     async fn header(&self, caller: Identity, id: i64) -> Result<CampaignHeader, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let value = header(&mut tx, id).await?;
         tx.commit().await.map_err(storage)?;
         Ok(value)
@@ -317,7 +317,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let limit = limit.clamp(1, 200);
         let mut ids: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM campaigns WHERE id>$1 AND ($2=0 OR ($3=1 AND status='Completed') OR ($4=2 AND (status IS NULL OR status<>'Completed'))) ORDER BY id LIMIT $5",
@@ -369,7 +369,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let v = load(&mut tx, id).await?;
         tx.commit()
             .await
@@ -380,7 +380,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let weight: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(
             crate::campaigns::listing::QUERY.replace('?', "$1"),
         ))
@@ -405,7 +405,8 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::Modify)
+            .await?;
         sqlx::query("SELECT id FROM campaigns WHERE id=$1 FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -430,7 +431,8 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::Modify)
+            .await?;
         sqlx::query("SELECT id FROM campaigns WHERE id=$1 FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -484,7 +486,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let exists: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=$1 )")
                 .bind(id)
@@ -534,7 +536,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let mode = header(&mut tx, campaign).await?.reporting;
         let (_, recipient) = crate::database::postgres::participants::select(
             &mut tx,
@@ -565,7 +567,8 @@ impl Repository for Campaigns {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::Modify)
+            .await?;
         sqlx::query("SELECT id FROM campaigns WHERE id=$1  FOR UPDATE")
             .bind(campaign)
             .fetch_optional(&mut *tx)
@@ -626,7 +629,8 @@ impl Campaigns {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::Modify)
+            .await?;
         if draft.is_some() {
             input.idempotency = None;
         }

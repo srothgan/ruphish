@@ -1,6 +1,6 @@
 //! Synchronous test-email orchestration, independent of SMTP and HTTP.
 use crate::{
-    auth::{Identity, Service as Accounts},
+    auth::{Identity, Permission, Service as Accounts},
     resources::*,
 };
 use std::sync::Arc;
@@ -217,7 +217,7 @@ impl Service {
         self.accounts
             .session(caller)
             .await?
-            .require("modify_objects")?;
+            .require(Permission::Modify)?;
         Ok(())
     }
     async fn named(&self, caller: Identity, kind: Kind, name: &str) -> Result<Resource, Error> {

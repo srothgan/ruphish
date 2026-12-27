@@ -991,9 +991,9 @@ async fn workflows_with_commit_fault(
         .unwrap();
     assert_eq!(listed_normal.username, normal.username);
     assert_eq!(listed_normal.role.slug, "user");
-    assert!(listed_normal.permits("view_objects"));
-    assert!(listed_normal.permits("modify_objects"));
-    assert!(!listed_normal.permits("modify_system"));
+    assert!(listed_normal.permits(auth::Permission::View));
+    assert!(listed_normal.permits(auth::Permission::Modify));
+    assert!(!listed_normal.permits(auth::Permission::Administer));
     assert_eq!(listed_normal.preferences, auth::Preferences::default());
     assert!(accounts.list(normal.identity).await.is_err());
 
@@ -2080,6 +2080,7 @@ async fn sqlite_provider_contract() {
         .unwrap(),
     );
     workflows(&db, &mut storage, Config::Sqlite { path: path.clone() }).await;
+    account_rules(&db, &mut storage).await;
     drop(storage);
     let peer = database::open(Config::Sqlite { path: path.clone() }, Policy::default())
         .await
@@ -2179,6 +2180,7 @@ async fn mysql_provider_contract() {
     session_history::check(&db.sessions(), &peer.sessions()).await;
     let mut inspect = Inspector::Mysql(inspector);
     workflows(&db, &mut inspect, Config::MySql(config.clone())).await;
+    account_rules(&db, &mut inspect).await;
     last_admin_race(&db, &peer).await;
     peer.close().await;
     db.close().await;
@@ -2281,6 +2283,125 @@ async fn fixture() -> (MySqlConnection, MySqlConfig) {
     config.port = port;
     config.ca_path = Some(ca);
     (inspector, config)
+}
+
+/// Administration follows a role's permissions rather than its name, and every account may replace
+/// its own API key once its password is set up.
+async fn account_rules(db: &Database, inspect: &mut Inspector) {
+    let accounts = db.accounts();
+    let edit = |name: &str, role: &str| auth::Edit {
+        username: name.into(),
+        password: String::new(),
+        role: role.into(),
+        password_change_required: false,
+        account_locked: false,
+    };
+    let save = |target: auth::Identity, edit| auth::Write::Save {
+        target: Some(target),
+        edit,
+        hash: None,
+    };
+    inspect
+        .execute(
+            "INSERT INTO roles (slug,name,description) VALUES ('operator','Operator','Custom role');
+             INSERT INTO role_permissions (role_id,permission_id)
+             SELECT r.id,p.id FROM roles r CROSS JOIN permissions p WHERE r.slug='operator'",
+        )
+        .await;
+    assert_eq!(
+        inspect
+            .scalar(
+                "SELECT count(*) FROM users u JOIN roles r ON r.id=u.role_id WHERE r.slug='admin'"
+            )
+            .await,
+        1
+    );
+
+    // The only administrator may move to a custom role that still administers the installation.
+    let admin = accounts.by_name("admin").await.unwrap();
+    let operator = accounts
+        .write(
+            admin.identity,
+            save(admin.identity, edit("admin", "operator")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(operator.role.slug, "operator");
+    let locked = auth::Edit {
+        account_locked: true,
+        ..edit("admin", "operator")
+    };
+    for removal in [edit("admin", "user"), edit("admin", "viewer"), locked] {
+        assert!(matches!(
+            accounts
+                .write(operator.identity, save(operator.identity, removal))
+                .await,
+            Err(auth::Error::Policy(auth::AccountError::LastAdmin))
+        ));
+    }
+    let unchanged = accounts.by_name("admin").await.unwrap();
+    assert_eq!(unchanged.identity, operator.identity);
+    assert!(unchanged.administers());
+    let admin = accounts
+        .write(
+            operator.identity,
+            save(operator.identity, edit("admin", "admin")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    inspect
+        .execute(
+            "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE slug='operator');
+             DELETE FROM roles WHERE slug='operator'",
+        )
+        .await;
+
+    let viewer = accounts
+        .write(
+            admin.identity,
+            auth::Write::Save {
+                target: None,
+                edit: edit("key-owner", "viewer"),
+                hash: Some(admin.hash.clone()),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let rotated = accounts
+        .write(viewer.identity, auth::Write::RotateKey)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(rotated.api_key, viewer.api_key);
+    let pending = accounts
+        .write(
+            admin.identity,
+            save(
+                rotated.identity,
+                auth::Edit {
+                    password_change_required: true,
+                    ..edit("key-owner", "viewer")
+                },
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        accounts
+            .write(pending.identity, auth::Write::RotateKey)
+            .await,
+        Err(auth::Error::Policy(auth::AccountError::ResetRequired))
+    ));
+    let pending = accounts.by_id(pending.identity.id).await.unwrap();
+    assert_eq!(pending.api_key, rotated.api_key);
+    accounts
+        .write(admin.identity, auth::Write::Delete(pending.identity.id))
+        .await
+        .unwrap();
 }
 
 async fn last_admin_race(db: &Database, peer: &Database) {
@@ -3476,6 +3597,7 @@ async fn postgres_provider_contract() {
     session_history::check(&db.sessions(), &peer.sessions()).await;
     let mut previous = Inspector::Postgres(postgres_inspect(&config).await);
     workflows(&db, &mut previous, Config::Postgres(config.clone())).await;
+    account_rules(&db, &mut previous).await;
     last_admin_race(&db, &peer).await;
     peer.close().await;
     db.close().await;

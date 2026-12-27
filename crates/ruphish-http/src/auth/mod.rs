@@ -14,7 +14,9 @@ use axum::{
 };
 use axum_csrf::{CsrfConfig, CsrfToken};
 use governor::clock::DefaultClock;
-use ruphish_application::auth::{Account, AccountError, Edit, Error, Identity, Service};
+use ruphish_application::auth::{
+    Account, AccountError, Edit, Error, Identity, Permission, Service,
+};
 use ruphish_application::datetime;
 use ruphish_contracts::errors::ErrorCode;
 use ruphish_contracts::{
@@ -369,7 +371,7 @@ impl Context {
                 .await
                 .map_err(auth_error)?;
             actor
-                .require("modify_system")
+                .require(Permission::Administer)
                 .map_err(|e| auth_error(e.into()))?;
             Some(actor)
         } else {
@@ -717,7 +719,7 @@ async fn page(context: Context) -> Response {
                     || path.starts_with("/settings/")
                     || path == "/users"
                     || path.starts_with("/users/"))
-                    && !user.permits("modify_system")
+                    && !user.permits(Permission::Administer)
                 {
                     // The shell contains no protected data. Keep the HTTP rejection,
                     // but let the authenticated UI explain it; APIs still authorize

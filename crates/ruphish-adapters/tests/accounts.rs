@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, reason = "Integration setup and assertions")]
 mod support;
 use ruphish_adapters::password_worker::{self, PasswordWorker};
-use ruphish_application::auth::{Edit, Error, Service};
+use ruphish_application::auth::{Edit, Error, Permission, Service};
 use std::{path::Path, sync::Arc};
 use support::DatabaseFixture;
 
@@ -138,10 +138,9 @@ async fn imported_accounts_lookups_roles_and_password_failure_are_atomic() {
         repo.by_key("invalid").await,
         Err(Error::InvalidCredentials)
     ));
-    for permission in ["view_objects", "modify_objects", "modify_system"] {
+    for permission in [Permission::View, Permission::Modify, Permission::Administer] {
         assert!(original.permits(permission));
     }
-    assert!(!original.permits("invented-permission"));
     let created = service
         .save(
             original.identity,
@@ -157,9 +156,9 @@ async fn imported_accounts_lookups_roles_and_password_failure_are_atomic() {
         .await
         .unwrap();
     assert_eq!(created.role.slug, "user");
-    assert!(created.permits("view_objects"));
-    assert!(created.permits("modify_objects"));
-    assert!(!created.permits("modify_system"));
+    assert!(created.permits(Permission::View));
+    assert!(created.permits(Permission::Modify));
+    assert!(!created.permits(Permission::Administer));
     assert_eq!(created.api_key.len(), 64);
     assert_ne!(created.api_key, original.api_key);
     assert!(created.hash.starts_with("$argon2id$"));

@@ -1,7 +1,11 @@
 //! Shared dashboard aggregation over the existing database. Read-only, and
 //! never reads entered participant values: credentials-entered counts only the
 //! stored password-presence boolean.
-use ruphish_application::{auth::Identity, overview::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    overview::*,
+    resources::Error,
+};
 use ruphish_domain::campaign::DeliveryState;
 use sqlx::{Row, SqlitePool};
 
@@ -23,7 +27,7 @@ fn storage(error: sqlx::Error) -> Error {
 impl Repository for Overview {
     async fn snapshot(&self, caller: Identity, now: i64) -> Result<Snapshot, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
 
         // Recent campaigns, newest first, with audience size.
         let rows = sqlx::query(
@@ -154,7 +158,7 @@ impl Repository for Overview {
 
     async fn posture(&self, caller: Identity, window: Window, now: i64) -> Result<Metrics, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let since = window.since(now);
         let counts = aggregate(&mut tx, since, now, None).await?;
         let previous = if let Some(until) = since {

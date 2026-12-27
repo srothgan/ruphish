@@ -17,7 +17,7 @@ Choose a role based on what the person needs to do across the whole workspace.
 | **User** | Create and manage shared resources and campaigns, view results, and export data. Manage reporting mailboxes and webhooks when those features are enabled. |
 | **Administrator** | Everything a User can do, plus manage accounts, company settings, and the starter-template catalog. |
 
-Choose **Viewer** for someone who needs to review or export results without changing shared work. Viewers cannot run campaigns, import data, generate previews, send test emails, or test connections. They can change their own password and display preferences, but cannot replace their API key.
+Choose **Viewer** for someone who needs to review or export results without changing shared work. Viewers cannot run campaigns, import data, generate previews, send test emails, or test connections. They can change their own password and display preferences, and replace their own API key.
 
 New installations and upgrades include Viewer. See [Manage accounts](manage-accounts.md) for account setup and the [accounts API](../../api/accounts-and-keys.md) for automation.
 

@@ -4,7 +4,11 @@ pub(crate) mod mailbox;
 pub(crate) mod webhook;
 
 use crate::outbound::Policy;
-use ruphish_application::{auth::Identity, integrations::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    integrations::*,
+    resources::Error,
+};
 use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
 
 #[derive(Clone)]
@@ -77,7 +81,7 @@ fn mailbox_row(r: SqliteRow) -> Result<Mailbox, Error> {
 impl Repository for Integrations {
     async fn webhooks(&self, who: Identity) -> Result<Vec<Webhook>, Error> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::View).await?;
         sqlx::query(
             r#"
                 SELECT w.*,s.revision,s.owner_id,s.created_at,s.edited_by,s.edited_at
@@ -96,7 +100,7 @@ impl Repository for Integrations {
     }
     async fn webhook(&self, who: Identity, id: i64) -> Result<Webhook, Error> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::View).await?;
         load_webhook(&mut tx, id).await
     }
     async fn save_webhook(
@@ -107,7 +111,7 @@ impl Repository for Integrations {
     ) -> Result<ruphish_application::attribution::Saved<Webhook>, Error> {
         e.validation().finish().map_err(Error::Validation)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::sqlite::settings::require_integration(&mut tx, false).await?;
         let id = if let Some(id) = id {
             let r = sqlx::query(
@@ -201,7 +205,7 @@ impl Repository for Integrations {
         revision: Option<i64>,
     ) -> Result<(), Error> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         let current: i64 = sqlx::query_scalar("SELECT s.revision FROM webhooks w JOIN ruphish_webhook_state s ON s.webhook_id=w.id WHERE w.id=? ")
             .bind(id).fetch_optional(&mut *tx).await.map_err(db)?
             .ok_or(Error::NotFound("Webhook"))?;
@@ -211,7 +215,7 @@ impl Repository for Integrations {
     }
     async fn validate_webhook(&self, who: Identity, id: i64) -> Result<(), Error> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::sqlite::settings::require_integration(&mut tx, false).await?;
         let r = sqlx::query("SELECT w.url,w.secret FROM webhooks w JOIN ruphish_webhook_state s ON s.webhook_id=w.id WHERE w.id=? ")
             .bind(id)
@@ -227,7 +231,7 @@ impl Repository for Integrations {
 
     async fn mailboxes(&self, who: Identity) -> Result<Vec<Mailbox>, Error> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::View).await?;
         sqlx::query("SELECT * FROM ruphish_mailboxes  ORDER BY name,id")
             .fetch_all(&mut *tx)
             .await
@@ -238,7 +242,7 @@ impl Repository for Integrations {
     }
     async fn mailbox(&self, who: Identity, id: i64) -> Result<Mailbox, Error> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::View).await?;
         load_mailbox(&mut tx, id).await
     }
     async fn save_mailbox(
@@ -249,7 +253,7 @@ impl Repository for Integrations {
     ) -> Result<ruphish_application::attribution::Saved<Mailbox>, Error> {
         e.validation().finish().map_err(Error::Validation)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::sqlite::settings::require_integration(&mut tx, true).await?;
         let duplicate: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM ruphish_mailboxes WHERE name=? AND id!=?)",
@@ -389,7 +393,7 @@ impl Repository for Integrations {
         revision: Option<i64>,
     ) -> Result<(), Error> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         let current =
             sqlx::query_scalar::<_, i64>("SELECT revision FROM ruphish_mailboxes WHERE id=? ")
                 .bind(id)
@@ -433,7 +437,7 @@ impl Repository for Integrations {
     }
     async fn validate_mailbox(&self, who: Identity, id: i64) -> Result<(), Error> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::sqlite::settings::require_integration(&mut tx, true).await?;
         let r = sqlx::query("SELECT * FROM ruphish_mailboxes WHERE id=? ")
             .bind(id)
@@ -452,7 +456,7 @@ impl Repository for Integrations {
         revision: i64,
     ) -> Result<ruphish_application::attribution::Saved<Mailbox>, Error> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::sqlite::settings::require_integration(&mut tx, true).await?;
         let changed = sqlx::query(r#"
                 UPDATE ruphish_mailboxes
@@ -482,7 +486,7 @@ impl Repository for Integrations {
         id: i64,
     ) -> Result<ruphish_application::attribution::Saved<Mailbox>, Error> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
-        crate::database::sqlite::resources::authorize(&mut tx, who, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, who, Permission::Modify).await?;
         crate::database::sqlite::settings::require_integration(&mut tx, true).await?;
         let row = sqlx::query("SELECT enabled FROM ruphish_mailboxes WHERE id=? ")
             .bind(id)

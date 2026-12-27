@@ -1,6 +1,10 @@
 //! Authorized domain persistence and revision-fenced verification leases.
 use crate::database::mysql::InsertId;
-use ruphish_application::{auth::Identity, domains::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    domains::*,
+    resources::Error,
+};
 use sqlx::{MySqlConnection, MySqlPool, Row, mysql::MySqlRow};
 
 #[derive(Clone)]
@@ -150,7 +154,7 @@ impl Repository for Domains {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let result = sqlx::query(sqlx::AssertSqlSafe(format!("{SELECT}  ORDER BY d.id")))
             .fetch_all(&mut *tx)
             .await
@@ -167,7 +171,7 @@ impl Repository for Domains {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let result = load(&mut tx, id).await?;
         tx.commit()
             .await
@@ -187,7 +191,7 @@ impl Repository for Domains {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let id = if let Some(id) = id {
             sqlx::query("SELECT id FROM ruphish_domains WHERE id=?  FOR UPDATE")
                 .bind(id)
@@ -249,7 +253,7 @@ impl Repository for Domains {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         sqlx::query("SELECT id FROM ruphish_domains WHERE id=?  FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -284,7 +288,7 @@ impl Repository for Domains {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         crate::database::mysql::settings::require_verification(&mut tx).await?;
         sqlx::query("SELECT id FROM ruphish_domains WHERE id=?  FOR UPDATE")
             .bind(id)

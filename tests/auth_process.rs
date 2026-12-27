@@ -1967,15 +1967,6 @@ fn read_only_permissions_redirects_validation_and_security_headers() {
         );
     }
     assert_eq!(
-        reader
-            .post(format!("{base}/api/reset"))
-            .bearer_auth(key)
-            .send()
-            .unwrap()
-            .status(),
-        403
-    );
-    assert_eq!(
         post(
             &reader,
             &base,

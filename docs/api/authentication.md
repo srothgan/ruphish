@@ -47,6 +47,7 @@ An invalid key returns `401 Unauthorized`:
 | --- | --- |
 | Resource and campaign reads; results, exports, overview | `view_objects` |
 | Resource writes; imports and previews; verification and integration actions; campaign preparation, tests, launch, completion, and corrections | `modify_objects` |
+| Rotation of your own API key | None |
 | Company policy, bulk closure, account administration, and the starter catalog | `modify_system`, plus applicable account-edit permissions |
 
 Resources and campaigns are shared across the installation. Creator attribution does not make a resource private. A key cannot bypass a locked account, mandatory password setup, revision checks, disabled features, or state restrictions.

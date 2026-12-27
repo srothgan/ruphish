@@ -212,7 +212,7 @@ fn edit_privileges_follow_permissions_instead_of_role_names() {
             slug: "custom".into(),
             name: "Custom".into(),
             description: String::new(),
-            permissions: vec!["modify_objects".into()],
+            permissions: vec![Permission::Modify.slug().into()],
         },
         password_change_required: false,
         account_locked: false,
@@ -232,7 +232,10 @@ fn edit_privileges_follow_permissions_instead_of_role_names() {
         actor.authorize_edit(&existing, &edit),
         Err(AccountError::Escalation)
     ));
-    actor.role.permissions.push("modify_system".into());
+    actor
+        .role
+        .permissions
+        .push(Permission::Administer.slug().into());
     assert!(actor.authorize_edit(&existing, &edit).is_ok());
     actor.role.permissions.clear();
     edit.role = "custom".into();

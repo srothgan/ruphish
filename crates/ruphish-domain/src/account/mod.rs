@@ -12,6 +12,33 @@ pub struct Identity {
     pub epoch: i64,
 }
 
+/// A capability granted by persisted role mappings, never inferred from a role's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    /// Read shared resources, campaigns, results and integration history.
+    View,
+    /// Change shared work or cause external effects such as sending mail.
+    Modify,
+    /// Administer accounts, company policy and the starter catalog.
+    Administer,
+}
+
+impl Permission {
+    /// Stable identifier in storage and API responses.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::View => "view_objects",
+            Self::Modify => "modify_objects",
+            Self::Administer => "modify_system",
+        }
+    }
+
+    /// Whether persisted permission identifiers include this capability.
+    pub fn granted_by(self, permissions: &[String]) -> bool {
+        permissions.iter().any(|slug| slug == self.slug())
+    }
+}
+
 /// Role metadata and effective permissions loaded from persistent storage.
 #[derive(Clone, Debug)]
 pub struct Role {
@@ -91,15 +118,26 @@ impl Account {
     }
 
     /// Determine a persisted permission without guessing from a role name.
-    pub fn permits(&self, permission: &str) -> bool {
-        self.role.permissions.iter().any(|p| p == permission)
+    pub fn permits(&self, permission: Permission) -> bool {
+        permission.granted_by(&self.role.permissions)
     }
 
-    /// Require completed password setup and the requested permission.
-    pub fn require(&self, permission: &str) -> Result<(), AccountError> {
+    /// Whether this account can currently administer the installation.
+    pub fn administers(&self) -> bool {
+        !self.account_locked && self.permits(Permission::Administer)
+    }
+
+    /// Require completed password setup, which is enough to manage one's own API key and preferences.
+    pub fn require_setup(&self) -> Result<(), AccountError> {
         if self.password_change_required {
             return Err(AccountError::ResetRequired);
         }
+        Ok(())
+    }
+
+    /// Require completed password setup and the requested permission.
+    pub fn require(&self, permission: Permission) -> Result<(), AccountError> {
+        self.require_setup()?;
         if !self.permits(permission) {
             return Err(AccountError::Forbidden);
         }
@@ -108,13 +146,11 @@ impl Account {
 
     /// Authorize access to an account, independently of the request's method.
     pub fn access_account(&self, target: i64, write: bool) -> Result<(), AccountError> {
-        if self.password_change_required {
-            return Err(AccountError::ResetRequired);
-        }
+        self.require_setup()?;
         if write {
-            self.require("modify_objects")?;
+            self.require(Permission::Modify)?;
         }
-        if self.identity.id != target && !self.permits("modify_system") {
+        if self.identity.id != target && !self.permits(Permission::Administer) {
             return Err(AccountError::Forbidden);
         }
         Ok(())
@@ -134,13 +170,11 @@ pub fn validation(username: &str, role: &str) -> crate::validation::Report {
     report
 }
 
-/// Reject deleting, locking or demoting the last unlocked administrator.
-pub fn preserve_administrator(
-    was_available: bool,
-    remains_available: bool,
-    available: i64,
-) -> Result<(), AccountError> {
-    if was_available && !remains_available && available <= 1 {
+/// Reject a change that leaves no unlocked account able to administer the installation.
+///
+/// `remaining` counts such accounts after the change, inside its uncommitted transaction.
+pub fn preserve_administrator(administered: bool, remaining: i64) -> Result<(), AccountError> {
+    if administered && remaining == 0 {
         return Err(AccountError::LastAdmin);
     }
     Ok(())
@@ -163,7 +197,7 @@ pub struct Edit {
 impl Account {
     /// Ordinary account editors cannot change privileged attributes.
     pub fn authorize_edit(&self, existing: &Account, edit: &Edit) -> Result<(), AccountError> {
-        if !self.permits("modify_system")
+        if !self.permits(Permission::Administer)
             && (edit.role != existing.role.slug
                 || edit.account_locked != existing.account_locked
                 || edit.password_change_required != existing.password_change_required)

@@ -21,7 +21,7 @@ use ruphish_application::campaign::idempotency::Operation;
 
 use ruphish_application::datetime;
 use ruphish_application::{
-    auth::Identity,
+    auth::{Identity, Permission},
     campaign::*,
     resources::{Content, Error, Kind, Page, Profile, Recipient, Resource, Template},
 };
@@ -313,7 +313,7 @@ async fn header(c: &mut MySqlConnection, id: i64) -> Result<CampaignHeader, Erro
 impl Repository for Campaigns {
     async fn header(&self, caller: Identity, id: i64) -> Result<CampaignHeader, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let value = header(&mut tx, id).await?;
         tx.commit().await.map_err(storage)?;
         Ok(value)
@@ -339,7 +339,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let limit = limit.clamp(1, 200);
         let mut ids: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM campaigns WHERE id>? AND (?=0 OR (?=1 AND status='Completed') OR (?=2 AND (status IS NULL OR status<>'Completed'))) ORDER BY id LIMIT ?",
@@ -372,7 +372,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let value = prepare_authorized(&self.content_work, &mut tx, input, now).await?;
         tx.commit()
             .await
@@ -391,7 +391,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let v = load(&mut tx, id).await?;
         tx.commit()
             .await
@@ -402,7 +402,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let weight: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(
             crate::campaigns::listing::QUERY.replace("AS BIGINT", "AS SIGNED"),
         ))
@@ -427,7 +427,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         sqlx::query("SELECT id FROM campaigns WHERE id=? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -451,7 +451,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         sqlx::query("SELECT id FROM campaigns WHERE id=? FOR UPDATE")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -504,7 +504,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=? )")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -553,7 +553,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let mode = header(&mut tx, campaign).await?.reporting;
         let (_, recipient) = crate::database::mysql::participants::select(
             &mut tx,
@@ -584,7 +584,7 @@ impl Repository for Campaigns {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         sqlx::query("SELECT id FROM campaigns WHERE id=?  FOR UPDATE")
             .bind(campaign)
             .fetch_optional(&mut *tx)
@@ -645,7 +645,7 @@ impl Campaigns {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         if draft.is_some() {
             input.idempotency = None;
         }

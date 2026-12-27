@@ -18,7 +18,7 @@ use ruphish_application::campaign::idempotency::Operation;
 use crate::database::{events::NewEvent, sqlite::events};
 use ruphish_application::datetime;
 use ruphish_application::{
-    auth::Identity,
+    auth::{Identity, Permission},
     campaign::*,
     resources::{Content, Error, Kind, Page, Profile, Recipient, Resource, Template},
 };
@@ -314,7 +314,7 @@ async fn header(c: &mut SqliteConnection, id: i64) -> Result<CampaignHeader, Err
 impl Repository for Campaigns {
     async fn header(&self, caller: Identity, id: i64) -> Result<CampaignHeader, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let value = header(&mut tx, id).await?;
         tx.commit().await.map_err(storage)?;
         Ok(value)
@@ -338,7 +338,7 @@ impl Repository for Campaigns {
         completed: Option<bool>,
     ) -> Result<CampaignOverview, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let limit = limit.clamp(1, 200);
         let mut ids: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM campaigns WHERE id>? AND (?=0 OR (?=1 AND status='Completed') OR (?=2 AND (status IS NULL OR status<>'Completed'))) ORDER BY id LIMIT ?",
@@ -367,7 +367,7 @@ impl Repository for Campaigns {
 
     async fn prepare(&self, caller: Identity, input: &Create, now: i64) -> Result<Prepared, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let value = prepare_authorized(&self.content_work, &mut tx, input, now).await?;
         tx.commit().await.map_err(storage)?;
         Ok(value)
@@ -382,14 +382,14 @@ impl Repository for Campaigns {
     }
     async fn get(&self, caller: Identity, id: i64) -> Result<Campaign, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let v = load(&mut tx, id).await?;
         tx.commit().await.map_err(storage)?;
         Ok(v)
     }
     async fn list(&self, caller: Identity) -> Result<Vec<Campaign>, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let weight: i64 = sqlx::query_scalar(crate::campaigns::listing::QUERY)
             .fetch_one(&mut *tx)
             .await
@@ -412,7 +412,7 @@ impl Repository for Campaigns {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=? )")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -431,7 +431,7 @@ impl Repository for Campaigns {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=? )")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -475,7 +475,7 @@ impl Repository for Campaigns {
         limit: i64,
     ) -> Result<DeliveryView, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=? )")
             .bind(id)
             .fetch_one(&mut *tx)
@@ -520,7 +520,7 @@ impl Repository for Campaigns {
         before: Option<i64>,
     ) -> Result<AttemptHistory, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let mode = header(&mut tx, campaign).await?.reporting;
         let (_, recipient) = crate::database::sqlite::participants::select(
             &mut tx,
@@ -551,7 +551,7 @@ impl Repository for Campaigns {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         let (participant, recipient) = crate::database::sqlite::participants::select(
             &mut tx,
             ruphish_domain::reporting::CampaignId::new(campaign),
@@ -607,7 +607,7 @@ impl Campaigns {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, true).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
         if draft.is_some() {
             input.idempotency = None;
         }

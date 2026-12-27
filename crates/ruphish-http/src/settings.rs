@@ -33,7 +33,8 @@ async fn read(context: Context) -> Result<Response, Rejection> {
 }
 async fn save(context: Context, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
-    user.require("modify_system").map_err(|e| error(e.into()))?;
+    user.require(ruphish_application::auth::Permission::Administer)
+        .map_err(|e| error(e.into()))?;
     let revision = context
         .headers
         .get(header::IF_MATCH)
@@ -85,7 +86,8 @@ async fn preview(context: Context) -> Result<Response, Rejection> {
 }
 async fn close(context: Context, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
-    user.require("modify_system").map_err(|e| error(e.into()))?;
+    user.require(ruphish_application::auth::Permission::Administer)
+        .map_err(|e| error(e.into()))?;
     let input: wire::CloseCampaigns =
         ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES).map_err(|_| {
             failure(

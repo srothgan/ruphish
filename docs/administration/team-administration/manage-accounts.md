@@ -35,7 +35,7 @@ Open the account, change **Role** or **Lock account**, and choose **Save changes
 
 Ruphish applies access checks using the current account state. Locking an account blocks its browser and API access, but already launched campaigns and saved integrations continue. Stop them separately when needed.
 
-Keep at least one usable Administrator account. Ruphish rejects locking, deleting, or demoting the last unlocked administrator.
+Keep at least one usable Administrator account. Ruphish rejects locking, deleting, or demoting the last unlocked administrator. Accounts with a custom role count as administrators when that role includes `modify_system`.
 
 ## Delete an account
 

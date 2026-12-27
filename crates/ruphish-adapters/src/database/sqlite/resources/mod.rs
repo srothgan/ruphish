@@ -4,7 +4,10 @@
 mod tests;
 
 use ruphish_application::datetime;
-use ruphish_application::{auth::Identity, resources::*};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    resources::*,
+};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 
 #[derive(Clone)]
@@ -40,17 +43,13 @@ fn table(kind: Kind) -> &'static str {
 pub(super) async fn authorize(
     c: &mut SqliteConnection,
     caller: Identity,
-    write: bool,
+    permission: Permission,
 ) -> Result<ruphish_application::auth::Account, Error> {
     let user = crate::database::sqlite::accounts::account(c, caller.id)
         .await
         .map_err(Error::from)?;
     user.authenticate(caller)?;
-    user.require(if write {
-        "modify_objects"
-    } else {
-        "view_objects"
-    })?;
+    user.require(permission)?;
     Ok(user)
 }
 fn text(row: &SqliteRow, field: &str) -> Result<String, Error> {
@@ -228,7 +227,7 @@ async fn clear_children(c: &mut SqliteConnection, kind: Kind, id: i64) -> Result
 impl Repository for Resources {
     async fn list(&self, caller: Identity, kind: Kind) -> Result<Vec<Resource>, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM {}  ORDER BY id",
             table(kind)
@@ -250,7 +249,7 @@ impl Repository for Resources {
         id: Option<i64>,
     ) -> Result<Vec<Summary>, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(summary_query(kind)))
             .bind(id)
             .bind(id)
@@ -277,7 +276,7 @@ impl Repository for Resources {
     }
     async fn get(&self, caller: Identity, kind: Kind, id: i64) -> Result<Resource, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let result = load(&mut tx, kind, id).await?;
         tx.commit().await.map_err(storage)?;
         Ok(result)
@@ -289,7 +288,7 @@ impl Repository for Resources {
         name: &str,
     ) -> Result<Resource, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM {} WHERE name=? ORDER BY id LIMIT 2",
             table(kind)
@@ -323,7 +322,7 @@ impl Repository for Resources {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let kind = value.kind();
         let old = if let Some(id) = existing {
             let old = load(&mut tx, kind, id).await?;
@@ -517,7 +516,7 @@ impl Repository for Resources {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let old = load(&mut tx, kind, id).await?;
         condition(&old, expected.as_deref())?;
         if usage(&mut tx, kind, id).await? > 0 {

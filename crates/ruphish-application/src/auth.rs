@@ -3,7 +3,7 @@ use ruphish_domain::account;
 use ruphish_domain::account::password;
 pub use ruphish_domain::account::password::PasswordError;
 pub use ruphish_domain::account::preferences::Preferences;
-pub use ruphish_domain::account::{Account, AccountError, Edit, Identity, Role};
+pub use ruphish_domain::account::{Account, AccountError, Edit, Identity, Permission, Role};
 use std::sync::Arc;
 
 /// An application failure with safe public messages.
@@ -209,7 +209,7 @@ impl Service {
             actor.access_account(id, true)?;
             Some(self.repository.by_id(id).await?.identity)
         } else {
-            actor.require("modify_system")?;
+            actor.require(Permission::Administer)?;
             None
         };
         let mut report = account::validation(&edit.username, &edit.role);
@@ -278,7 +278,9 @@ impl Service {
     }
     /// Authorize the administrator and target for impersonation.
     pub async fn impersonate(&self, caller: Identity, username: &str) -> Result<Account, Error> {
-        self.session(caller).await?.require("modify_system")?;
+        self.session(caller)
+            .await?
+            .require(Permission::Administer)?;
         let target = self.repository.by_name(username).await?;
         target.authenticate(target.identity)?;
         if target.password_change_required {
