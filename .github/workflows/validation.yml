@@ -236,8 +236,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests run macOS separately, so that waiting for a runner cannot block the gate.
-        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-2025"]' || '["windows-2025", "macos-15"]') }}
+        # Only full runs require macOS while GitHub lacks macOS runners. pr.yml runs it as an
+        # optional job otherwise. Restore it for every run with
+        # https://github.com/srothgan/ruphish/issues/179.
+        runner: ${{ fromJSON(inputs.full && '["windows-2025", "macos-15"]' || '["windows-2025"]') }}
     uses: ./.github/workflows/platform.yml
     with:
       runner: ${{ matrix.runner }}

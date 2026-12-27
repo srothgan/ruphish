@@ -30,7 +30,7 @@ CI starts even for documentation and housekeeping changes so its final gate can 
 | Public | Acceptance fixture, runtime configuration and Docker inputs, shared build inputs | Packaged image and controlled DNS/HTTPS/SMTP/privacy scenarios |
 | Demo | UI/domain/contracts, starter content, demo data, build/deployment inputs | Demo contracts, browser checks, optimized build, and static deployment artifact |
 
-On pull requests, the macOS checks run in the separate **Optional macOS acceptance** job. It starts after the other source checks succeed and does not affect the PR gate, because GitHub's macOS runners can stay queued for a long time. If it fails, check whether the change caused it. macOS remains required after a merge to main, nightly, and for releases.
+On pull requests and pushes to main, the macOS checks run in the separate **Optional macOS acceptance** job. It starts after the other source checks succeed and does not affect the PR gate, because GitHub currently lacks macOS runners and cancels jobs that wait too long. If it fails in a test, check whether the change caused it. macOS remains required nightly, in manual CI runs, and for releases; if such a job is cancelled without a runner, use **Re-run failed jobs**. [Issue #179](https://github.com/srothgan/ruphish/issues/179) tracks making it required again.
 
 Shared build inputs include manifests, lockfile, toolchain, formatter/dependency policy, Trunk configuration, workflow/action implementations, and release scripts. The YAML file is authoritative. Add new source/build locations there when required; do not construct commands dynamically from changed filenames.
 

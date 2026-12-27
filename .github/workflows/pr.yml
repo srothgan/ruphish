@@ -28,11 +28,15 @@ jobs:
     uses: ./.github/workflows/validation.yml
     with:
       full: ${{ github.event_name == 'workflow_dispatch' }}
-  # Not required by the gate: macOS runners can stay queued for a long time.
+  # Temporary: GitHub lacks macOS runners and cancels jobs that wait too long, so the gate does not
+  # require this job. Remove it with https://github.com/srothgan/ruphish/issues/179.
   macos:
     name: Optional macOS acceptance
-    needs: checks
-    if: github.event_name == 'pull_request' && needs.checks.outputs.product == 'true'
+    needs: [checks, checks-main]
+    if: >-
+      !cancelled() && github.event_name != 'workflow_dispatch' &&
+      contains(needs.*.result, 'success') &&
+      (needs.checks.outputs.product == 'true' || needs.checks-main.outputs.product == 'true')
     uses: ./.github/workflows/platform.yml
     with:
       runner: macos-15

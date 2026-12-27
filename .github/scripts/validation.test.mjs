@@ -47,7 +47,7 @@ function check(value) {
   runInNewContext(gate, { process: { env: { RESULTS: JSON.stringify(value) } } });
 }
 
-test('macOS is optional on pull requests and required everywhere else', () => {
+test('macOS is optional for pull requests and main, and required in full runs', () => {
   const { macos, gate: required } = parse(
     readFileSync(new URL('../workflows/pr.yml', import.meta.url), 'utf8'),
     { merge: true },
@@ -56,17 +56,15 @@ test('macOS is optional on pull requests and required everywhere else', () => {
   assert.ok(!required.needs.includes('macos'));
   const { matrix } = workflowJobs.platforms.strategy;
   assert.equal(workflowJobs.platforms.with.optional, undefined);
-  for (const [event_name, expected] of [
-    ['pull_request', ['windows-2025']],
-    ['push', ['windows-2025', 'macos-15']],
-    ['schedule', ['windows-2025', 'macos-15']],
-    ['workflow_dispatch', ['windows-2025', 'macos-15']],
+  for (const [full, expected] of [
+    [false, ['windows-2025']],
+    [true, ['windows-2025', 'macos-15']],
   ]) {
     const runners = runInNewContext(matrix.runner.slice(3, -2), {
-      github: { event_name },
+      inputs: { full },
       fromJSON: (value) => value,
     });
-    assert.deepEqual(JSON.parse(runners), expected, event_name);
+    assert.deepEqual(JSON.parse(runners), expected, `full: ${full}`);
   }
 });
 
