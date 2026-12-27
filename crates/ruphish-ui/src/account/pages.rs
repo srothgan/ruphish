@@ -534,9 +534,6 @@ fn shell(api: Api, session: BrowserSession) -> impl IntoView {
         StarterTemplates,
     }
     let account_page = move |page: AccountPage| {
-        if required {
-            return password_form(api, token.get_value(), true).into_any();
-        }
         if active {
             return view! {
                 <Card class="account-panel">
@@ -587,297 +584,263 @@ fn shell(api: Api, session: BrowserSession) -> impl IntoView {
             AccountPage::Overview => account_overview(api, session.get_value()).into_any(),
         }
     };
-    let resource_page = move |family: Family, screen: Screen| {
-        if required {
-            password_form(api, token.get_value(), true).into_any()
-        } else {
-            match screen {
-                Screen::List => resources::list(api, token.get_value(), family).into_any(),
-                Screen::View => resources::detail(api, token.get_value(), family, false).into_any(),
-                Screen::Edit => resources::detail(api, token.get_value(), family, true).into_any(),
-            }
-        }
-    };
-    let campaign_page = move |list: bool| {
-        if required {
-            password_form(api, token.get_value(), true).into_any()
-        } else if list {
-            crate::campaigns::pages::list(api, token.get_value()).into_any()
-        } else {
-            crate::campaigns::pages::entry().into_any()
-        }
-    };
-    let draft_page = move |editing: bool| {
-        if required {
-            password_form(api, token.get_value(), true).into_any()
-        } else {
-            crate::campaigns::drafts::page(api, token.get_value(), editing).into_any()
-        }
+    let resource_page = move |family: Family, screen: Screen| match screen {
+        Screen::List => resources::list(api, token.get_value(), family).into_any(),
+        Screen::View => resources::detail(api, token.get_value(), family, false).into_any(),
+        Screen::Edit => resources::detail(api, token.get_value(), family, true).into_any(),
     };
     let integration_page = move |kind: crate::integrations::Kind, list: bool, editing: bool| {
-        if required {
-            password_form(api, token.get_value(), true).into_any()
-        } else {
-            view! {
-                <Show
-                    when=move || {
-                        api.features
-                            .with(|features| {
-                                if kind.webhook() {
-                                    features.webhooks_enabled
-                                } else {
-                                    features.reporting_mailboxes_enabled
-                                }
-                            })
-                    }
-                    fallback=move || crate::settings::page::disabled(admin && !active)
-                >
-                    {if list {
-                        crate::integrations::list(api, token.get_value(), kind).into_any()
-                    } else {
-                        crate::integrations::page(api, token.get_value(), kind, editing).into_any()
-                    }}
-                </Show>
-            }
-            .into_any()
-        }
-    };
-    let campaign_section = move |section| {
-        if required {
-            password_form(api, token.get_value(), true).into_any()
-        } else {
-            crate::campaigns::pages::detail(api, token.get_value(), section).into_any()
-        }
-    };
-    let content = view! {
-        <Routes fallback=|| {
-            view! { <NotFoundPage back_href="/" back_label=trs!(ui.go_to_dashboard) /> }
-        }>
-            <Route
-                path=path!("/login")
-                view=move || {
-                    view! {
-                        <leptos_router::components::Redirect
-                            path=ruphish_contracts::auth::login_destination(
-                                &requested_next(),
-                                required,
-                            )
-                            options=leptos_router::NavigateOptions {
-                                replace: true,
-                                ..Default::default()
+        view! {
+            <Show
+                when=move || {
+                    api.features
+                        .with(|features| {
+                            if kind.webhook() {
+                                features.webhooks_enabled
+                            } else {
+                                features.reporting_mailboxes_enabled
                             }
-                        />
-                    }
+                        })
+                }
+                fallback=move || crate::settings::page::disabled(admin && !active)
+            >
+                {if list {
+                    crate::integrations::list(api, token.get_value(), kind).into_any()
+                } else {
+                    crate::integrations::page(api, token.get_value(), kind, editing).into_any()
+                }}
+            </Show>
+        }
+        .into_any()
+    };
+    let campaign_section =
+        move |section| crate::campaigns::pages::detail(api, token.get_value(), section).into_any();
+    let login = move || {
+        view! {
+            <leptos_router::components::Redirect
+                path=ruphish_contracts::auth::login_destination(&requested_next(), required)
+                options=leptos_router::NavigateOptions {
+                    replace: true,
+                    ..Default::default()
                 }
             />
-            <Route
-                path=path!("/logout")
-                view=move || {
-                    view! {
-                        <Card class="account-panel">
-                            <h1>{tr!(ui.sign_out)}</h1>
-                            <p>
-                                {tr!(
-                                    ui.your_saved_work_will_remain_available_the_next_time_you_sign_in
-                                )}
-                            </p>
-                            <ActionButton
-                                style=ButtonStyle::Primary
-                                disabled=Signal::derive(move || action_busy.get())
-                                on_click=move |_| action("/auth/logout")
-                            >
-                                {tr!(ui.sign_out_2)}
-                            </ActionButton>
-                            <a class="cancel-link ghost" href="/">
-                                {tr!(ui.stay_signed_in)}
-                            </a>
-                        </Card>
+        }
+    };
+    let logout = move || {
+        view! {
+            <Card class="account-panel">
+                <h1>{tr!(ui.sign_out)}</h1>
+                <p>{tr!(ui.your_saved_work_will_remain_available_the_next_time_you_sign_in)}</p>
+                <ActionButton
+                    style=ButtonStyle::Primary
+                    disabled=Signal::derive(move || action_busy.get())
+                    on_click=move |_| action("/auth/logout")
+                >
+                    {tr!(ui.sign_out_2)}
+                </ActionButton>
+                <a class="cancel-link ghost" href="/">
+                    {tr!(ui.stay_signed_in)}
+                </a>
+            </Card>
+        }
+    };
+    // Mandatory password setup replaces every page except sign-out.
+    let content = if required {
+        view! {
+            <Routes fallback=move || password_form(api, token.get_value(), true)>
+                <Route path=path!("/login") view=login />
+                <Route path=path!("/logout") view=logout />
+            </Routes>
+        }
+        .into_any()
+    } else {
+        view! {
+            <Routes fallback=|| {
+                view! { <NotFoundPage back_href="/" back_label=trs!(ui.go_to_dashboard) /> }
+            }>
+                <Route path=path!("/login") view=login />
+                <Route path=path!("/logout") view=logout />
+                <Route path=path!("/user") view=move || account_page(AccountPage::Overview) />
+                <Route
+                    path=path!("/user/settings")
+                    view=move || account_page(AccountPage::Preferences)
+                />
+                <Route
+                    path=path!("/settings")
+                    view=move || account_page(AccountPage::CompanySettings)
+                />
+                <Route
+                    path=path!("/settings/starter-templates")
+                    view=move || account_page(AccountPage::StarterTemplates)
+                />
+                <Route
+                    path=path!("/user/password")
+                    view=move || account_page(AccountPage::Password)
+                />
+                <Route
+                    path=path!("/users")
+                    view=move || account_page(AccountPage::Users(users::Screen::List))
+                />
+                <Route
+                    path=path!("/users/new")
+                    view=move || account_page(AccountPage::Users(users::Screen::New))
+                />
+                <Route
+                    path=path!("/users/:id/edit")
+                    view=move || account_page(AccountPage::Users(users::Screen::Edit))
+                />
+                <Route path=path!("/") view=move || { crate::overview::page::page().into_any() } />
+                <Route
+                    path=path!("/webhooks")
+                    view=move || integration_page(crate::integrations::Kind::Webhook, true, false)
+                />
+                <Route
+                    path=path!("/webhooks/:id")
+                    view=move || integration_page(crate::integrations::Kind::Webhook, false, false)
+                />
+                <Route
+                    path=path!("/webhooks/:id/edit")
+                    view=move || integration_page(crate::integrations::Kind::Webhook, false, true)
+                />
+                <Route
+                    path=path!("/reporting-mailboxes")
+                    view=move || integration_page(crate::integrations::Kind::Mailbox, true, false)
+                />
+                <Route
+                    path=path!("/reporting-mailboxes/:id")
+                    view=move || integration_page(crate::integrations::Kind::Mailbox, false, false)
+                />
+                <Route
+                    path=path!("/reporting-mailboxes/:id/edit")
+                    view=move || integration_page(crate::integrations::Kind::Mailbox, false, true)
+                />
+                <Route
+                    path=path!("/campaigns/drafts/:id")
+                    view=move || {
+                        { crate::campaigns::drafts::page(api, token.get_value(), false).into_any() }
                     }
-                }
-            />
-            <Route path=path!("/user") view=move || account_page(AccountPage::Overview) />
-            <Route
-                path=path!("/user/settings")
-                view=move || account_page(AccountPage::Preferences)
-            />
-            <Route
-                path=path!("/settings")
-                view=move || account_page(AccountPage::CompanySettings)
-            />
-            <Route
-                path=path!("/settings/starter-templates")
-                view=move || account_page(AccountPage::StarterTemplates)
-            />
-            <Route path=path!("/user/password") view=move || account_page(AccountPage::Password) />
-            <Route
-                path=path!("/users")
-                view=move || account_page(AccountPage::Users(users::Screen::List))
-            />
-            <Route
-                path=path!("/users/new")
-                view=move || account_page(AccountPage::Users(users::Screen::New))
-            />
-            <Route
-                path=path!("/users/:id/edit")
-                view=move || account_page(AccountPage::Users(users::Screen::Edit))
-            />
-            <Route
-                path=path!("/")
-                view=move || {
-                    if required {
-                        password_form(api, token.get_value(), true).into_any()
-                    } else {
-                        crate::overview::page::page().into_any()
+                />
+                <Route
+                    path=path!("/campaigns/drafts/:id/edit")
+                    view=move || {
+                        { crate::campaigns::drafts::page(api, token.get_value(), true).into_any() }
                     }
-                }
-            />
-            <Route
-                path=path!("/webhooks")
-                view=move || integration_page(crate::integrations::Kind::Webhook, true, false)
-            />
-            <Route
-                path=path!("/webhooks/:id")
-                view=move || integration_page(crate::integrations::Kind::Webhook, false, false)
-            />
-            <Route
-                path=path!("/webhooks/:id/edit")
-                view=move || integration_page(crate::integrations::Kind::Webhook, false, true)
-            />
-            <Route
-                path=path!("/reporting-mailboxes")
-                view=move || integration_page(crate::integrations::Kind::Mailbox, true, false)
-            />
-            <Route
-                path=path!("/reporting-mailboxes/:id")
-                view=move || integration_page(crate::integrations::Kind::Mailbox, false, false)
-            />
-            <Route
-                path=path!("/reporting-mailboxes/:id/edit")
-                view=move || integration_page(crate::integrations::Kind::Mailbox, false, true)
-            />
-            <Route path=path!("/campaigns/drafts/:id") view=move || draft_page(false) />
-            <Route path=path!("/campaigns/drafts/:id/edit") view=move || draft_page(true) />
-            <Route path=path!("/campaigns") view=move || campaign_page(true) />
-            <Route
-                path=path!("/campaigns/:id/setup")
-                view=move || campaign_section(crate::campaigns::pages::Section::Setup)
-            />
-            <Route
-                path=path!("/campaigns/:id/delivery")
-                view=move || campaign_section(crate::campaigns::pages::Section::Delivery)
-            />
-            <Route
-                path=path!("/campaigns/:id/results")
-                view=move || campaign_section(crate::campaigns::pages::Section::Results)
-            />
-            <Route
-                path=path!("/campaigns/:id/connections")
-                view=move || campaign_section(crate::campaigns::pages::Section::Connections)
-            />
-            <Route
-                path=path!("/campaigns/:id/results/recipients/:recipient")
-                view=move || {
-                    if required {
-                        password_form(api, token.get_value(), true).into_any()
-                    } else {
-                        crate::campaigns::results::recipient::page(api).into_any()
+                />
+                <Route
+                    path=path!("/campaigns")
+                    view=move || {
+                        crate::campaigns::pages::list(api, token.get_value()).into_any()
                     }
-                }
-            />
-            <Route
-                path=path!("/campaigns/new")
-                view=move || {
-                    if required {
-                        password_form(api, token.get_value(), true).into_any()
-                    } else {
-                        crate::campaigns::pages::new(api, token.get_value()).into_any()
-                    }
-                }
-            />
-            <Route path=path!("/campaigns/:id") view=move || campaign_page(false) />
-            <Route
-                path=path!("/domains")
-                view=move || {
-                    if required {
-                        password_form(api, token.get_value(), true).into_any()
-                    } else {
-                        crate::domains::list(api, token.get_value()).into_any()
-                    }
-                }
-            />
-            <Route
-                path=path!("/domains/:id")
-                view=move || {
-                    if required {
-                        password_form(api, token.get_value(), true).into_any()
-                    } else {
+                />
+                <Route
+                    path=path!("/campaigns/:id/setup")
+                    view=move || campaign_section(crate::campaigns::pages::Section::Setup)
+                />
+                <Route
+                    path=path!("/campaigns/:id/delivery")
+                    view=move || campaign_section(crate::campaigns::pages::Section::Delivery)
+                />
+                <Route
+                    path=path!("/campaigns/:id/results")
+                    view=move || campaign_section(crate::campaigns::pages::Section::Results)
+                />
+                <Route
+                    path=path!("/campaigns/:id/connections")
+                    view=move || campaign_section(crate::campaigns::pages::Section::Connections)
+                />
+                <Route
+                    path=path!("/campaigns/:id/results/recipients/:recipient")
+                    view=move || { crate::campaigns::results::recipient::page(api).into_any() }
+                />
+                <Route
+                    path=path!("/campaigns/new")
+                    view=move || { crate::campaigns::pages::new(api, token.get_value()).into_any() }
+                />
+                <Route
+                    path=path!("/campaigns/:id")
+                    view=move || crate::campaigns::pages::entry().into_any()
+                />
+                <Route
+                    path=path!("/domains")
+                    view=move || { crate::domains::list(api, token.get_value()).into_any() }
+                />
+                <Route
+                    path=path!("/domains/:id")
+                    view=move || {
                         crate::domains::detail(api, token.get_value(), false).into_any()
                     }
-                }
-            />
-            <Route
-                path=path!("/domains/:id/edit")
-                view=move || {
-                    if required {
-                        password_form(api, token.get_value(), true).into_any()
-                    } else {
-                        crate::domains::detail(api, token.get_value(), true).into_any()
-                    }
-                }
-            />
-            <Route path=path!("/groups") view=move || resource_page(Family::Groups, Screen::List) />
-            <Route
-                path=path!("/groups/:id")
-                view=move || resource_page(Family::Groups, Screen::View)
-            />
-            <Route
-                path=path!("/groups/:id/edit")
-                view=move || resource_page(Family::Groups, Screen::Edit)
-            />
-            <Route
-                path=path!("/templates")
-                view=move || resource_page(Family::Templates, Screen::List)
-            />
-            <Route
-                path=path!("/templates/:id")
-                view=move || resource_page(Family::Templates, Screen::View)
-            />
-            <Route
-                path=path!("/templates/:id/edit")
-                view=move || resource_page(Family::Templates, Screen::Edit)
-            />
-            <Route
-                path=path!("/learning-pages")
-                view=move || resource_page(Family::LearningPages, Screen::List)
-            />
-            <Route
-                path=path!("/learning-pages/:id")
-                view=move || resource_page(Family::LearningPages, Screen::View)
-            />
-            <Route
-                path=path!("/learning-pages/:id/edit")
-                view=move || resource_page(Family::LearningPages, Screen::Edit)
-            />
-            <Route path=path!("/pages") view=move || resource_page(Family::Pages, Screen::List) />
-            <Route
-                path=path!("/pages/:id")
-                view=move || resource_page(Family::Pages, Screen::View)
-            />
-            <Route
-                path=path!("/pages/:id/edit")
-                view=move || resource_page(Family::Pages, Screen::Edit)
-            />
-            <Route path=path!("/smtp") view=move || resource_page(Family::Profiles, Screen::List) />
-            <Route
-                path=path!("/smtp/:id")
-                view=move || resource_page(Family::Profiles, Screen::View)
-            />
-            <Route
-                path=path!("/smtp/:id/edit")
-                view=move || resource_page(Family::Profiles, Screen::Edit)
-            />
-            <Route path=path!("/reset_password") view=move || account_page(AccountPage::Overview) />
-        </Routes>
+                />
+                <Route
+                    path=path!("/domains/:id/edit")
+                    view=move || { crate::domains::detail(api, token.get_value(), true).into_any() }
+                />
+                <Route
+                    path=path!("/groups")
+                    view=move || resource_page(Family::Groups, Screen::List)
+                />
+                <Route
+                    path=path!("/groups/:id")
+                    view=move || resource_page(Family::Groups, Screen::View)
+                />
+                <Route
+                    path=path!("/groups/:id/edit")
+                    view=move || resource_page(Family::Groups, Screen::Edit)
+                />
+                <Route
+                    path=path!("/templates")
+                    view=move || resource_page(Family::Templates, Screen::List)
+                />
+                <Route
+                    path=path!("/templates/:id")
+                    view=move || resource_page(Family::Templates, Screen::View)
+                />
+                <Route
+                    path=path!("/templates/:id/edit")
+                    view=move || resource_page(Family::Templates, Screen::Edit)
+                />
+                <Route
+                    path=path!("/learning-pages")
+                    view=move || resource_page(Family::LearningPages, Screen::List)
+                />
+                <Route
+                    path=path!("/learning-pages/:id")
+                    view=move || resource_page(Family::LearningPages, Screen::View)
+                />
+                <Route
+                    path=path!("/learning-pages/:id/edit")
+                    view=move || resource_page(Family::LearningPages, Screen::Edit)
+                />
+                <Route
+                    path=path!("/pages")
+                    view=move || resource_page(Family::Pages, Screen::List)
+                />
+                <Route
+                    path=path!("/pages/:id")
+                    view=move || resource_page(Family::Pages, Screen::View)
+                />
+                <Route
+                    path=path!("/pages/:id/edit")
+                    view=move || resource_page(Family::Pages, Screen::Edit)
+                />
+                <Route
+                    path=path!("/smtp")
+                    view=move || resource_page(Family::Profiles, Screen::List)
+                />
+                <Route
+                    path=path!("/smtp/:id")
+                    view=move || resource_page(Family::Profiles, Screen::View)
+                />
+                <Route
+                    path=path!("/smtp/:id/edit")
+                    view=move || resource_page(Family::Profiles, Screen::Edit)
+                />
+                <Route
+                    path=path!("/reset_password")
+                    view=move || account_page(AccountPage::Overview)
+                />
+            </Routes>
+        }
+        .into_any()
     };
     view! {
         <div

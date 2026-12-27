@@ -760,7 +760,7 @@
     "resource": "Ressource",
     "saving_or_checking": "Wird gespeichert oder geprüft…",
     "resource_could_not_be_loaded": "Ressource konnte nicht geladen werden",
-    "read_only_access": "Nur Lesezugriff",
+    "changes_require_permissions": "Ihr Konto hat nur Lesezugriff. Wenden Sie sich an einen Administrator, wenn Sie Änderungen vornehmen müssen.",
     "not_saved_yet": "Noch nicht gespeichert",
     "no_unsaved_changes": "Keine ungespeicherten Änderungen",
     "saved_the_submitted_version_newer_changes_remain_unsaved": "Die übermittelte Version wurde gespeichert. Neuere Änderungen bleiben ungespeichert.",

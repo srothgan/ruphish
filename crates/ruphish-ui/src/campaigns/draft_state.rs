@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 struct ReviewInputs {
     visible: bool,
     resources_loading: bool,
-    can_edit: bool,
     retry: u64,
     generation: u64,
     policy_ready: bool,
@@ -27,13 +26,11 @@ impl ReviewFlow {
         draft: &mut Draft,
         visible: bool,
         resources_loading: bool,
-        can_edit: bool,
         retry: u64,
     ) -> Option<((u64, u64), Value)> {
         let inputs = ReviewInputs {
             visible,
             resources_loading,
-            can_edit,
             retry,
             generation: draft.generation,
             policy_ready: draft.policy_ready(),
@@ -46,7 +43,7 @@ impl ReviewFlow {
         if inputs.frozen {
             return None;
         }
-        if !visible || resources_loading || !can_edit || !inputs.policy_ready {
+        if !visible || resources_loading || !inputs.policy_ready {
             draft.clear_review();
             return None;
         }
@@ -255,25 +252,25 @@ mod tests {
     fn automatic_review_waits_for_resources_and_defaults_then_revalidates_each_visit() {
         let mut flow = ReviewFlow::default();
         let mut d = campaign_draft();
-        assert!(flow.update(&mut d, false, false, true, 0).is_none());
-        assert!(flow.update(&mut d, true, true, true, 0).is_none());
+        assert!(flow.update(&mut d, false, false, 0).is_none());
+        assert!(flow.update(&mut d, true, true, 0).is_none());
         let page = d.select_page(7).unwrap();
-        assert!(flow.update(&mut d, true, false, true, 0).is_none());
+        assert!(flow.update(&mut d, true, false, 0).is_none());
         assert!(d.launch("premature".into()).is_none());
         d.page_loaded(page, Some((7, "")));
-        let (first, sent) = flow.update(&mut d, true, false, true, 0).unwrap();
+        let (first, sent) = flow.update(&mut d, true, false, 0).unwrap();
         assert_eq!(sent["selection"]["page"]["id"], 7);
-        assert!(flow.update(&mut d, true, false, true, 0).is_none());
+        assert!(flow.update(&mut d, true, false, 0).is_none());
         d.reviewed(first, Ok(review(json!({"total":1}))));
-        assert!(flow.update(&mut d, true, false, true, 0).is_none());
+        assert!(flow.update(&mut d, true, false, 0).is_none());
         assert_eq!(d.review.as_ref().unwrap().total, 1);
-        assert!(flow.update(&mut d, false, false, true, 0).is_none());
+        assert!(flow.update(&mut d, false, false, 0).is_none());
         assert!(d.review.is_none());
-        let (revisited, body) = flow.update(&mut d, true, false, true, 0).unwrap();
+        let (revisited, body) = flow.update(&mut d, true, false, 0).unwrap();
         assert_eq!(body, sent);
         assert_ne!(revisited, first);
         d.edit(|v| v["name"] = json!("Edited training"));
-        let (edited, body) = flow.update(&mut d, true, false, true, 0).unwrap();
+        let (edited, body) = flow.update(&mut d, true, false, 0).unwrap();
         assert_eq!(body["name"], "Edited training");
         assert!(!d.reviewed(revisited, Ok(review(json!({"total":100})))));
         assert!(!d.reviewed(revisited, Err("Old network error".into())));
@@ -283,44 +280,40 @@ mod tests {
     fn automatic_review_failure_waits_for_retry_or_edits_and_refresh_revokes_old_validation() {
         let mut flow = ReviewFlow::default();
         let mut d = campaign_draft();
-        let (invalid, _) = flow.update(&mut d, true, false, true, 0).unwrap();
+        let (invalid, _) = flow.update(&mut d, true, false, 0).unwrap();
         d.reviewed(invalid, Err("Missing recipient group".into()));
-        assert!(flow.update(&mut d, true, false, true, 0).is_none());
+        assert!(flow.update(&mut d, true, false, 0).is_none());
         assert!(d.launch("invalid".into()).is_none());
-        let (retry, _) = flow.update(&mut d, true, false, true, 1).unwrap();
+        let (retry, _) = flow.update(&mut d, true, false, 1).unwrap();
         assert!(d.review_error.is_none());
         d.reviewed(retry, Err("Network request failed".into()));
-        assert!(flow.update(&mut d, true, false, true, 1).is_none());
+        assert!(flow.update(&mut d, true, false, 1).is_none());
         d.edit(|v| v["selection"]["groups"] = json!([{"id":3}]));
-        let (corrected, body) = flow.update(&mut d, true, false, true, 1).unwrap();
+        let (corrected, body) = flow.update(&mut d, true, false, 1).unwrap();
         assert_eq!(body["selection"]["groups"], json!([{"id":3}]));
         d.reviewed(corrected, Ok(review(json!({"total":2}))));
-        assert!(flow.update(&mut d, true, false, true, 1).is_none());
-        assert!(flow.update(&mut d, true, true, true, 1).is_none());
+        assert!(flow.update(&mut d, true, false, 1).is_none());
+        assert!(flow.update(&mut d, true, true, 1).is_none());
         assert!(d.review.is_none());
         assert!(d.launch("refreshing".into()).is_none());
-        let (refreshed, _) = flow.update(&mut d, true, false, true, 1).unwrap();
+        let (refreshed, _) = flow.update(&mut d, true, false, 1).unwrap();
         assert!(!d.reviewed(corrected, Err("Late failure".into())));
         d.reviewed(refreshed, Ok(review(json!({"total":3}))));
-        assert!(flow.update(&mut d, true, false, false, 1).is_none());
-        assert!(
-            d.review.is_none(),
-            "Permission loss cannot leave a launchable review"
-        );
+        assert_eq!(d.review.as_ref().unwrap().total, 3);
     }
     #[test]
     fn automatic_review_never_replaces_an_uncertain_launch_but_revalidates_a_definite_rejection() {
         let mut flow = ReviewFlow::default();
         let mut d = campaign_draft();
-        let (request, _) = flow.update(&mut d, true, false, true, 0).unwrap();
+        let (request, _) = flow.update(&mut d, true, false, 0).unwrap();
         d.reviewed(request, Ok(review(json!({"selection":{"template":{"id":7,"revision":"v1"}},"policy":{"track_opens":true,"redirect_url":""}}))));
         let original = d.launch("original".into()).unwrap();
-        assert!(flow.update(&mut d, true, false, true, 0).is_none());
-        assert!(flow.update(&mut d, true, true, true, 1).is_none());
-        assert!(flow.update(&mut d, true, false, true, 1).is_none());
+        assert!(flow.update(&mut d, true, false, 0).is_none());
+        assert!(flow.update(&mut d, true, true, 1).is_none());
+        assert!(flow.update(&mut d, true, false, 1).is_none());
         assert_eq!(d.launch("different".into()).unwrap(), original);
         d.rejected();
-        let (fresh, _) = flow.update(&mut d, true, false, true, 2).unwrap();
+        let (fresh, _) = flow.update(&mut d, true, false, 2).unwrap();
         assert!(d.launch("not-ready".into()).is_none());
         assert!(!d.reviewed(request, Ok(review(json!({"total":999})))));
         d.reviewed(fresh, Ok(review(json!({"selection":{"template":{"id":7,"revision":"v2"}},"policy":{"track_opens":true,"redirect_url":""}}))));

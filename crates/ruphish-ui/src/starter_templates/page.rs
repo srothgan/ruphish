@@ -319,6 +319,7 @@ pub(crate) fn page(api: Api, token: String) -> impl IntoView {
                                                         leptos_i18n::t_string!(i18n, ui.starter_empty).to_string()
                                                     }
                                                 })
+                                                can_create=true
                                             />
                                         </TableEmpty>
 

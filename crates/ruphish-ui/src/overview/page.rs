@@ -95,12 +95,19 @@ fn snapshot_sections(
                         {no_campaigns
                             .then(|| {
                                 view! {
-                                    <EmptyState title=trs!(ui.no_campaigns_yet)>
-                                        <p>
-                                            {tr!(
-                                                ui.prepare_your_resources_then_create_a_campaign_to_begin
-                                            )}
-                                        </p>
+                                    <EmptyState title=trs!(
+                                        ui.no_campaigns_yet
+                                    )>
+                                        {can_edit
+                                            .then(|| {
+                                                view! {
+                                                    <p>
+                                                        {tr!(
+                                                            ui.prepare_your_resources_then_create_a_campaign_to_begin
+                                                        )}
+                                                    </p>
+                                                }
+                                            })}
                                     </EmptyState>
                                 }
                             })}

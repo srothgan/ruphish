@@ -15,7 +15,6 @@ extern "C" {
         on_change: &js_sys::Function,
         variables: &str,
         on_visual_state: &js_sys::Function,
-        readonly: bool,
         locale: &str,
         allow_forms: bool,
     ) -> Result<JsValue, JsValue>;
@@ -111,7 +110,6 @@ pub(crate) fn ContentEditor(
     epoch: RwSignal<u64>,
     message: Message,
     visual_pending: RwSignal<bool>,
-    readonly: bool,
     kind: ContentKind,
     #[prop(optional)] actions: Option<Children>,
     #[prop(optional)] feedback: Option<Children>,
@@ -155,7 +153,6 @@ pub(crate) fn ContentEditor(
             callback.as_ref().unchecked_ref(),
             &variables,
             visual_callback.as_ref().unchecked_ref(),
-            readonly,
             leptos_i18n::Locale::as_str(i18n.get_locale_untracked()),
             matches!(kind, ContentKind::Landing),
         ) {

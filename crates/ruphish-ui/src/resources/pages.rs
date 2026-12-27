@@ -61,59 +61,69 @@ pub(crate) fn detail(api: Api, token: String, family: Family, editing: bool) -> 
             }
             key=|key| key.clone()
             children=move |(id, duplicate, draft_id)| {
-                if id == "new" && let Some(draft_id) = draft_id {
-                    if let Some(imported) = drafts
-                        .and_then(|store| store.get(family.route(), &draft_id))
-                    {
-                        on_cleanup(move || {
-                            if let Some(store) = drafts {
-                                store.remove(&draft_id);
+                let creating = id == "new";
+                let record = (!creating).then(|| format!("/{}/{id}", family.route()));
+                let page = || {
+                    if creating && let Some(draft_id) = draft_id {
+                        if let Some(imported) = drafts
+                            .and_then(|store| store.get(family.route(), &draft_id))
+                        {
+                            on_cleanup(move || {
+                                if let Some(store) = drafts {
+                                    store.remove(&draft_id);
+                                }
+                            });
+                            edit(api, token.clone(), family, id, None, replace_url, Some(imported))
+                                .into_any()
+                        } else {
+                            view! {
+                                <ManagementPage>
+                                    <h1>{tr!(ui.this_draft_is_no_longer_available)}</h1>
+                                    <p class="form-message error" role="alert">
+                                        {crate::localization::import_error(
+                                            i18n,
+                                            &ImportError::DraftUnavailable,
+                                        )}
+                                    </p>
+                                    <p>
+                                        {tr!(
+                                            ui.imported_drafts_stay_in_this_tab_until_saved_or_discarded_refreshing_closing_the
+                                        )}
+                                    </p>
+                                    <ActionLink
+                                        style=ButtonStyle::Primary
+                                        href=format!("/{}?import=1", family.route())
+                                    >
+                                        {tr!(ui.import_again)}
+                                    </ActionLink>
+                                </ManagementPage>
                             }
-                        });
-                        edit(api, token.clone(), family, id, None, replace_url, Some(imported))
-                            .into_any()
-                    } else {
+                                .into_any()
+                        }
+                    } else if (!creating && id.parse::<i64>().ok().is_none_or(|id| id <= 0))
+                        || (creating
+                            && duplicate
+                                .as_ref()
+                                .is_some_and(|id| id.parse::<i64>().ok().is_none_or(|id| id <= 0)))
+                    {
                         view! {
-                            <ManagementPage>
-                                <h1>{tr!(ui.this_draft_is_no_longer_available)}</h1>
-                                <p class="form-message error" role="alert">
-                                    {crate::localization::import_error(
-                                        i18n,
-                                        &ImportError::DraftUnavailable,
-                                    )}
-                                </p>
-                                <p>
-                                    {tr!(
-                                        ui.imported_drafts_stay_in_this_tab_until_saved_or_discarded_refreshing_closing_the
-                                    )}
-                                </p>
-                                <ActionLink
-                                    style=ButtonStyle::Primary
-                                    href=format!("/{}?import=1", family.route())
-                                >
-                                    {tr!(ui.import_again)}
-                                </ActionLink>
-                            </ManagementPage>
+                            <NotFoundPage
+                                back_href=format!("/{}", family.route())
+                                back_label=Signal::derive(move || family.back_label().to_owned())
+                            />
                         }
                             .into_any()
+                    } else if editing || creating {
+                        edit(api, token.clone(), family, id, duplicate, replace_url, None)
+                            .into_any()
+                    } else {
+                        resource_view::show(api, token.clone(), family, id).into_any()
                     }
-                } else if (id != "new" && id.parse::<i64>().ok().is_none_or(|id| id <= 0))
-                    || (id == "new"
-                        && duplicate
-                            .as_ref()
-                            .is_some_and(|id| id.parse::<i64>().ok().is_none_or(|id| id <= 0)))
-                {
-                    view! {
-                        <NotFoundPage
-                            back_href=format!("/{}", family.route())
-                            back_label=Signal::derive(move || family.back_label().to_owned())
-                        />
-                    }
-                        .into_any()
-                } else if editing || id == "new" {
-                    edit(api, token.clone(), family, id, duplicate, replace_url, None).into_any()
+                };
+                if editing || creating {
+                    crate::account::access::editor(record, page)
                 } else {
-                    resource_view::show(api, token.clone(), family, id).into_any()
+                    page()
                 }
             }
         />
@@ -397,6 +407,7 @@ pub(crate) fn list(api: Api, token: String, family: Family) -> impl IntoView {
                             search=search
                             title=Signal::derive(move || family.empty_title().to_owned())
                             guidance=Signal::derive(move || family.empty_guidance().to_owned())
+                            can_create=can_edit
                         />
                     </TableEmpty>
 
@@ -496,7 +507,6 @@ struct Editor {
             Vec<ruphish_contracts::resources::details::PageWarning>,
         )>,
     >,
-    readonly: bool,
     replace_url: Callback<String>,
     import_review: Option<RwSignal<ImportReview>>,
 }
@@ -619,7 +629,6 @@ fn edit(
         check_message: Message::new(String::new()),
         html_revision: StoredValue::new(0),
         diagnostics: RwSignal::new(None),
-        readonly: !can_modify(),
         replace_url,
     };
     let test_open = RwSignal::new(false);
@@ -708,7 +717,7 @@ fn edit(
         view! {
             <SaveButton
                 disabled=Signal::derive(move || {
-                    loading.get() || load_failed.get() || editor.readonly || editor.busy.get()
+                    loading.get() || load_failed.get() || editor.busy.get()
                         || editor.visual_pending.get()
                         || editor.import_review.is_some_and(|r| !r.with(ImportReview::ready))
                 })
@@ -750,8 +759,6 @@ fn edit(
                         leptos_i18n::t_string!(i18n, ui.loading_resource)
                     } else if load_failed.get() {
                         leptos_i18n::t_string!(i18n, ui.resource_could_not_be_loaded)
-                    } else if editor.readonly {
-                        leptos_i18n::t_string!(i18n, ui.read_only_access)
                     } else if editor.visual_pending.get() {
                         leptos_i18n::t_string!(i18n, ui.visual_editor_not_ready)
                     } else if editor.dirty() {
@@ -769,8 +776,8 @@ fn edit(
                         view! {
                             <ActionButton
                                 disabled=Signal::derive(move || {
-                                    loading.get() || load_failed.get() || editor.readonly
-                                        || editor.busy.get() || editor.visual_pending.get()
+                                    loading.get() || load_failed.get() || editor.busy.get()
+                                        || editor.visual_pending.get()
                                 })
                                 on_click=move |_| test_open.set(true)
                             >
@@ -826,7 +833,7 @@ fn edit(
                 <ValidationSummary form=validation />
 
                 <FormFields disabled=Signal::derive(move || {
-                    load_failed.get() || editor.readonly || loading.get() || editor.busy.get()
+                    load_failed.get() || loading.get() || editor.busy.get()
                 })>{editor.field("name", trs!(ui.name), "text")}{content}</FormFields>
                 <FormFooter spread=true>
                     <ActionButton
@@ -894,8 +901,7 @@ async fn save_draft(api: Api, token: String, family: Family, editor: Editor) -> 
     let i18n = crate::localization::use_i18n();
     let queries = expect_context::<crate::resources::queries::ResourceQueries>();
 
-    if editor.readonly
-        || editor.busy.get_untracked()
+    if editor.busy.get_untracked()
         || editor.visual_pending.get_untracked()
         || editor
             .import_review
@@ -1256,7 +1262,6 @@ fn content_workspace(
                     epoch=editor.epoch
                     message=editor.message
                     visual_pending=editor.visual_pending
-                    readonly=editor.readonly
                     kind=match family {
                         Family::LearningPages => {
                             crate::resources::content_editor::ContentKind::Learning

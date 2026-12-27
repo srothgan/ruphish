@@ -10,7 +10,7 @@ The administration interface uses Leptos, browser-safe HTTP contracts, and share
 ## Extend an existing feature
 
 1. Find the feature under `crates/ruphish-ui/src/` and trace its route, contract mapping, query, and form state. Resource editing uses `resources/pages.rs`, `resources/draft.rs`, `resources/queries.rs`, and `resources/inventory.rs`. Recipient-group drafts and rows live under `resources/recipients/`; campaign recipient analysis and history stay with campaign results and delivery.
-2. Reuse the shared layout and controls under `shared/components/`. Keep permissions, API calls, and feature-specific fields with the feature. Check the signed-in account's permissions through `account::access`.
+2. Reuse the shared layout and controls under `shared/components/`. Keep permissions, API calls, and feature-specific fields with the feature. Check the signed-in account's permissions through `account::access`, and open every form that changes shared work through `account::access::editor`, so the form itself needs no read-only state.
 3. Add or change text in both locale catalogs. Use the shared [localization](localization.md) and date/time helpers.
 4. Update validation and request projection at their existing owners. A response field must not become writable just because it appears in editable JSON.
 5. Select validation for the changed guarantee using the [validation guide](../testing/validation-commands.md#frontend-and-browser-code). Add a focused state/request regression when it verifies meaningful behavior. Build the normal distribution when needed for use or manual review; the user owns visual/interaction review during agent-assisted work.

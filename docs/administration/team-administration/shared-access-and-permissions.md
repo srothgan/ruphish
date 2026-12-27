@@ -19,6 +19,8 @@ Choose a role based on what the person needs to do across the whole workspace.
 
 Choose **Viewer** for someone who needs to review or export results without changing shared work. Viewers cannot run campaigns, import data, generate previews, send test emails, or test connections. They can change their own password and display preferences, and replace their own API key.
 
+The interface hides actions that a Viewer cannot use. A link to an edit page opens the saved details instead, and a page for creating something explains that the account has read-only access.
+
 New installations and upgrades include Viewer. See [Manage accounts](manage-accounts.md) for account setup and the [accounts API](../../api/accounts-and-keys.md) for automation.
 
 On migrated or customized installations, existing role permissions can differ from these defaults. Ruphish checks the stored permissions. `view_objects` allows reading shared data, `modify_objects` allows changing it, and `modify_system` allows system administration.

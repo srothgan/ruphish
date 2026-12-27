@@ -149,24 +149,6 @@ test('HTML and visual modes share edits, retain line numbers and reject stale se
     editor.destroy();
     assert.equal(toolbar.childElementCount, 0, 'destroy releases the supplied toolbar controls');
     assert.equal(action.isConnected, true, 'feature-owned actions survive editor cleanup');
-    editor = mountEditor(
-      content,
-      toolbar,
-      source,
-      (value) => changes.push(value),
-      '["FirstName","URL"]',
-      () => {},
-      true,
-    );
-    const readOnlyView = EditorView.findFromDOM(host.querySelector('.source').firstElementChild);
-    assert.equal(readOnlyView.contentDOM.getAttribute('contenteditable'), 'false');
-    editor.insert('FirstName');
-    editor.openVisual();
-    assert.equal(host.querySelector('iframe'), null);
-    assert.equal(readOnlyView.state.sliceDoc(), source);
-    editor.replace('<p>New server content</p>');
-    assert.equal(readOnlyView.contentDOM.getAttribute('contenteditable'), 'false');
-    editor.destroy();
     const explanation = '<p>Literal {{.FirstName}} explanation</p>';
     editor = mountEditor(
       content,
@@ -175,7 +157,6 @@ test('HTML and visual modes share edits, retain line numbers and reject stale se
       (value) => changes.push(value),
       '[]',
       () => {},
-      false,
       'en',
       false,
     );

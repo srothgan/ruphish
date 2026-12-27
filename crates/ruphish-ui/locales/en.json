@@ -760,7 +760,7 @@
     "resource": "Resource",
     "saving_or_checking": "Saving or checking…",
     "resource_could_not_be_loaded": "Resource could not be loaded",
-    "read_only_access": "Read-only access",
+    "changes_require_permissions": "Your account has read-only access. Ask an administrator if you need to make changes.",
     "not_saved_yet": "Not saved yet",
     "no_unsaved_changes": "No unsaved changes",
     "saved_the_submitted_version_newer_changes_remain_unsaved": "Saved the submitted version. Newer changes remain unsaved.",
