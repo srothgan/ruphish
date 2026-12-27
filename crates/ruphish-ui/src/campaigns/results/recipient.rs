@@ -1,9 +1,6 @@
 //! Independent recipient results page: identity and individual observations.
 use crate::api::client::Api;
-use crate::campaigns::delivery::history::History;
-use crate::campaigns::events::{dialog, read as event_read};
 use crate::campaigns::queries::CampaignQueries;
-use crate::campaigns::results::model::{Results, person_filter};
 use crate::shared::components::*;
 use crate::shared::datetime::display::instant;
 use crate::shared::feedback::Message;
@@ -11,8 +8,9 @@ use crate::tr;
 use crate::trs;
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
+use ruphish_contracts::campaign::reads::Results;
 use ruphish_contracts::reporting::Filter;
-use ruphish_domain::reporting::Mode;
+use ruphish_domain::reporting::{Mode, ParticipantReference};
 
 pub(crate) fn page(api: Api) -> impl IntoView {
     let params = use_params_map();
@@ -22,7 +20,7 @@ pub(crate) fn page(api: Api) -> impl IntoView {
             key=|key| key.clone()
             children=move |(campaign, recipient)| {
                 let campaign = campaign.and_then(|v| v.parse::<i64>().ok()).filter(|v| *v > 0);
-                let recipient = recipient.filter(|v| person_filter(v).is_some());
+                let recipient = recipient.filter(|v| ParticipantReference::parse(v).is_some());
                 match (campaign, recipient) {
                     (Some(campaign), Some(recipient)) => detail(api, campaign, recipient).into_any(),
                     _ => {
@@ -60,8 +58,13 @@ fn detail(api: Api, campaign: i64, recipient: String) -> impl IntoView {
     );
     let context = queries.context.observe(move || campaign.to_string());
     let data = read.data;
-    let person =
-        Signal::derive(move || data.with(|v| v.as_ref().and_then(|v| v.people.first()).cloned()));
+    let person = Signal::derive(move || {
+        data.with(|v| {
+            v.as_ref()
+                .and_then(|v| v.participants.first())
+                .map(|row| row.participant.clone())
+        })
+    });
     let loaded = Signal::derive(move || data.with(Option::is_some));
     let message = Message::new(String::new());
     let expanding = RwSignal::new(false);
@@ -95,42 +98,9 @@ fn detail(api: Api, campaign: i64, recipient: String) -> impl IntoView {
     });
     let campaign_key = StoredValue::new(campaign.to_string());
     let export_filter = Signal::derive(move || Filter {
+        participant: Some(recipient.get_value()),
         event_order: ruphish_domain::reporting::SortDirection::Asc,
-        ..recipient
-            .with_value(|v| person_filter(v))
-            .unwrap_or_default()
-    });
-    // An identified campaign corrects events beside its delivery history. A pseudonymous one
-    // cannot name the participant there, so this page is where its events are corrected.
-    let correctable = Memo::new(move |_| {
-        crate::campaigns::pages::editable()
-            && data.with(|v| v.as_ref().is_some_and(|v| v.mode == Mode::Pseudonymous))
-    });
-    let correcting = RwSignal::new(false);
-    let history = RwSignal::new(History::default());
-    let load = Callback::new(move |older: bool| {
-        let mut request = None;
-        history.update(|h| request = h.begin(older));
-        let Some((request, page)) = request else {
-            return;
-        };
-        let pages = history.with_untracked(|h| event_read::Pages::new(h, page.event, older));
-        tasks.spawn(async move {
-            let result = event_read::events(
-                api,
-                &campaign_key.get_value(),
-                &recipient.get_value(),
-                pages,
-            )
-            .await;
-            history.update(|h| h.finish(request, result));
-        });
-    });
-    Effect::new(move |_| {
-        data.track();
-        if correcting.get() && history.with_untracked(|h| h.error.is_none()) {
-            load.run(false);
-        }
+        ..Default::default()
     });
     let content = view! {
         <ManagementPage>
@@ -180,12 +150,16 @@ fn detail(api: Api, campaign: i64, recipient: String) -> impl IntoView {
                         </span>
                         <span>
                             {move || {
-                                person
-                                    .get()
-                                    .map(|r| crate::localization::delivery_label(
-                                        i18n,
-                                        r.delivery.as_str(),
-                                    ))
+                                data.with(|v| {
+                                    v.as_ref()
+                                        .and_then(|v| v.participants.first())
+                                        .map(|row| {
+                                            crate::localization::delivery_label(
+                                                i18n,
+                                                row.delivery.as_str(),
+                                            )
+                                        })
+                                })
                             }}
                         </span>
                     </div>
@@ -310,21 +284,11 @@ fn detail(api: Api, campaign: i64, recipient: String) -> impl IntoView {
                                     )
                                 }}
                             </span>
-                            <Show when=move || correctable.get()>
-                                <ActionButton on_click=move |_| {
-                                    history
-                                        .update(|h| {
-                                            if !h.open {
-                                                h.toggle();
-                                            }
-                                            h.error = None;
-                                        });
-                                    correcting.set(true);
-                                }>{tr!(ui.edit_timeline)}</ActionButton>
-                            </Show>
                         </div>
                         <Show when=move || {
-                            data.with(|v| v.as_ref().is_some_and(|v| v.mode == Mode::Identified))
+                            data.with(|v| {
+                                v.as_ref().is_some_and(|v| v.reporting_mode == Mode::Identified)
+                            })
                         }>
                             <p>{tr!(ui.client_observation_help)}</p>
                         </Show>
@@ -348,23 +312,6 @@ fn detail(api: Api, campaign: i64, recipient: String) -> impl IntoView {
                             </FormFooter>
                         </Show>
                     </Card>
-                    <Show when=move || {
-                        correcting.get()
-                    }>
-                        {dialog::dialog(
-                            api,
-                            dialog::Subject {
-                                campaign: campaign_key,
-                                participant: recipient.get_value(),
-                                label: Signal::derive(move || {
-                                    person.get().map(|p| p.label).unwrap_or_default()
-                                }),
-                                history,
-                                load,
-                            },
-                            correcting,
-                        )}
-                    </Show>
                 </Show>
             </QueryBoundary>
         </ManagementPage>

@@ -4,7 +4,7 @@ import { dataset, DAY, iso, policy, features } from '../../../../demo/dataset/da
 import { exportResponse } from './export.mjs';
 import { namedCounts, eventKinds, recordedKind, eventLabel } from './reporting.mjs';
 import { groupResponse, reviewCsv } from './csv.mjs';
-import { recipientOrder, eventOrder, keyset } from './sorting.mjs';
+import { compare, recipientOrder, eventOrder, keyset } from './sorting.mjs';
 
 const kinds = ['Email Sent', 'Email Opened', 'Clicked Link', 'Submitted Data', 'Email Reported'];
 const families = [
@@ -38,6 +38,18 @@ const sum = (rows) => rows.reduce((a, b) => a.map((v, i) => v + b[i]), [0, 0, 0,
 const byTime = (a, b) => a.time.localeCompare(b.time) || a.id - b.id;
 
 const pseudonymous = (campaign) => campaign.header.reporting_mode === 'pseudonymous';
+
+/** Who a campaign shows for one recipient, the same in every response and download. */
+const shown = (campaign, r) => ({
+  reference: r.participant.reference,
+  label: pseudonymous(campaign)
+    ? `participant-${r.participant.number}@pseudonymous.invalid`
+    : r.email,
+  name: pseudonymous(campaign) ? '' : `${r.first_name ?? ''} ${r.last_name ?? ''}`.trim(),
+});
+const byReference = (campaign, reference) =>
+  campaign.results.find((r) => r.participant.reference === reference);
+const validReference = (value) => /^[0-9a-f]{32}$/.test(value);
 
 const eventFact = (e) => ({
   time: e.time,
@@ -121,29 +133,18 @@ export function overview(data) {
   };
 }
 
-/** The people a results request selects, by the identity its campaign reports. */
-function selectedPeople(campaign, query) {
-  const hidden = pseudonymous(campaign);
-  const [one, many] = hidden ? ['participant', 'participants'] : ['recipient', 'recipients'];
-  const [otherOne, otherMany] = hidden
-    ? ['recipient', 'recipients']
-    : ['participant', 'participants'];
-  if (query.get(otherOne) || query.get(otherMany)) {
-    throw new Error('Selector of the other reporting mode');
+/** The participant references a results or export request selects; none means everyone. */
+function selectedReferences(query) {
+  if (query.has('recipient') || query.has('recipients')) {
+    throw new Error('Unknown selector');
   }
-  const identity = (r) => (hidden ? r.participant.reference : String(r.id));
-  const selected = new Set((query.get(many) ?? '').split(',').filter(Boolean));
-  const search = (query.get('search') ?? '').toLocaleLowerCase();
-  const searched = (r) =>
-    hidden
-      ? `${r.participant.label} ${r.participant.reference}`
-      : `${r.email} ${r.first_name} ${r.last_name}`;
-  return campaign.results.filter(
-    (r) =>
-      (!query.has(one) || identity(r) === query.get(one)) &&
-      (!selected.size || selected.has(identity(r))) &&
-      (!search || searched(r).toLocaleLowerCase().includes(search)),
+  const references = ['participant', 'participants'].flatMap((key) =>
+    query.get(key) ? query.get(key).split(',') : [],
   );
+  if (references.length > 200 || !references.every(validReference)) {
+    throw new Error('Invalid participant reference');
+  }
+  return references;
 }
 
 export function analysis(campaign, query, now, paginate = true) {
@@ -160,8 +161,18 @@ export function analysis(campaign, query, now, paginate = true) {
   const from = Number(query.get('from') ?? 0);
   const until = Number(query.get('until') ?? now);
   const hidden = pseudonymous(campaign);
-  const results = selectedPeople(campaign, query);
-  const participants = new Map(results.map((r) => [r.id, r.participant]));
+  const views = new Map(campaign.results.map((r) => [r.id, shown(campaign, r)]));
+  const selected = new Set(selectedReferences(query));
+  const search = (query.get('search') ?? '').toLocaleLowerCase();
+  const results = campaign.results.filter((r) => {
+    const { reference, label, name } = views.get(r.id);
+    return (
+      (!selected.size || selected.has(reference)) &&
+      (!search ||
+        reference === search ||
+        [label, name].some((text) => text.toLocaleLowerCase().includes(search)))
+    );
+  });
   const eligibleEvents = results
     .flatMap((r) => r.events)
     .filter((e) => {
@@ -186,15 +197,15 @@ export function analysis(campaign, query, now, paginate = true) {
   }
   const unorderedRows = results
     .filter((r) => (!query.get('event') && !query.get('source')) || eventMap.has(r.id))
-    .sort((a, b) => (a.email < b.email ? -1 : a.email > b.email ? 1 : a.id - b.id))
-    .map((r) => ({
-      id: r.id,
-      email: r.email,
-      name: `${r.first_name ?? ''} ${r.last_name ?? ''}`.trim(),
-      first_name: r.first_name,
-      last_name: r.last_name,
-      position: r.position,
-      participant: r.participant,
+    .sort((a, b) =>
+      hidden
+        ? a.participant.number - b.participant.number
+        : compare(a.email, b.email) || a.id - b.id,
+    )
+    .map((r, rank) => ({
+      rank,
+      participant: views.get(r.id),
+      position: hidden ? '' : (r.position ?? ''),
       // Derived as in production: the delivery's due time, and the recipient's latest event
       // whatever the selected window, or the campaign's creation without one.
       send_date: r.due,
@@ -204,7 +215,7 @@ export function analysis(campaign, query, now, paginate = true) {
       delivery: r.state,
       counts: counts(eventMap.get(r.id) ?? []),
     }));
-  const rows = recipientOrder(unorderedRows, query, campaign.header.reporting_mode);
+  const rows = recipientOrder(unorderedRows, query);
   const sortedEvents = eventOrder(events, query);
   const unique = sum(rows.map((r) => r.counts.map((n) => Number(n > 0))));
   const progression = sum(
@@ -287,21 +298,19 @@ export function analysis(campaign, query, now, paginate = true) {
     totals: namedCounts(counts(events)),
     recipient_total: rows.length,
     event_total: events.length,
-    [hidden ? 'participants' : 'recipients']: (paginate
-      ? rows.slice(offset, offset + limit)
-      : rows
-    ).map(({ participant, delivery, counts, send_date, modified_date, ...identity }) => ({
-      ...(hidden ? { participant } : identity),
-      delivery,
-      counts: namedCounts(counts),
-      send_date,
-      modified_date,
-    })),
+    participants: (paginate ? rows.slice(offset, offset + limit) : rows).map(
+      ({ participant, position, delivery, counts, send_date, modified_date }) => ({
+        participant,
+        delivery,
+        counts: namedCounts(counts),
+        // Only downloads carry the remaining columns.
+        ...(paginate ? {} : { position, send_date, modified_date }),
+      }),
+    ),
     events: (paginate ? sortedEvents.slice(offset, offset + limit) : sortedEvents).map((e) => ({
       id: e.id,
-      ...(hidden
-        ? { participant: participants.get(e.recipient_id) ?? null }
-        : { recipient_id: e.recipient_id, email: e.email, client: e.client ?? null }),
+      participant: views.get(e.recipient_id) ?? null,
+      client: hidden ? null : (e.client ?? null),
       time: e.time,
       source: e.source,
       password_present: e.password_present ?? null,
@@ -361,10 +370,11 @@ function summaries(data, family) {
   return { total: rows.length, [family === 'groups' ? 'groups' : 'items']: rows };
 }
 
-/** The pseudonym's reference, or a stable synthetic one for an identified recipient. */
-function participantReference(recipient) {
-  return recipient.participant?.reference ?? recipient.id.toString(16).padStart(32, '0');
-}
+/** A message identifier would lead to the address in mail server logs. */
+const attempts = (campaign, r) =>
+  pseudonymous(campaign)
+    ? r.attempts.map((attempt) => ({ ...attempt, message_id: null }))
+    : r.attempts;
 
 function delivery(campaign, query, owner) {
   const after = Number(query.get('after') ?? 0);
@@ -377,7 +387,21 @@ function delivery(campaign, query, owner) {
     throw new Error('Invalid page');
   }
   const limit = Math.max(1, Math.min(200, requestedLimit));
-  const matches = campaign.results.filter((r) => r.id > after);
+  const hidden = pseudonymous(campaign);
+  const reference = query.get('participant');
+  if (
+    reference !== null &&
+    (!validReference(reference) ||
+      ['after', 'limit', 'sort', 'order', 'cursor'].some((key) => query.has(key)))
+  ) {
+    throw new Error('Invalid participant selection');
+  }
+  // Rows are addressed by their stored participant position, never by their audience row.
+  const rows = campaign.results
+    .map((r) => ({ ...r, id: r.participant.number }))
+    .filter((r) => reference === null || r.participant.reference === reference)
+    .sort((a, b) => a.id - b.id);
+  const matches = rows.filter((r) => r.id > after);
   let page = matches.slice(0, limit);
   let nextCursor = null;
   if (query.has('sort')) {
@@ -385,14 +409,21 @@ function delivery(campaign, query, owner) {
       throw new Error('Mixed cursors');
     }
     const selected = keyset(
-      campaign.results.map((row) => ({ ...row, attempt_count: row.attempts.length })),
+      rows.map((row) => ({
+        id: row.id,
+        participant: hidden ? row.id : row.email,
+        state: row.state,
+        due: row.due,
+        attempt_count: row.attempts.length,
+        row,
+      })),
       query,
-      ['email', 'state', 'due', 'attempt_count', 'priority'],
+      ['participant', 'state', 'due', 'attempt_count', 'priority'],
       `delivery:${owner}:${campaign.header.id}`,
       limit,
       'cursor',
     );
-    page = selected.items;
+    page = selected.items.map(({ row }) => row);
     nextCursor = selected.cursor;
   } else if (query.has('order') || query.get('cursor')) {
     throw new Error('Missing sort');
@@ -405,17 +436,14 @@ function delivery(campaign, query, owner) {
     campaign: campaign.header,
     counts,
     items: page.map((r) => ({
-      id: r.id,
-      participant: pseudonymous(campaign) ? null : participantReference(r),
-      rid: r.rid,
-      email: r.email,
+      participant: shown(campaign, r),
       attempt_count: r.attempts.length,
       state: r.state,
       due: r.due,
       retries: 0,
       generation: 1,
       code: r.state === 'failed' ? 'smtp_permanent_rejection' : '',
-      attempts: r.attempts,
+      attempts: attempts(campaign, r),
     })),
     next_after: query.has('sort')
       ? nextCursor
@@ -1094,6 +1122,9 @@ export function createDemoApi({
       if (method === 'GET' && operation === 'delivery') {
         try {
           const value = delivery(c, url.searchParams, current.id);
+          if (url.searchParams.has('participant') && !value.items.length) {
+            return failure(404);
+          }
           return json({ ...value, campaign: attributed(data, value.campaign) });
         } catch {
           return failure(400);
@@ -1101,7 +1132,10 @@ export function createDemoApi({
       }
       if (method === 'GET' && operation === 'results') {
         try {
-          return json(analysis(c, url.searchParams, now));
+          const references = selectedReferences(url.searchParams);
+          return references.every((reference) => byReference(c, reference))
+            ? json(analysis(c, url.searchParams, now))
+            : failure(404);
         } catch {
           return failure(400, 'ANALYSIS_FILTER_INVALID');
         }
@@ -1122,7 +1156,7 @@ export function createDemoApi({
       }
       const eventRoute = operation.match(/^participants\/([^/]+)\/events$/);
       if (eventRoute) {
-        const r = c.results.find((r) => participantReference(r) === eventRoute[1]);
+        const r = byReference(c, eventRoute[1]);
         if (!r || !['GET', 'POST'].includes(method)) {
           return failure(404);
         }
@@ -1240,37 +1274,27 @@ export function createDemoApi({
         }
         return result(e);
       }
-      const history = operation.match(/^delivery\/(\d+)\/attempts$/);
+      const history = operation.match(/^delivery\/([^/]+)\/attempts$/);
       if (method === 'GET' && history) {
-        const r = c.results.find((r) => r.id === Number(history[1]));
+        const r = byReference(c, history[1]);
         if (!r) {
           return failure(404);
         }
         return json({
-          result_id: r.id,
-          email: r.email,
-          attempts: r.attempts,
+          participant: history[1],
+          attempts: attempts(c, r),
           next_attempt: null,
         });
       }
+      const resolved = operation.match(/^delivery\/([^/]+)$/);
       if (
         (method === 'DELETE' && !operation) ||
-        (method === 'POST' && (operation === 'complete' || /^delivery\/\d+$/.test(operation)))
+        (method === 'POST' &&
+          (operation === 'complete' || (resolved && byReference(c, resolved[1]))))
       ) {
         return success();
       }
       if (method === 'GET' && operation === 'export') {
-        const [one, many] = pseudonymous(c)
-          ? ['participant', 'participants']
-          : ['recipient', 'recipients'];
-        const selected = url.searchParams.get(many) ? url.searchParams.get(many).split(',') : [];
-        const ids = [
-          ...selected,
-          ...(url.searchParams.has(one) ? [url.searchParams.get(one)] : []),
-        ];
-        const known = new Set(
-          c.results.map((r) => (pseudonymous(c) ? r.participant.reference : String(r.id))),
-        );
         const invalidNumber = ['from', 'until', 'offset', 'limit'].some(
           (key) =>
             url.searchParams.has(key) &&
@@ -1289,13 +1313,14 @@ export function createDemoApi({
           limit < 1 ||
           limit > 200 ||
           offset < 0 ||
-          offset > 1000000 ||
-          selected.length > 200 ||
-          ids.some((id) => !known.has(id))
+          offset > 1000000
         ) {
           return failure(400, 'ANALYSIS_FILTER_INVALID');
         }
         try {
+          if (!selectedReferences(url.searchParams).every((ref) => byReference(c, ref))) {
+            return failure(404);
+          }
           return exportResponse(analysis(c, url.searchParams, now, false), url.searchParams);
         } catch {
           return failure(400, 'ANALYSIS_FILTER_INVALID');

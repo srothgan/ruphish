@@ -6,6 +6,7 @@
 )]
 #[path = "support/seeded_audience.rs"]
 mod seeded_audience;
+use seeded_audience::{reference, result};
 mod support;
 use ruphish_application::{
     auth::Identity,
@@ -127,7 +128,7 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
         .await
         .unwrap();
     let selected = || Filter {
-        recipients: vec![9001, 9002, 9003],
+        participants: [9001, 9002, 9003].map(reference).to_vec(),
         limit: 1,
         offset: 1,
         ..Default::default()
@@ -137,10 +138,10 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
         .analysis(caller(), campaign, selected())
         .await
         .unwrap();
-    assert_eq!(page.rows.identified().unwrap().0.len(), 1);
-    assert_eq!(page.rows.identified().unwrap().0[0].subject.id, 9002);
+    assert_eq!(page.participants.len(), 1);
+    assert_eq!(result(&page.participants[0].participant), 9002);
     assert_eq!(
-        page.rows.identified().unwrap().0[0].delivery,
+        page.participants[0].delivery,
         ruphish_domain::campaign::DeliveryState::Cancelled,
         "unsent imported work without a queue record is cancelled, not an uncertain outcome"
     );
@@ -159,10 +160,10 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
     let cell = |row: usize, column: &str| {
         &rows[row][headers.iter().position(|name| name == column).unwrap()]
     };
-    assert_eq!(cell(0, "Recipient ID"), "9001");
+    assert_eq!(cell(0, "Participant"), "export-a@example.test");
+    assert_eq!(cell(0, "Participant reference"), reference(9001).as_str());
     assert_eq!(cell(0, "Delivery"), "accepted");
-    assert_eq!(cell(0, "First Name"), "Élise, \"E\"");
-    assert_eq!(cell(0, "Last Name"), "Müller");
+    assert_eq!(cell(0, "Name"), "Élise, \"E\" Müller");
     assert_eq!(cell(0, "Position"), "'=1+1");
     assert_eq!(cell(0, "Send Date (UTC)"), "2026-10-19T12:00:00Z");
     assert_eq!(
@@ -175,7 +176,7 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
         "0",
         "an imported acceptance is not an acceptance event"
     );
-    for column in ["First Name", "Last Name", "Position", "Send Date (UTC)"] {
+    for column in ["Name", "Position", "Send Date (UTC)"] {
         assert_eq!(cell(1, column), "");
     }
     assert_eq!(cell(2, "Delivery"), "failed");
@@ -203,12 +204,11 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
     )
     .unwrap();
     for (address, expected) in [
-        ("J2", "Élise, \"E\""),
-        ("K2", "Müller"),
-        ("L2", "=1+1"),
-        ("M2", "2026-10-19T12:00:00Z"),
-        ("N2", "2026-10-20T04:00:00Z"),
-        ("L4", "Analyst"),
+        ("C2", "Élise, \"E\" Müller"),
+        ("D2", "=1+1"),
+        ("K2", "2026-10-19T12:00:00Z"),
+        ("L2", "2026-10-20T04:00:00Z"),
+        ("D4", "Analyst"),
     ] {
         let cell = sheet
             .split(&format!("r=\"{address}\" "))
@@ -262,7 +262,7 @@ async fn recipient_exports_preserve_audience_fields_and_derive_dates_across_page
         .unwrap();
     assert_eq!(ordinary.recipient_total, 3);
     assert_eq!(
-        ordinary.rows.identified().unwrap().0.len(),
+        ordinary.participants.len(),
         1,
         "ordinary pagination is independent of export admission"
     );
@@ -320,15 +320,12 @@ async fn observations_filters_and_exports_preserve_evidence_without_credentials_
     );
     assert_eq!(result.progression, [0, 1, 1, 1, 1]);
     assert_eq!(result.totals, [0, 0, 1, 1, 2]);
-    assert_eq!(result.rows.identified().unwrap().1.len(), 4);
+    assert_eq!(result.events.len(), 4);
     assert!(
         result
-            .rows
-            .identified()
-            .unwrap()
-            .1
+            .events
             .iter()
-            .all(|event| event.subject.recipient_id == Some(id))
+            .all(|event| event.participant.as_ref().unwrap().label == email)
     );
     let mut page = filter();
     page.limit = 2;
@@ -339,13 +336,10 @@ async fn observations_filters_and_exports_preserve_evidence_without_credentials_
     page.offset = 2;
     let second = reports.analysis(caller(), campaign, page).await.unwrap();
     assert!(
-        first.rows.identified().unwrap().1.iter().all(|a| second
-            .rows
-            .identified()
-            .unwrap()
-            .1
+        first
+            .events
             .iter()
-            .all(|b| a.id != b.id)),
+            .all(|a| second.events.iter().all(|b| a.id != b.id)),
         "same-time events must paginate deterministically"
     );
     let mut selected = filter();
@@ -386,7 +380,7 @@ async fn observations_filters_and_exports_preserve_evidence_without_credentials_
     let row = reader
         .records()
         .map(Result::unwrap)
-        .find(|row| row.get(1) == Some(email.as_str()))
+        .find(|row| row.get(0) == Some(email.as_str()))
         .unwrap();
     assert_eq!(
         row.get(2).map(str::trim_end),
@@ -406,7 +400,7 @@ async fn observations_filters_and_exports_preserve_evidence_without_credentials_
     .unwrap();
     assert!(
         workbook.contains("Summary")
-            && workbook.contains("Recipients")
+            && workbook.contains("Participants")
             && workbook.contains("Events")
     );
     let mut formula_text_found = false;

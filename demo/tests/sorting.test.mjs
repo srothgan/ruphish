@@ -4,6 +4,10 @@ import { createDemoApi } from '../../crates/ruphish-ui/web/demo/api.mjs';
 import { dataset } from '../dataset/dataset.mjs';
 
 const now = 1793016000;
+/** A demo recipient's participant, in audience order, and the recipient a shown row belongs to. */
+const participant = (id) => ({ number: id - 100, reference: id.toString(16).padStart(32, '0') });
+const recipient = (row) => parseInt(row.participant.reference, 16);
+
 async function setup(customize = () => {}) {
   const data = dataset(now);
   const seed = data.campaigns[0];
@@ -16,6 +20,7 @@ async function setup(customize = () => {}) {
   ].map((row, index) => ({
     ...seed.results[0],
     ...row,
+    participant: participant(row.id),
     last_name: '',
     due: [10, 2, 2, 5, 1][index],
     state: ['accepted', 'failed', 'accepted', 'cancelled', 'failed'][index],
@@ -63,10 +68,11 @@ test('analysis sorts complete filtered sets and downloads, preserving identities
   const { seed, request } = await setup();
   const path = `/api/campaigns/${seed.header.id}`;
   for (const [sort, order, expected] of [
-    ['name', 'asc', [103, 101, 102, 104, 105]],
-    ['name', 'desc', [105, 104, 101, 102, 103]],
-    ['opened', 'desc', [102, 104, 101, 103, 105]],
-    ['delivery', 'asc', [101, 103, 104, 102, 105]],
+    ['participant', 'asc', [102, 104, 103, 105, 101]],
+    ['name', 'asc', [103, 102, 101, 104, 105]],
+    ['name', 'desc', [105, 104, 102, 101, 103]],
+    ['opened', 'desc', [102, 104, 103, 105, 101]],
+    ['delivery', 'asc', [103, 101, 104, 102, 105]],
   ]) {
     const ids = [];
     for (const offset of [0, 2, 4, 6]) {
@@ -76,7 +82,7 @@ test('analysis sorts complete filtered sets and downloads, preserving identities
       assert.equal(response.status, 200);
       const page = await response.json();
       assert.equal(page.recipient_total, 5);
-      ids.push(...page.recipients.map((row) => row.id));
+      ids.push(...page.participants.map(recipient));
     }
     assert.deepEqual(ids, expected);
     const csv = await (
@@ -89,17 +95,14 @@ test('analysis sorts complete filtered sets and downloads, preserving identities
         .trim()
         .split(/\r?\n/)
         .slice(1)
-        .map((line) => Number(line.split(',')[0].replaceAll('"', ''))),
+        .map((line) => parseInt(line.split(',')[1].replaceAll('"', ''), 16)),
       expected,
     );
   }
   const filtered = await (
     await request(`${path}/results?sort=opened&order=desc&event=email_opened&limit=1&offset=1`)
   ).json();
-  assert.deepEqual(
-    filtered.recipients.map((row) => row.id),
-    [104],
-  );
+  assert.deepEqual(filtered.participants.map(recipient), [104]);
   assert.equal(filtered.recipient_total, 2);
   for (const query of [
     'sort=unknown',
@@ -126,32 +129,23 @@ test('delivery cursor binds sort selection and retains equal-key rows after boun
   const response = await request(`${path}?sort=due&order=asc&limit=2`);
   assert.equal(response.status, 200);
   const first = await response.json();
-  assert.deepEqual(
-    first.items.map((r) => r.id),
-    [105, 102],
-  );
+  assert.deepEqual(first.items.map(recipient), [105, 102]);
   const cursor = encodeURIComponent(first.next_cursor);
   seed.results = seed.results.filter((r) => r.id !== 102);
   const second = await (
     await request(`${path}?sort=due&order=asc&limit=2&cursor=${cursor}`)
   ).json();
-  assert.deepEqual(
-    second.items.map((r) => r.id),
-    [103, 104],
-  );
+  assert.deepEqual(second.items.map(recipient), [103, 104]);
   const third = await (
     await request(
       `${path}?sort=due&order=asc&limit=2&cursor=${encodeURIComponent(second.next_cursor)}`,
     )
   ).json();
-  assert.deepEqual(
-    third.items.map((r) => r.id),
-    [101],
-  );
+  assert.deepEqual(third.items.map(recipient), [101]);
   assert.equal(third.next_cursor, null);
   for (const query of [
     `sort=due&order=desc&cursor=${cursor}`,
-    `sort=email&cursor=${cursor}`,
+    `sort=participant&cursor=${cursor}`,
     `cursor=${cursor}`,
     `sort=due&after=1&cursor=${cursor}`,
     'sort=due&cursor=%7B',
@@ -266,20 +260,17 @@ test('every recipient carries a delivery state, and unknown acceptance sorts and
   seed.results.find((row) => row.id === 105).state = 'unknown';
   const path = `/api/campaigns/${seed.header.id}`;
   for (const [order, expected] of [
-    ['asc', [101, 102, 103, 104, 105]],
-    ['desc', [105, 104, 101, 102, 103]],
+    ['asc', [102, 103, 101, 104, 105]],
+    ['desc', [105, 104, 102, 103, 101]],
   ]) {
     const value = await (await request(`${path}/results?sort=delivery&order=${order}`)).json();
-    assert.deepEqual(
-      value.recipients.map((row) => row.id),
-      expected,
-    );
-    assert.equal(value.recipients.find((row) => row.id === 105).delivery, 'unknown');
+    assert.deepEqual(value.participants.map(recipient), expected);
+    assert.equal(value.participants.find((row) => recipient(row) === 105).delivery, 'unknown');
   }
   const csv = await (
     await request(`${path}/export?format=csv&scope=recipients&sort=delivery`)
   ).text();
-  assert.match(csv, /"105","d@example.test","😀","unknown"/);
+  assert.match(csv, /"d@example.test","0{30}69","😀","[^"]*","unknown"/);
 });
 
 test('recent work keeps edited drafts before executions across pages and survives boundary deletion', async () => {
@@ -379,6 +370,7 @@ test('delivery priority orders attention states, due work and terminal states ac
     ].map((state, i) => ({
       ...seed.results[0],
       id: 101 + i,
+      participant: participant(101 + i),
       email: `${i}@example.test`,
       state,
       due: [1, 20, 1, 500, 1, 10, 100, 10, 15][i],
@@ -390,7 +382,7 @@ test('delivery priority orders attention states, due work and terminal states ac
   for (const [sort, order, expected] of [
     ['priority', 'asc', [104, 107, 103, 106, 108, 109, 102, 101, 105]],
     ['priority', 'desc', [105, 101, 102, 109, 106, 108, 103, 107, 104]],
-    ['email', 'asc', [101, 102, 103, 104, 105, 106, 107, 108, 109]],
+    ['participant', 'asc', [101, 102, 103, 104, 105, 106, 107, 108, 109]],
   ]) {
     let cursor = '';
     const actual = [];
@@ -400,7 +392,7 @@ test('delivery priority orders attention states, due work and terminal states ac
       );
       assert.equal(response.status, 200);
       const page = await response.json();
-      actual.push(...page.items.map((r) => r.id));
+      actual.push(...page.items.map(recipient));
       cursor = page.next_cursor;
       assert.ok(actual.length <= expected.length, 'cursor must advance');
     } while (cursor);
@@ -411,8 +403,5 @@ test('delivery priority orders attention states, due work and terminal states ac
   const next = await (
     await request(`${path}?sort=priority&limit=2&cursor=${encodeURIComponent(first.next_cursor)}`)
   ).json();
-  assert.deepEqual(
-    next.items.map((r) => r.id),
-    [108, 109],
-  );
+  assert.deepEqual(next.items.map(recipient), [108, 109]);
 });

@@ -225,12 +225,15 @@ async fn contract(config: Config, inspect: &mut Inspector) {
         .await
         .unwrap();
     assert_eq!(analysis.totals[4], 1);
-    let (participants, events) = pseudonymous_reporting::pseudonymous(analysis);
-    let report = events
+    let report = analysis
+        .events
         .iter()
         .find(|e| e.source == ruphish_domain::reporting::Source::Mailbox)
         .unwrap();
-    assert_eq!(report.subject.as_ref(), Some(&participants[0].subject));
+    assert_eq!(
+        report.participant.as_ref(),
+        Some(&analysis.participants[0].participant)
+    );
     db.campaigns()
         .complete(ADMIN, 102, 1_800_000_000)
         .await

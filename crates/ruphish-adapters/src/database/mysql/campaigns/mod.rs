@@ -14,6 +14,9 @@ mod idempotency {
 mod audience {
     crate::campaigns::audience::repository!(sqlx::MySqlConnection, false);
 }
+mod deliveries {
+    crate::campaigns::deliveries::repository!(sqlx::MySqlConnection, "mysql");
+}
 use ruphish_application::campaign::idempotency::Operation;
 
 use ruphish_application::datetime;
@@ -198,7 +201,8 @@ async fn load_aggregate(
     let (policy, reporting) = policy.map_or((None, ReportingMode::Identified), |(policy, mode)| {
         (Some(policy), mode)
     });
-    let audience = audience::load(c, id, reporting).await?;
+    let participants = audience::participants(c, id, reporting).await?;
+    let events = audience::events(c, id, reporting).await?;
     let mut groups = Vec::new();
     // Group membership is recipient identity.
     if include_groups && reporting == ReportingMode::Identified {
@@ -233,7 +237,9 @@ async fn load_aggregate(
         completed: text(&row, "completed_date")?,
         url: text(&row, "url")?,
         resources,
-        audience,
+        reporting,
+        participants,
+        events,
         policy,
     })
 }
@@ -488,15 +494,12 @@ impl Repository for Campaigns {
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
         Ok(())
     }
-    async fn deliveries_sorted(
+    async fn select_deliveries(
         &self,
         caller: Identity,
         id: i64,
-        after: i64,
+        selection: DeliverySelection,
         limit: i64,
-        sorting: Option<
-            ruphish_domain::pagination::SortedPage<ruphish_domain::pagination::DeliverySort>,
-        >,
     ) -> Result<DeliveryView, Error> {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
@@ -527,140 +530,53 @@ impl Repository for Campaigns {
                 ))
             })
             .collect::<Result<_, Error>>()?;
-        let limit = limit.clamp(1, 200);
-        let reference = crate::database::participants::delivery_reference(campaign.reporting);
-        let mut rows = if let Some(order) = &sorting {
-            let position = order.after.clone().unwrap_or_default();
-            let tail = crate::campaigns::sort::tail(
-                crate::campaigns::sort::delivery(order.sort),
-                order.order,
-                "mysql",
-            )
-            .replace("campaign_id", "campaign_id_key");
-            let sql = crate::sql::placeholders(
-                format!(
-                    "{} {tail}",
-                    format_args!(
-                        "WITH data AS (SELECT d.*,r.r_id,r.email,{reference} AS reference,1 AS kind,0 AS draft_id,d.result_id AS campaign_id_key,(SELECT count(*) FROM ruphish_delivery_attempt a WHERE a.result_id=d.result_id) AS attempt_count FROM ruphish_delivery d JOIN results r ON r.id=d.result_id WHERE d.campaign_id=?)"
-                    )
-                ),
-                false,
-            );
-            sqlx::query(sqlx::AssertSqlSafe(sql))
-                .bind(id)
-                .bind(i32::from(order.after.is_some()))
-                .bind(i32::from(position.present))
-                .bind(&position.text)
-                .bind(position.number)
-                .bind(position.kind)
-                .bind(position.draft)
-                .bind(position.id)
-                .bind(limit + 1)
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(storage)?
-        } else {
-            sqlx::query(sqlx::AssertSqlSafe(format!("SELECT d.*,r.r_id,r.email,{reference} AS reference,(SELECT count(*) FROM ruphish_delivery_attempt a WHERE a.result_id=d.result_id) AS attempt_count FROM ruphish_delivery d JOIN results r ON r.id=d.result_id WHERE d.campaign_id=? AND d.result_id>? ORDER BY d.result_id LIMIT ?"))).bind(id).bind(after).bind(limit + 1).fetch_all(&mut *tx).await.map_err(storage)?
-        };
-        let next_cursor = if let Some(order) = &sorting {
-            if rows.len() > limit as usize {
-                let row = &rows[limit as usize - 1];
-                let position = ruphish_domain::pagination::Position {
-                    present: row.try_get::<i64, _>("sort_present").map_err(storage)? != 0,
-                    text: row.try_get("sort_text").map_err(storage)?,
-                    number: row.try_get("sort_number").map_err(storage)?,
-                    kind: 1,
-                    draft: 0,
-                    id: row.try_get("result_id").map_err(storage)?,
-                };
-                Some(serde_json::to_string(&order.cursor(position)).map_err(|_| Error::Internal)?)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let has_more = rows.len() > limit as usize;
-        rows.truncate(limit as usize);
-        let mut items = Vec::new();
-        for row in rows {
-            let result_id = row.try_get("result_id").map_err(storage)?;
-            let mut attempts = Vec::new();
-            for a in sqlx::query("SELECT * FROM ruphish_delivery_attempt WHERE result_id=? ORDER BY generation DESC LIMIT 100").bind(result_id).fetch_all(&mut *tx).await.map_err(storage)? {
-                attempts.push(decode_attempt(a)?);
-            }
-            items.push(DeliveryItem {
-                attempt_count: row.try_get("attempt_count").map_err(storage)?,
-                id: result_id,
-                // A stored reference that is not canonical is corrupt state, never presented.
-                participant: row
-                    .try_get::<Option<String>, _>("reference")
-                    .map_err(storage)?
-                    .map(|value| {
-                        ruphish_domain::reporting::ParticipantReference::parse(&value)
-                            .ok_or(Error::Internal)
-                    })
-                    .transpose()?,
-                rid: text(&row, "r_id")?,
-                email: text(&row, "email")?,
-                state: DeliveryState::from_stored(&text(&row, "state")?).ok_or(Error::Internal)?,
-                due: row.try_get("due").map_err(storage)?,
-                retries: row.try_get("retries").map_err(storage)?,
-                generation: row.try_get("generation").map_err(storage)?,
-                code: text(&row, "code")?,
-                attempts,
-            });
-        }
+        let limit = usize::try_from(limit.clamp(1, 200)).map_err(|_| Error::Internal)?;
+        let page = deliveries::page(&mut tx, id, campaign.reporting, selection, limit).await?;
         tx.commit()
             .await
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
         Ok(DeliveryView {
-            next_cursor,
-            next_after: items.last().map(|r| r.id).filter(|_| has_more),
+            next_cursor: page.next_cursor,
+            next_after: page.next_after,
             campaign,
             counts,
-            items,
+            items: page.items,
         })
     }
     async fn delivery_attempts(
         &self,
         caller: Identity,
         campaign: i64,
-        result: i64,
+        participant: &ruphish_domain::reporting::ParticipantReference,
         before: Option<i64>,
     ) -> Result<AttemptHistory, Error> {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
         crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
-        let email: String = sqlx::query_scalar("SELECT r.email FROM results r JOIN campaigns c ON c.id=r.campaign_id WHERE c.id=? AND r.id=?")
-            .bind(campaign).bind(result).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(Error::NotFound("Recipient"))?;
-        let mut rows = sqlx::query("SELECT * FROM ruphish_delivery_attempt WHERE result_id=? AND (? IS NULL OR generation<?) ORDER BY generation DESC LIMIT 101")
-            .bind(result).bind(before).bind(before).fetch_all(&mut *tx).await.map_err(storage)?;
-        let more_attempts = rows.len() > 100;
-        rows.truncate(100);
-        let mut attempts = Vec::new();
-        for a in rows {
-            attempts.push(decode_attempt(a)?);
-        }
+        let mode = header(&mut tx, campaign).await?.reporting;
+        let (_, recipient) = crate::database::mysql::participants::select(
+            &mut tx,
+            ruphish_domain::reporting::CampaignId::new(campaign),
+            participant,
+        )
+        .await?;
+        let (attempts, next_attempt) =
+            deliveries::history(&mut tx, mode, recipient, before).await?;
         tx.commit()
             .await
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
         Ok(AttemptHistory {
-            result_id: result,
-            email,
-            next_attempt: attempts
-                .last()
-                .map(|a| a.generation)
-                .filter(|_| more_attempts),
+            participant: participant.clone(),
             attempts,
+            next_attempt,
         })
     }
     async fn resolve(
         &self,
         caller: Identity,
         campaign: i64,
-        result: i64,
+        participant: &ruphish_domain::reporting::ParticipantReference,
         generation: i64,
         action: &str,
         now: i64,
@@ -674,6 +590,13 @@ impl Repository for Campaigns {
             .fetch_optional(&mut *tx)
             .await
             .map_err(storage)?;
+        let (participant, recipient) = crate::database::mysql::participants::select(
+            &mut tx,
+            ruphish_domain::reporting::CampaignId::new(campaign),
+            participant,
+        )
+        .await?;
+        let result = recipient.get();
         let row=sqlx::query("SELECT d.state,d.generation,c.smtp_id FROM ruphish_delivery d JOIN campaigns c ON c.id=d.campaign_id WHERE d.result_id=? AND d.campaign_id=?  AND c.status!='Completed'").bind(result).bind(campaign).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(Error::NotFound("Delivery"))?;
         if row.try_get::<i64, _>("generation").map_err(storage)? != generation {
             return Err(Error::Changed);
@@ -688,13 +611,7 @@ impl Repository for Campaigns {
             .await
             .map_err(storage)?;
         let time = stamp(now)?;
-        let subject = crate::database::mysql::participants::subject(
-            &mut tx,
-            ruphish_domain::reporting::CampaignId::new(campaign),
-            ruphish_domain::reporting::RecipientId::new(result),
-        )
-        .await
-        .map_err(storage)?;
+        let subject = crate::database::events::Subject::Participant(participant);
         let event = |kind| {
             NewEvent::reconciliation(subject, &time, kind, action, caller.id).ok_or(Error::Internal)
         };
@@ -715,18 +632,6 @@ impl Repository for Campaigns {
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
         Ok(())
     }
-}
-
-fn decode_attempt(a: MySqlRow) -> Result<Attempt, Error> {
-    Ok(Attempt {
-        generation: a.try_get("generation").map_err(storage)?,
-        started: a.try_get("started").map_err(storage)?,
-        finished: a.try_get("finished").map_err(storage)?,
-        state: AttemptState::from_stored(&text(&a, "state")?).ok_or(Error::Internal)?,
-        stage: text(&a, "stage")?,
-        smtp_code: a.try_get("smtp_code").map_err(storage)?,
-        message_id: text(&a, "message_id")?,
-    })
 }
 
 impl Campaigns {
@@ -806,9 +711,11 @@ impl Campaigns {
         )
         .await
         .map_err(storage)?;
-        let mut audience = Vec::with_capacity(p.recipients.len());
-        for (index, r) in p.recipients.iter().enumerate() {
-            let due = send_date(p.launch, input.send_by, index, p.recipients.len())
+        let recipients =
+            crate::database::participants::sending_order(input.reporting, p.recipients)?;
+        let mut audience = Vec::with_capacity(recipients.len());
+        for (index, r) in recipients.iter().enumerate() {
+            let due = send_date(p.launch, input.send_by, index, recipients.len())
                 .ok_or_else(|| Error::Invalid("Campaign schedule overflow".into()))?;
             let rid = loop {
                 let candidate = random()?;

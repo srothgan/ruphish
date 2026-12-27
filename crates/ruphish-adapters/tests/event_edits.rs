@@ -4,6 +4,7 @@
 mod scenarios;
 #[path = "support/seeded_audience.rs"]
 mod seeded_audience;
+use seeded_audience::reference;
 mod support;
 use ruphish_application::event_edit::Action;
 use ruphish_domain::events::Kind;
@@ -52,7 +53,7 @@ async fn event_rows_are_mutated_deleted_and_persisted_without_audit_tables() {
             .change_event(
                 OWNER,
                 10,
-                &who(11),
+                &reference(11),
                 change(
                     "rollback",
                     Some(104),
@@ -80,7 +81,7 @@ async fn event_rows_are_mutated_deleted_and_persisted_without_audit_tables() {
     let reopened = support::DatabaseFixture::open(&path).await.unwrap();
     let events = reopened
         .campaigns()
-        .participant_events(OWNER, 10, &who(11), None)
+        .participant_events(OWNER, 10, &reference(11), None)
         .await
         .unwrap()
         .events;
@@ -148,7 +149,7 @@ async fn event_schema_reopens_with_lf_and_crlf_without_rewriting_history() {
         );
         let history = reopened
             .campaigns()
-            .participant_events(OWNER, 10, &who(11), None)
+            .participant_events(OWNER, 10, &reference(11), None)
             .await
             .unwrap();
         let mut ids = history

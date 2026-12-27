@@ -115,7 +115,7 @@ test('a prepared installation is a normal application with current sample data t
     assert.ok(active.first_observed.accepted > now - 7 * 86400);
     assert.ok(active.last_observed.accepted <= now);
 
-    // Pseudonymous campaigns report by participant only.
+    // Pseudonymous campaigns show participants only, in Results and in Sending.
     for (const [id, accepted] of [
       [5, 240],
       [6, 160],
@@ -124,7 +124,11 @@ test('a prepared installation is a normal application with current sample data t
       assert.equal(value.reporting_mode, 'pseudonymous');
       assert.equal(value.unique.accepted, accepted);
       assert.equal(value.participants[0].participant.label, 'participant-1@pseudonymous.invalid');
-      assert.doesNotMatch(text, /example\.test|Rivera/);
+      const sending = await api(`/api/campaigns/${id}/delivery?limit=200`);
+      assert.equal(sending.value.items.length, value.participants.length);
+      for (const shown of [text, JSON.stringify(sending.value.items)]) {
+        assert.doesNotMatch(shown, /example\.test|Rivera/);
+      }
     }
 
     // Changes are really stored, permissions apply, and a campaign can be launched.

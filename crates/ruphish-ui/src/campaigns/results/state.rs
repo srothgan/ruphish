@@ -208,17 +208,12 @@ mod chart_tests {
 /// Encode only active analysis filters; export options belong only to download requests.
 pub fn query(filter: &Filter, export: bool) -> String {
     let mut pairs = Vec::<(&str, String)>::new();
-    for (key, value) in [
-        ("recipient", filter.recipient),
-        ("from", filter.from),
-        ("until", filter.until),
-    ] {
+    for (key, value) in [("from", filter.from), ("until", filter.until)] {
         if let Some(value) = value {
             pairs.push((key, value.to_string()));
         }
     }
     for (key, value) in [
-        ("recipients", &filter.recipients),
         ("participants", &filter.participants),
         ("event", &filter.event),
         ("search", &filter.search),
@@ -231,13 +226,10 @@ pub fn query(filter: &Filter, export: bool) -> String {
     if let Some(participant) = &filter.participant {
         pairs.push(("participant", participant.clone()));
     }
-    // An absent column orders by the campaign's identity column, which only the server knows.
-    if let Some(sort) = filter.sort {
-        let sort = serde_json::to_value(sort).unwrap_or_default();
-        pairs.push(("sort", sort.as_str().unwrap_or_default().to_owned()));
-    }
-    if filter.order != Default::default() || filter.sort.is_some() {
+    if filter.sort != Default::default() || filter.order != Default::default() {
+        let sort = serde_json::to_value(filter.sort).unwrap_or_default();
         let order = serde_json::to_value(filter.order).unwrap_or_default();
+        pairs.push(("sort", sort.as_str().unwrap_or("participant").to_owned()));
         pairs.push(("order", order.as_str().unwrap_or("asc").to_owned()));
     }
     if filter.event_sort != Default::default()
@@ -275,11 +267,11 @@ pub fn address(path: &str, filter: &Filter, export: bool) -> String {
 }
 
 /// Link to complete recipient history while retaining the originating Results URL.
-pub fn recipient_address(campaign: i64, person: &str, origin: &str) -> String {
+pub fn recipient_address(campaign: i64, participant: &str, origin: &str) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("return_to", &results_return(campaign, Some(origin)))
         .finish();
-    format!("/campaigns/{campaign}/results/recipients/{person}?{query}")
+    format!("/campaigns/{campaign}/results/recipients/{participant}?{query}")
 }
 
 /// Accept only a local Results destination for this campaign, including its query.
@@ -339,8 +331,8 @@ mod tests {
     use super::*;
     #[test]
     fn recipient_return_preserves_results_query_and_rejects_other_destinations() {
-        let origin = "/campaigns/7/results?recipients=2%2C9&event=link_clicked&source=public&from=100&until=200&sort=name&order=desc&offset=50&limit=25";
-        let address = recipient_address(7, "9", origin);
+        let origin = "/campaigns/7/results?participants=00000000000000000000000000000002%2C00000000000000000000000000000009&event=link_clicked&source=public&from=100&until=200&sort=name&order=desc&offset=50&limit=25";
+        let address = recipient_address(7, "00000000000000000000000000000009", origin);
         let parsed = url::Url::parse(&format!("https://admin.example.test{address}")).unwrap();
         let target = parsed
             .query_pairs()
@@ -353,7 +345,7 @@ mod tests {
             Some("https://evil.test/campaigns/7/results"),
             Some("//evil.test"),
             Some("/campaigns/8/results?offset=50"),
-            Some("/campaigns/7/results/recipients/9"),
+            Some("/campaigns/7/results/recipients/00000000000000000000000000000009"),
             Some("/campaigns/7/results#bad"),
             Some("/campaigns/7/results?x=\n"),
         ] {
@@ -368,7 +360,8 @@ mod tests {
             address("/campaigns/7/results", &filter, false),
             "/campaigns/7/results"
         );
-        filter.recipients = "2,9".into();
+        filter.participants =
+            "00000000000000000000000000000002,00000000000000000000000000000009".into();
         filter.search = "Renée & team+one".into();
         filter.event = "email_reported".into();
         filter.offset = 50;
@@ -376,7 +369,7 @@ mod tests {
         filter.scope = "all".into();
         let bookmark = query(&filter, false);
         let parsed: Filter = serde_urlencoded::from_str(&bookmark).unwrap();
-        assert_eq!(parsed.recipients, "2,9");
+        assert_eq!(parsed.participants, filter.participants);
         assert_eq!(parsed.event, "email_reported");
         assert_eq!(parsed.search, filter.search);
         assert_eq!(parsed.offset, 50);
@@ -384,7 +377,7 @@ mod tests {
         assert!(!bookmark.contains("source="));
         let download: Filter = serde_urlencoded::from_str(&query(&filter, true)).unwrap();
         assert_eq!(download.offset, 0);
-        assert_eq!(download.recipients, parsed.recipients);
+        assert_eq!(download.participants, parsed.participants);
         assert_eq!(download.format, "xlsx");
     }
     #[test]

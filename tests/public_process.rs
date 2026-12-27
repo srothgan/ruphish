@@ -336,7 +336,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
         .send()
         .unwrap();
     assert_eq!(in_use.status(), 409);
-    let rid = campaign["results"][0]["id"].as_str().unwrap();
+    let rid = tracking_id(directory.path(), &campaign);
     let browser = reqwest::blocking::Client::builder()
         .no_proxy()
         .add_root_certificate(reqwest::Certificate::from_pem(&cert).unwrap())
@@ -345,7 +345,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
         .build()
         .unwrap();
     let url = format!("{origin}/welcome?rid={rid}");
-    let disabled_rid = disabled["results"][0]["id"].as_str().unwrap();
+    let disabled_rid = tracking_id(directory.path(), &disabled);
     for suffix in ["", "&track_opens=true", "&track_opens=false"] {
         let pixel = browser
             .get(format!("{origin}/track?rid={disabled_rid}{suffix}"))
@@ -360,7 +360,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
     let unchanged = get(&admin, &format!("/api/campaigns/{}", disabled["id"]));
     assert_eq!(unchanged["track_opens"], false);
     assert_eq!(unchanged["timeline"], disabled["timeline"]);
-    assert_eq!(unchanged["results"], disabled["results"]);
+    assert_eq!(unchanged["participants"], disabled["participants"]);
     let disabled_results = get(
         &admin,
         &format!("/api/campaigns/{}/results", disabled["id"]),
@@ -492,7 +492,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
                 .unwrap();
             assert_eq!(
                 value,
-                json!({"server":"gophish","contact_address":"","send_date":campaign["results"][0]["send_date"]})
+                json!({"server":"gophish","contact_address":"","send_date":campaign["participants"][0]["send_date"]})
             );
         }
     }
@@ -510,10 +510,10 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
         200
     );
     let opened = get(&admin, &format!("/api/campaigns/{}", campaign["id"]));
-    assert_eq!(opened["results"][0]["status"], "Email Opened");
+    assert_eq!(opened["participants"][0]["status"], "Email Opened");
     let last = opened["timeline"].as_array().unwrap().last().unwrap();
     assert_eq!(last["message"], "Email Opened");
-    assert_eq!(last["time"], opened["results"][0]["modified_date"]);
+    assert_eq!(last["time"], opened["participants"][0]["modified_date"]);
     let view = browser.get(&url).send().unwrap();
     assert_eq!(view.status(), 200);
     assert!(
@@ -524,10 +524,10 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
     );
     assert_eq!(view.headers()["x-server"], "gophish");
     let clicked = get(&admin, &format!("/api/campaigns/{}", campaign["id"]));
-    assert_eq!(clicked["results"][0]["status"], "Clicked Link");
+    assert_eq!(clicked["participants"][0]["status"], "Clicked Link");
     let last = clicked["timeline"].as_array().unwrap().last().unwrap();
     assert_eq!(last["message"], "Clicked Link");
-    assert_eq!(last["time"], clicked["results"][0]["modified_date"]);
+    assert_eq!(last["time"], clicked["participants"][0]["modified_date"]);
     let html = view.text().unwrap();
     let delivery = get(
         &admin,
@@ -536,7 +536,9 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
     let events_path = format!(
         "/api/campaigns/{}/participants/{}/events",
         campaign["id"],
-        delivery["items"][0]["participant"].as_str().unwrap()
+        delivery["items"][0]["participant"]["reference"]
+            .as_str()
+            .unwrap()
     );
     let history = get(&admin, &events_path);
     let event = history["events"]
@@ -683,8 +685,8 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
         );
     }
     let current = get(&admin, &format!("/api/campaigns/{}", campaign["id"]));
-    assert_eq!(current["results"][0]["status"], "Submitted Data");
-    assert_eq!(current["results"][0]["reported"], true);
+    assert_eq!(current["participants"][0]["status"], "Submitted Data");
+    assert_eq!(current["participants"][0]["reported"], true);
     assert_eq!(
         current["timeline"]
             .as_array()
@@ -726,11 +728,13 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
         )["stats"]["submitted_data"],
         1
     );
-    let recipient_id = analysis["recipients"][0]["id"].as_i64().unwrap();
+    let reference = analysis["participants"][0]["participant"]["reference"]
+        .as_str()
+        .unwrap();
     let recipient_analysis = get(
         &admin,
         &format!(
-            "/api/campaigns/{}/results?recipient={recipient_id}&limit=100",
+            "/api/campaigns/{}/results?participant={reference}&limit=100",
             campaign["id"]
         ),
     );
@@ -792,7 +796,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
     );
     let after = get(&admin, &format!("/api/campaigns/{}", campaign["id"]));
     assert_eq!(before["timeline"], after["timeline"]);
-    assert_eq!(before["results"], after["results"]);
+    assert_eq!(before["participants"], after["participants"]);
     process.stop();
     let mut restarted =
         Process::with_options(directory.path(), "admin", None, None, &["--disable-mailer"]);
@@ -806,7 +810,7 @@ fn verified_domain_to_campaign_to_private_events_survives_restart_and_rejects_by
     assert_eq!(restored["history"][0]["id"], completed_check_id);
     assert_eq!(restored["status"], "verified");
     assert_eq!(
-        get(&base, &format!("/api/campaigns/{}", campaign["id"]))["results"][0]["status"],
+        get(&base, &format!("/api/campaigns/{}", campaign["id"]))["participants"][0]["status"],
         "Submitted Data"
     );
     restarted.stop();

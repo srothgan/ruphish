@@ -24,9 +24,9 @@ pub enum DirectorySort {
 pub enum DeliverySort {
     /// Operator attention first, then pending work by due time, then terminal deliveries.
     Priority,
-    /// Original audience address.
+    /// The participant's label: an address, or the pseudonym in number order.
     #[default]
-    Email,
+    Participant,
     /// Current delivery state.
     State,
     /// Current scheduled/retry due time.

@@ -33,7 +33,7 @@ pub(super) async fn exercise(
         let html = parsed.body_html(0).unwrap();
         assert_eq!(html.contains("/track?"), enabled);
         let public = db.interactions();
-        let rid = &campaign.results()[0].rid;
+        let rid = &claim.message.rid;
         for _ in 0..2 {
             assert!(matches!(
                 public
@@ -51,14 +51,14 @@ pub(super) async fn exercise(
         let recorded = campaigns.get(actor, campaign.id).await.unwrap();
         if !enabled {
             assert_eq!(
-                recorded.progress(now)[&recorded.results()[0].id].status,
-                campaign.progress(now)[&campaign.results()[0].id].status
+                recorded.progress(now)[&recorded.participants[0].id].status,
+                campaign.progress(now)[&campaign.participants[0].id].status
             );
-            assert_eq!(recorded.events().len(), campaign.events().len());
+            assert_eq!(recorded.events.len(), campaign.events.len());
         }
         assert_eq!(
             recorded
-                .events()
+                .events
                 .iter()
                 .filter(|e| e.message == "Email Opened")
                 .count(),
@@ -110,8 +110,13 @@ pub(super) async fn exercise(
             .await
             .unwrap();
         let mut reader = csv::Reader::from_reader(csv.bytes.as_slice());
+        let opened = reader.headers().unwrap().iter();
+        let opened = opened
+            .clone()
+            .position(|name| name == "Open events")
+            .unwrap();
         let row = reader.records().next().unwrap().unwrap();
-        assert_eq!(&row[5], if enabled { "2" } else { "Not tracked" });
+        assert_eq!(&row[opened], if enabled { "2" } else { "Not tracked" });
         let excel = db
             .reporting()
             .export(actor, campaign.id, filter(), "xlsx", "recipients")

@@ -337,12 +337,13 @@ Example response:
     "has_password": true
   },
   "reporting_mode": "identified",
-  "results": [
+  "participants": [
     {
-      "id": "AbCd1234",
-      "email": "ada@example.com",
-      "first_name": "Ada",
-      "last_name": "Lovelace",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "position": "Engineer",
       "status": "Scheduled",
       "reported": false,
@@ -400,25 +401,19 @@ Example response:
 | `template` | `Resource<Template>` | Frozen template; unavailable imported resources have explicit empty records. |
 | `page` | `Resource<Page>` | Frozen landing page. |
 | `smtp` | `Resource<Profile>` | Frozen sender identity with current transport settings, never the stored password. |
-| `reporting_mode` | `string` | `identified` or `pseudonymous`; selects the audience fields below. See [reporting mode](results-and-exports.md#reporting-mode). |
-| `results` | `Recipient[], optional` | Audience snapshots; an empty audience is omitted in this projection. |
+| `reporting_mode` | `string` | `identified` or `pseudonymous`. See [reporting mode](results-and-exports.md#reporting-mode). |
+| `participants` | `Participant[]` | The immutable audience in label order. |
 | `timeline` | `Event[], optional` | Committed history; omitted when empty and in creation acknowledgements. |
-| `groups` | `Resource<Group> or null[], optional` | Source groups supplied only in creation acknowledgements. |
+| `groups` | `Resource<Group> or null[], optional` | Source groups, supplied only when acknowledging the creation of an identified campaign. |
 
-A pseudonymous campaign has `participants` in place of `results`, and never has `groups`:
+The response also includes [attribution](conventions.md#attribution). `template`, `page`, and `smtp` use their resource response shapes. Authored content and audience are captured for the execution; sending credentials and domain eligibility remain operational dependencies.
 
-| Attribute | Type | Contract |
-| --- | --- | --- |
-| `participants` | `Participant[]` | Audience in participant-number order. Each entry has a [`participant`](results-and-exports.md#reporting-mode) and the same `status`, `reported`, `send_date`, and `modified_date` as a recipient. |
-| `timeline` | `ParticipantEvent[], optional` | The same history with `participant` (null for campaign-wide events) in place of `email`, and without `client`. |
-
-The response also includes [attribution](conventions.md#attribution). `template`, `page`, and `smtp` use their resource response shapes. Empty `results` and `timeline` are omitted. Direct creation includes `groups` and omits `timeline`; ordinary reads omit `groups`. Authored content and audience are captured for the execution; sending credentials and domain eligibility remain operational dependencies.
-
-### Recipient and timeline fields
+### Participant and timeline fields
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `id` | `string` | Opaque public recipient identifier. |
+| `participant` | `ParticipantView` | The person this row is about. See [participants](results-and-exports.md#participants). |
+| `position` | `string` | Administrator-supplied position; empty when unknown and in a pseudonymous campaign. |
 | `status` | `string` | Gophish-compatible status derived from the recipient's delivery state and recorded events: `Submitted Data`, `Clicked Link` or `Email Opened` when such an event exists, otherwise `Email Sent` (accepted), `Retrying`, `Error` (failed, blocked or uncertain outcome), or `Scheduled` until unsent or cancelled work is due and `Sending` after. |
 | `reported` | `boolean` | Whether a report event is recorded. |
 | `send_date` | `string or null` | Delivery due time in whole UTC seconds: scheduled, next retry, or last outcome; null when unknown. |
@@ -426,14 +421,14 @@ The response also includes [attribution](conventions.md#attribution). `template`
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `client` | `Info or null` | Immutable coarse request categories; absent for historical or non-client observations. |
+| `client` | `Info or null` | Immutable coarse request categories; null for historical or non-client observations and in a pseudonymous campaign. |
 | `campaign_id` | `integer` | Owning execution. |
-| `email` | `string` | Administrator-supplied recipient address, empty for campaign-wide events. |
+| `participant` | `ParticipantView or null` | The person who caused the event; null for campaign-wide events. |
 | `time` | `string or null` | Recorded time, or explicitly unknown. |
 | `message` | `string` | Recorded event name. |
 | `details` | `string` | Sanitized string-encoded metadata; never participant-entered values. |
 
-Recipient rows also contain `email`, `first_name`, `last_name`, and `position`. Their string `id` is the public recipient token, not the numeric row ID used by delivery, history, and result operations. `details` is sanitized JSON encoded inside a string, or an empty string when no details remain.
+`details` is sanitized JSON encoded inside a string, or an empty string when no details remain.
 
 | Campaign `status` | Meaning |
 | --- | --- |
@@ -549,12 +544,13 @@ Example response:
       "has_password": true
     },
     "reporting_mode": "identified",
-    "results": [
+    "participants": [
       {
-        "id": "AbCd1234",
-        "email": "ada@example.com",
-        "first_name": "Ada",
-        "last_name": "Lovelace",
+        "participant": {
+          "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+          "label": "ada@example.com",
+          "name": "Ada Lovelace"
+        },
         "position": "Engineer",
         "status": "Scheduled",
         "reported": false,
@@ -566,7 +562,7 @@ Example response:
       {
         "client": null,
         "campaign_id": 1,
-        "email": "",
+        "participant": null,
         "time": "2026-11-03T12:00:00Z",
         "message": "Campaign Created",
         "details": ""
@@ -681,12 +677,13 @@ Example response:
     "has_password": true
   },
   "reporting_mode": "identified",
-  "results": [
+  "participants": [
     {
-      "id": "AbCd1234",
-      "email": "ada@example.com",
-      "first_name": "Ada",
-      "last_name": "Lovelace",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "position": "Engineer",
       "status": "Scheduled",
       "reported": false,
@@ -698,7 +695,7 @@ Example response:
     {
       "client": null,
       "campaign_id": 1,
-      "email": "",
+      "participant": null,
       "time": "2026-11-03T12:00:00Z",
       "message": "Campaign Created",
       "details": ""

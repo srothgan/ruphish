@@ -347,7 +347,7 @@ fn learning_pages_redirect_without_tracking_survive_restart_and_reject_adversari
         get(&admin, &format!("{campaign_path}/delivery"))["policy"]["learning_page_id"],
         page_id
     );
-    let rid = campaign["results"][0]["id"].as_str().unwrap();
+    let rid = tracking_id(directory.path(), &campaign);
     let submit = format!("{origin}/?rid={rid}");
     let landing_served = browser.get(&submit).send().unwrap();
     assert_eq!(landing_served.status(), 200);
@@ -497,7 +497,7 @@ fn learning_pages_redirect_without_tracking_survive_restart_and_reject_adversari
         let response: Value = browser
             .post(format!(
                 "{origin}/?rid={}",
-                created["results"][0]["id"].as_str().unwrap()
+                tracking_id(directory.path(), &created)
             ))
             .json(&json!({"event_id":"b".repeat(32),"password_present":false}))
             .send()

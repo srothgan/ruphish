@@ -106,13 +106,13 @@ async fn periodic_reads_share_work_back_off_preserve_completed_data_and_release_
     });
     let first = first_page.with(|| {
         query.observe_polling(
-            || (7, "sort=opened&order=desc&offset=50&recipients=9".into()),
+            || (7, "sort=opened&order=desc&offset=50&participants=00000000000000000000000000000009".into()),
             visible.into(),
         )
     });
     let second = second_page.with(|| {
         query.observe_polling(
-            || (7, "sort=opened&order=desc&offset=50&recipients=9".into()),
+            || (7, "sort=opened&order=desc&offset=50&participants=00000000000000000000000000000009".into()),
             visible.into(),
         )
     });
@@ -132,7 +132,7 @@ async fn periodic_reads_share_work_back_off_preserve_completed_data_and_release_
     assert_eq!(calls.get(), 2, "two observers produce one periodic read");
     assert_eq!(
         second.data.get_untracked().unwrap()["filter"],
-        "sort=opened&order=desc&offset=50&recipients=9"
+        "sort=opened&order=desc&offset=50&participants=00000000000000000000000000000009"
     );
     visible.set(false);
     advancePollClock(5000);

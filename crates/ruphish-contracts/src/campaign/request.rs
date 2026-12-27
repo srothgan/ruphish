@@ -57,10 +57,13 @@ pub struct OverviewPage {
     pub completed: Option<bool>,
 }
 
-/// Delivery-list query.
+/// Delivery-list query: one participant, a sorted page, or a page after a stored position.
 #[derive(Serialize, Default, Deserialize)]
 #[serde(default)]
 pub struct DeliveryPage {
+    /// Participant reference selecting a single delivery; accepts no paging or sorting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub participant: Option<String>,
     /// Continuation returned by the previous page.
     pub after: i64,
     /// Requested page size.

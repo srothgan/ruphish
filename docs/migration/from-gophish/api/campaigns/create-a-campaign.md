@@ -33,10 +33,12 @@ Use a Bearer API key. The [common changes](../common-contract-changes.md) explai
 | `Idempotency-Key` | No operation identity for retry. | Optional nonempty header, up to 128 bytes. Reuse only for the same command; a different command under the key conflicts. |
 | Schedule/completion dates | RFC 3339 strings; unset values can be Go zero time. | Nullable RFC 3339 strings. Use null for no deadline or completion. |
 | Attribution and `track_opens` | Absent. | Nullable attribution fields and an explicit boolean open-tracking setting. |
-| `reporting_mode` | Absent. | `identified` or `pseudonymous`. Migrated campaigns are `identified`; a [pseudonymous campaign](../../../../api/results-and-exports.md#reporting-mode) has no recipient fields. |
+| `reporting_mode` | Absent. | `identified` or `pseudonymous`. Migrated campaigns are `identified`; a [pseudonymous campaign](../../../../api/results-and-exports.md#reporting-mode) uses the same fields without names or addresses. |
 | `template`, `page`, `smtp` | Related resource objects loaded from saved resources. | Authored content/sender identity snapshots with resource metadata. SMTP transport stays live; password is omitted and `has_password` added. |
-| `results[].id` | String public recipient token. | Still a string token here. Numeric IDs in analysis/delivery are different identifiers. |
+| `results` | Array of recipients with `id`, `email`, `first_name`, `last_name`, `position`, and status fields. | Replaced by `participants`. Each has `participant` with `reference`, `label` (the address), and `name` (first and last name joined), plus `position` and the status fields. |
+| `results[].id` | String public recipient token. | Removed. Use `participant.reference`; it is not the tracking token. |
 | `results[].ip`, `latitude`, `longitude` | Could contain network/location data. | Removed. Ruphish keeps no network or location data for recipients. |
+| `timeline[].email` | Recipient address. | Replaced by `timeline[].participant`, null for campaign-wide events. |
 | `timeline[].details`, `client` | String-encoded details could contain captured values and raw browser data; no `client`. | Sanitized string details plus nullable coarse `client` categories. Imported `client` is null. |
 
 ## Gophish request
@@ -285,12 +287,13 @@ curl --request POST "$RUPHISH_URL/api/campaigns/" \
     "has_password": true
   },
   "reporting_mode": "identified",
-  "results": [
+  "participants": [
     {
-      "id": "AbCd1234",
-      "email": "ada@example.com",
-      "first_name": "Ada",
-      "last_name": "Lovelace",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "position": "Engineer",
       "status": "Scheduled",
       "reported": false,

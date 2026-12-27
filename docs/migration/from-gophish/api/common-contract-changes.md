@@ -39,7 +39,7 @@ Request and response type names identify the current contract; you do not need R
 | Attribution | Not present in ordinary resource responses. | Nullable creation/edit timestamps and user references are added. Unknown/deleted historical identities need explicit handling. |
 | Secrets | SMTP passwords, IMAP passwords, and webhook secrets can be returned. | Those resource reads return presence flags instead. Account endpoints still return API keys to authorized callers. |
 | Request models | Many endpoints decode directly into persisted Go models. | Construct writable request objects. Campaign and integration commands reject unknown fields; ordinary resource writes ignore them. Neither behavior makes response fields writable. |
-| Recipient IDs | Full campaign results expose a string public token. | That token remains in full campaign details; analysis and delivery use separate numeric row IDs. |
+| Recipient IDs | Full campaign results expose a string public token. | Campaign details, analysis, delivery, and webhooks use a random participant reference instead. The token appears only in tracking links and `{{.RId}}`. |
 | Success envelopes | Resources and action envelopes differ. | Continue parsing by operation. Webhook/mailbox deletion returns only `success`; there is no universal response wrapper. |
 
 Use [current conventions](../../../api/conventions.md) for exact nullable fields and metadata types. Do not coerce null timestamps to an arbitrary current time or convert public tracking tokens into integers.

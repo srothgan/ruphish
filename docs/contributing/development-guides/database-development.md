@@ -10,12 +10,44 @@ SQLite, MySQL, and PostgreSQL implement application-owned persistence interfaces
 ## Change a provider operation
 
 1. Find the existing application interface and equivalent provider implementations. Change the shared contract first if the operation's meaning changes.
-2. Keep authorization, revision comparison, parent/child replacement, attribution, and related event/outbox writes in one atomic operation. An HTTP handler must not assemble a transaction from several independent writes. Persist campaign events only through the provider's `events::record` with a `database::events::NewEvent`; it owns the stored columns, closed metadata encoding, recipient validation, and webhook outbox; no provider enqueues or removes outbox rows through database triggers. Build a `NewEvent` through its constructors (`campaign_created`, `delivery`, `outcome_unknown`, `reconciliation`, `reported` and `interaction`), which decide each event's kind, metadata and provenance once for every provider. `database::participants::repository!` is the one implementation of each provider's `participants` module, and a participant's own request is recorded only through its `observe`, which owns receipt deduplication and the event capacity check; the caller holds the participant's serialization. Report recipient rows are projected once by `crate::reporting::recipient`; providers keep only their SQL and error classification. Launch allocates one participant per recipient through the provider's `participants::allocate` in the launch transaction, and `events::record` stores each recipient event with that participant alone, never the recipient's address or audience row, so a recipient without a participant cannot record events. Only `database::participants` resolves an audience row to its participant: an operation on a recipient calls the provider's `participants::resolve` (or `participants::subject` for an event) once and passes the typed `reporting::Participant` to every write it makes, including the `Subject` of a `NewEvent`; no other statement reads `ruphish_participant_recipients` except the `event_history` view and the pseudonymous reads described below. Allocation, resolution and event subjects take the distinct `reporting::CampaignId`, `RecipientId` and `ParticipantId` types, so the compiler rejects a recipient identity where a participant or campaign identity belongs; wrap a stored key where it is read and call `get` only to bind it. Submission receipts in `ruphish_participant_receipts` deduplicate per participant, `results` holds only the audience row's identity and attributes, and nothing writes to it after launch. Readers resolve an event's identity only through the `event_history` view: its recipient through the participant link, and the address of a legacy event that matched no single recipient of its own campaign through `ruphish_legacy_event_attributions`. Reads follow the campaign's `reporting_mode` and return a type for that mode (`reporting::Rows`, `campaign::Audience`, the webhook `Body`), so identity cannot leak by forgetting to erase it. A pseudonymous read of a campaign, its events or a webhook never selects from `results` or `event_history`: it takes events and `ruphish_participants` directly and follows the participant link only to `ruphish_delivery`. It fails when the stored mode or reference is invalid instead of falling back to identified data. The delivery view alone keeps addresses in both modes, and names no participant for a pseudonymous campaign. Mode-independent aggregates such as the overview and audience totals may count those tables, but return only counts. Events are the only engagement authority. Every recipient has one `ruphish_delivery` row, created at launch (or by migration 2 for imported recipients), and it is the only delivery authority: the Gophish-compatible `status`, `send_date` and `modified_date` are derived through `ruphish_domain::campaign::recipient_status` and `recipient_modified` from that row and the recipient's events; no table stores them. The MySQL and PostgreSQL startup checks compare that view with the catalog text stored in `history_view.sql`, so regenerate the file from a fresh server when the view changes. Test seeds that insert launched recipients with raw SQL must then run the provider's statement in `crates/ruphish-adapters/tests/support/seeded_audience.rs` (or `Inspector::attribute_audience`), which gives those recipients the participants and deliveries launch would, and insert recipient events afterwards with their `participant_id`.
+2. Keep authorization, revision comparison, parent/child replacement, attribution, and related event/outbox writes in one atomic operation. An HTTP handler must not assemble a transaction from several independent writes. For campaigns, also follow [participants, delivery, and events](#participants-delivery-and-events).
 3. Return the confirmed record and any display identities through the existing `attribution::Saved<T>` boundary. A required identity lookup failure must roll back the write rather than fail response construction after commit.
 4. Implement equivalent guarantees for every provider. SQL syntax and locking differ, but caller-visible outcomes must agree.
 5. Extend shared provider scenarios and add provider-specific failure cases where the implementation differs. Test through the facade or real executable; use independent SQL for setup, observation, and fault injection.
 
 Read an authorized bounded snapshot before rendering, export generation, or external network work. Release the database transaction before those expensive operations. Persist work ownership and outcome transitions through the provider's atomic contracts.
+
+## Participants, delivery, and events
+
+A campaign stores its recipients in `results` and gives each one a participant with a random reference. Reports, exports, webhooks, and the API refer to people by participant.
+
+### Show who a participant is
+
+A [pseudonymous campaign](../../api/results-and-exports.md#reporting-mode) must never return a name, address, or other direct identity after it is created.
+
+- Take the reference, label, name, and position from `database::participants::shown`. It is the only place that decides what a campaign reveals, and it does not read `results` for a pseudonymous campaign. Use it for every page, API, export, or webhook that shows a person.
+- Return `ParticipantView` in both modes. Do not add a second type or a separate query for pseudonymous campaigns.
+- Select an event's participant and client categories with `participants::event_columns`, and a delivery attempt's Message-ID with `participants::message_id`.
+- Return an error when the stored mode or reference is invalid. Never fall back to identified data.
+- Do not return rows from `results` or the `event_history` view, because both contain addresses. Sending, page rendering, and mailbox matching may use them internally. The overview may count them.
+- When you add a field or endpoint that shows a participant, extend `crates/ruphish-adapters/tests/support/pseudonymous_campaigns.rs`, which searches the output for the recipients' identities.
+
+### Write participants and events
+
+- Launch allocates one participant for each recipient through `participants::allocate`, in the launch transaction. An event stores that participant, never the address or `results` row.
+- Resolve a recipient to its participant once, through `participants::resolve` or `participants::subject`, and pass the typed `Participant` to every write. Wrap stored keys in `CampaignId`, `RecipientId`, or `ParticipantId` where you read them, and call `get` only to bind them.
+- Persist events only through the provider's `events::record`, which also writes the webhook outbox. Build the `NewEvent` with one of its constructors, which decide the event's kind, metadata, and source.
+- Record a participant's own request only through `participants::observe`. It handles repeated requests and the event limit; the caller must hold the participant's lock.
+
+### Derive progress
+
+- Events are the only record of engagement, and the recipient's `ruphish_delivery` row is the only record of delivery. Nothing writes to `results` after launch.
+- Derive the status and modification date with `recipient_status` and `recipient_modified` from `ruphish_domain::campaign`. Do not store them.
+
+### Change the view or seed tests
+
+- MySQL and PostgreSQL compare the `event_history` view with `history_view.sql` at startup. When the view changes, regenerate that file from a fresh server.
+- Tests that insert `results` rows with raw SQL must then run the provider's statement in `crates/ruphish-adapters/tests/support/seeded_audience.rs` or `Inspector::attribute_audience`. Insert recipient events afterwards, with their `participant_id`.
 
 ## Preserve shared-resource semantics
 

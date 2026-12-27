@@ -275,24 +275,45 @@ pub async fn contract(db: &Database) {
     let progress = campaign.progress(due);
     assert_eq!(
         campaign
-            .results()
+            .participants
             .iter()
-            .map(|r| (r.id, r.delivery, progress[&r.id].status))
+            .map(|p| (p.view.label.as_str(), p.delivery, progress[&p.id].status))
             .collect::<Vec<_>>(),
         [
-            (101, DeliveryState::Accepted, "Submitted Data"),
-            (102, DeliveryState::Accepted, "Email Sent"),
-            (103, DeliveryState::Accepted, "Email Sent"),
-            (104, DeliveryState::Accepted, "Email Sent"),
-            (105, DeliveryState::Failed, "Error"),
-            (106, DeliveryState::Ready, "Sending"),
-            (107, DeliveryState::Unknown, "Error"),
+            (
+                "Shared@Example.test",
+                DeliveryState::Accepted,
+                "Submitted Data"
+            ),
+            (
+                "clicked@example.test",
+                DeliveryState::Accepted,
+                "Email Sent"
+            ),
+            ("error@example.test", DeliveryState::Failed, "Error"),
+            ("inflight@example.test", DeliveryState::Unknown, "Error"),
+            ("pending@example.test", DeliveryState::Ready, "Sending"),
+            ("second@example.test", DeliveryState::Accepted, "Email Sent"),
+            ("sent@example.test", DeliveryState::Accepted, "Email Sent"),
         ]
     );
-    assert_eq!(campaign.progress(due - 1)[&106].status, "Scheduled");
+    let person = |label: &str| {
+        let shown = campaign.participants.iter().find(|p| p.view.label == label);
+        shown.unwrap()
+    };
+    assert_eq!(
+        campaign.progress(due - 1)[&person("pending@example.test").id].status,
+        "Scheduled"
+    );
     let sent = 1_583_020_800; // 2020-03-01T00:00:00Z
     assert_eq!(
-        [101, 104, 105, 106].map(|id| progress[&id].send_date),
+        [
+            "Shared@Example.test",
+            "sent@example.test",
+            "error@example.test",
+            "pending@example.test"
+        ]
+        .map(|label| progress[&person(label).id].send_date),
         [
             sent,
             sent,
@@ -302,46 +323,51 @@ pub async fn contract(db: &Database) {
     );
     // Modification is the latest recipient event, or the campaign creation without one.
     assert_eq!(
-        [101, 102, 105].map(|id| progress[&id].modified_date),
+        [
+            "Shared@Example.test",
+            "second@example.test",
+            "error@example.test"
+        ]
+        .map(|label| progress[&person(label).id].modified_date),
         [Some(sent + 300), Some(1_582_979_696), Some(sent)]
     );
-    assert_eq!(campaign.results()[0].recipient.position, "Historical role");
+    let shared = person("Shared@Example.test");
+    assert_eq!(shared.view.name, "Zoë 李");
+    assert_eq!(shared.position, "Historical role");
     // Imported report state comes from the imported report event (207), not a stored flag.
-    assert!(progress[&101].evidence.reported);
+    assert!(progress[&shared.id].evidence.reported);
     assert_eq!(
         campaign
-            .events()
+            .events
             .iter()
-            .map(|e| (e.id, e.recipient_id, e.message.as_str()))
+            .map(|e| (
+                e.id,
+                e.view.as_ref().map(|view| view.label.as_str()),
+                e.message.as_str()
+            ))
             .collect::<Vec<_>>(),
         [
             (201, None, "Campaign Created"),
-            (202, Some(101), "Email Sent"),
-            (203, Some(101), "Email Opened"),
-            (204, Some(101), "Email Opened"),
-            (205, Some(101), "Clicked Link"),
-            (206, Some(101), "Submitted Data"),
-            (207, Some(101), "Email Reported"),
-            (208, Some(105), "Error Sending Email"),
-            (209, None, "Email Opened"),
+            (202, Some("Shared@Example.test"), "Email Sent"),
+            (203, Some("Shared@Example.test"), "Email Opened"),
+            (204, Some("Shared@Example.test"), "Email Opened"),
+            (205, Some("Shared@Example.test"), "Clicked Link"),
+            (206, Some("Shared@Example.test"), "Submitted Data"),
+            (207, Some("Shared@Example.test"), "Email Reported"),
+            (208, Some("error@example.test"), "Error Sending Email"),
+            (209, Some("missing@example.test"), "Email Opened"),
         ]
     );
     assert!(
         campaign
-            .events()
+            .events
             .iter()
             .all(|e| e.details.is_empty() && e.client.is_none())
     );
-    // An imported event whose address matched no recipient keeps it through its attribution.
-    assert_eq!(
-        campaign
-            .events()
-            .iter()
-            .find(|e| e.id == 209)
-            .unwrap()
-            .email,
-        "missing@example.test"
-    );
+    // An imported event whose address matched no recipient shows it, but selects nobody.
+    let unmatched = campaign.events.iter().find(|e| e.id == 209).unwrap();
+    assert!(unmatched.participant.is_none());
+    assert!(unmatched.view.as_ref().unwrap().reference.is_none());
     assert_eq!(
         ruphish_application::campaign::progression(&campaign.progress(0)),
         [1, 1, 1, 1, 1]
@@ -363,18 +389,23 @@ pub async fn contract(db: &Database) {
             .policy
             .is_none()
     );
-    for (owner, campaign_id, expected) in [
+    for (owner, campaign_id, mut expected) in [
         (
             OWNER,
             53,
             vec![
-                (101, "accepted", 0, ""),
-                (102, "accepted", 0, ""),
-                (103, "accepted", 0, ""),
-                (104, "accepted", 0, ""),
-                (105, "failed", 0, ""),
-                (106, "ready", 0, ""),
-                (107, "unknown", 8, "legacy_delivery_outcome_unknown"),
+                ("Shared@Example.test", "accepted", 0, ""),
+                ("second@example.test", "accepted", 0, ""),
+                ("clicked@example.test", "accepted", 0, ""),
+                ("sent@example.test", "accepted", 0, ""),
+                ("error@example.test", "failed", 0, ""),
+                ("pending@example.test", "ready", 0, ""),
+                (
+                    "inflight@example.test",
+                    "unknown",
+                    8,
+                    "legacy_delivery_outcome_unknown",
+                ),
             ],
         ),
         // Cancellation is the state; existing completion also retains the last
@@ -382,13 +413,23 @@ pub async fn contract(db: &Database) {
         (
             OWNER,
             54,
-            vec![(108, "cancelled", 0, "campaign_page_missing")],
+            vec![(
+                "completed@example.test",
+                "cancelled",
+                0,
+                "campaign_page_missing",
+            )],
         ),
-        (OTHER, 55, vec![(109, "ready", 8, "")]),
+        (OTHER, 55, vec![("other@example.test", "ready", 8, "")]),
         (
             OWNER,
             56,
-            vec![(110, "blocked", 0, "campaign_page_missing")],
+            vec![(
+                "blocked@example.test",
+                "blocked",
+                0,
+                "campaign_page_missing",
+            )],
         ),
     ] {
         let deliveries = db
@@ -396,20 +437,27 @@ pub async fn contract(db: &Database) {
             .deliveries(owner, campaign_id, 0, 50)
             .await
             .unwrap();
-        assert_eq!(
-            deliveries
-                .items
-                .iter()
-                .map(|d| (d.id, d.state.as_str(), d.retries, d.code.as_str()))
-                .collect::<Vec<_>>(),
-            expected
-        );
+        let mut rows: Vec<_> = deliveries
+            .items
+            .iter()
+            .map(|d| {
+                (
+                    d.participant.label.as_str(),
+                    d.state.as_str(),
+                    d.retries,
+                    d.code.as_str(),
+                )
+            })
+            .collect();
+        rows.sort();
+        expected.sort();
+        assert_eq!(rows, expected);
         // Queued work keeps its mail log's due time; imported outcomes keep the stored
-        // send date, or Go zero time without a valid one (105).
+        // send date, or Go zero time without a valid one, as for the failed one.
         assert!(deliveries.items.iter().all(|d| d.due
-            == match d.id {
-                101..=104 => 1_583_020_800,
-                105 => ruphish_application::datetime::ZERO_TIMESTAMP.as_second(),
+            == match d.state.as_str() {
+                "accepted" => 1_583_020_800,
+                "failed" => ruphish_application::datetime::ZERO_TIMESTAMP.as_second(),
                 _ => 1_893_456_000,
             }));
     }
@@ -469,20 +517,22 @@ pub async fn deleted_creator_contract(db: &Database) {
     assert_eq!(saved.attribution.created_by, Some(17));
     assert_eq!(saved.attribution.edited_by, Some(18));
     let deliveries = db.campaigns().deliveries(OTHER, 53, 0, 50).await.unwrap();
+    let mut rows: Vec<_> = deliveries
+        .items
+        .iter()
+        .map(|d| (d.participant.label.as_str(), d.state.as_str()))
+        .collect();
+    rows.sort();
     assert_eq!(
-        deliveries
-            .items
-            .iter()
-            .map(|d| (d.id, d.state.as_str()))
-            .collect::<Vec<_>>(),
+        rows,
         vec![
-            (101, "accepted"),
-            (102, "accepted"),
-            (103, "accepted"),
-            (104, "accepted"),
-            (105, "failed"),
-            (106, "ready"),
-            (107, "unknown"),
+            ("Shared@Example.test", "accepted"),
+            ("clicked@example.test", "accepted"),
+            ("error@example.test", "failed"),
+            ("inflight@example.test", "unknown"),
+            ("pending@example.test", "ready"),
+            ("second@example.test", "accepted"),
+            ("sent@example.test", "accepted"),
         ]
     );
     let mailboxes = db.integrations().mailboxes(OTHER).await.unwrap();

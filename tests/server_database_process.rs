@@ -585,7 +585,10 @@ fn uncertain_delivery(
     );
     post(
         base,
-        &format!("/api/campaigns/{id}/delivery/{}", item["id"]),
+        &format!(
+            "/api/campaigns/{id}/delivery/{}",
+            item["participant"]["reference"].as_str().unwrap()
+        ),
         &json!({"generation":item["generation"],"action":"confirm_accepted"}),
     );
     let reconciled = get(&client(), base, &format!("/api/campaigns/{id}/delivery"));
@@ -607,7 +610,10 @@ fn uncertain_delivery(
         &client(),
         base,
         reqwest::Method::POST,
-        &format!("/api/campaigns/{id}/delivery/{}", item["id"]),
+        &format!(
+            "/api/campaigns/{id}/delivery/{}",
+            item["participant"]["reference"].as_str().unwrap()
+        ),
         Some(&json!({"generation":item["generation"],"action":"confirm_accepted"})),
     );
     assert_eq!(stale.status(), 412);
@@ -699,6 +705,7 @@ fn campaign_workflow(
     assert_eq!(campaign["id"], duplicate["id"]);
     let id = campaign["id"].as_i64().unwrap();
     let mut recipients = Vec::new();
+    let mut rid = String::new();
     for _ in 0..2 {
         let mail = smtp.received.recv().unwrap();
         let person = if mail.contains("Subject: Hello Alice") {
@@ -707,6 +714,12 @@ fn campaign_workflow(
             assert!(mail.contains("Subject: Hello Bob"));
             "Bob"
         };
+        if person == "Alice" {
+            // Only the message carries the tracking identifier; no API returns it.
+            let parsed = mail_parser::MessageParser::default().parse(mail.as_bytes());
+            let text = parsed.unwrap().body_text(0).unwrap().into_owned();
+            rid = text.split("rid=").nth(1).unwrap()[..32].to_owned();
+        }
         recipients.push(person);
         assert!(mail.contains("https://training.example.test"));
         smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
@@ -768,12 +781,6 @@ fn campaign_workflow(
     );
     peer.stop();
     let public = format!("http://{}", process.ready()["phish"].as_str().unwrap());
-    let results = campaign["results"].as_array().unwrap();
-    let alice = results
-        .iter()
-        .find(|r| r["email"] == "alice@example.test")
-        .unwrap();
-    let rid = alice["id"].as_str().unwrap();
     let request_public = |method, path: &str| {
         client()
             .request(method, format!("{public}{path}"))
@@ -875,7 +882,10 @@ fn campaign_workflow(
     );
     assert_eq!(page1["recipient_total"], 2);
     assert_eq!(page1["totals"], page2["totals"]);
-    assert_ne!(page1["recipients"][0]["id"], page2["recipients"][0]["id"]);
+    assert_ne!(
+        page1["participants"][0]["participant"],
+        page2["participants"][0]["participant"]
+    );
     let selected = get(
         &client(),
         base,
@@ -890,7 +900,10 @@ fn campaign_workflow(
         &client(),
         base,
         reqwest::Method::GET,
-        &format!("/api/campaigns/{id}/results?recipients=999999"),
+        &format!(
+            "/api/campaigns/{id}/results?participants={}",
+            "0".repeat(32)
+        ),
         None,
     );
     assert_eq!(bad.status(), 404);

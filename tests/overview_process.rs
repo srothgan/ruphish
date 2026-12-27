@@ -367,13 +367,16 @@ fn progression_is_shared_across_summaries_without_inventing_recorded_events() {
             filtered["unique"],
             json!({"accepted":2,"opened":0,"clicked":0,"submitted":2,"reported":0})
         );
-        let recipient = fetch("/api/campaigns/1/results?recipient=5");
+        let recipient = fetch(&format!(
+            "/api/campaigns/1/results?participant={}",
+            seeded_audience::reference(5).as_str()
+        ));
         assert_eq!(
             recipient["progression"],
             json!({"accepted":1,"opened":1,"clicked":1,"submitted":1,"reported":0})
         );
         assert_eq!(
-            recipient["recipients"][0]["counts"],
+            recipient["participants"][0]["counts"],
             json!({"accepted":2,"opened":0,"clicked":0,"submitted":2,"reported":0})
         );
         let unsent = fetch("/api/campaigns/2/summary");

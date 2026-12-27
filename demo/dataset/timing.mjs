@@ -75,7 +75,6 @@ export function pseudonyms(size, key) {
   return numbers.map((number) => ({
     number,
     reference: Array.from({ length: 32 }, () => Math.floor(random() * 16).toString(16)).join(''),
-    label: `participant-${number}@pseudonymous.invalid`,
   }));
 }
 

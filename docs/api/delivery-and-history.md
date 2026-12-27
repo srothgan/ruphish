@@ -5,7 +5,7 @@ sidebar:
   order: 22
 ---
 
-Delivery endpoints expose SMTP work independently of participant interactions. Reads require `view_objects`; recovery requires `modify_objects`. Numeric recipient IDs on these paths are internal result-row IDs, not public `rid` tokens. Participant interactions have their own [event history](#get-apicampaignsidparticipantsparticipantevents), addressed by participant reference.
+Delivery endpoints expose SMTP work independently of participant interactions. Reads require `view_objects`; recovery requires `modify_objects`. Rows and paths identify a person by [participant reference](results-and-exports.md#participants). Interactions have their own [event history](#get-apicampaignsidparticipantsparticipantevents).
 
 ## GET `/api/campaigns/{id}/delivery`
 
@@ -14,7 +14,7 @@ Read the queue state and attempt summaries.
 **Request:** Query: campaign::request::DeliveryPage. **Response:** `200 OK`, `campaign::reads::Delivery` as `application/json`.
 
 ```sh
-curl --request GET "$RUPHISH_URL/api/campaigns/1/delivery?sort=email&order=asc&limit=50" \
+curl --request GET "$RUPHISH_URL/api/campaigns/1/delivery?sort=participant&order=asc&limit=50" \
   --header "Authorization: Bearer $RUPHISH_API_KEY"
 ```
 
@@ -71,10 +71,11 @@ Example response:
   },
   "items": [
     {
-      "id": 1,
-      "participant": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
-      "rid": "AbCd1234",
-      "email": "ada@example.com",
+      "participant": {
+        "reference": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
+        "label": "ada@example.com",
+        "name": "Ada Lovelace"
+      },
       "attempt_count": 0,
       "state": "ready",
       "due": 1893456000,
@@ -102,8 +103,11 @@ Example response:
 | `sort` | `pagination::DeliverySort or null` | Optional sort field. |
 | `order` | `SortDirection or null` | Optional sort direction. |
 | `cursor` | `string` | Opaque sorted continuation token. |
+| `participant` | `string or null` | Return only this participant. |
 
-With `sort`, use `priority`, `email`, `state`, `due`, or `attempt_count`; `order` is `asc` or `desc`. Keep `after` at zero and supply returned `next_cursor` as URL-encoded `cursor`. A sorted page size is 1–200, default 50. Keep campaign, caller, sort, and order unchanged between pages. Without sorting, use numeric `after` and returned `next_after`; `order` and `cursor` are not accepted in that mode.
+With `sort`, use `priority`, `participant`, `state`, `due`, or `attempt_count`; `order` is `asc` or `desc`. Keep `after` at zero and supply returned `next_cursor` as URL-encoded `cursor`. A sorted page size is 1–200, default 50. Keep campaign, caller, sort, and order unchanged between pages. Without sorting, use numeric `after` and returned `next_after`; `order` and `cursor` are not accepted in that mode. Do not rely on the order of unsorted rows.
+
+`participant` returns that single row without continuation. Combining it with any other query field, or sending a malformed reference, returns `400`; a reference from another campaign returns `404`.
 
 ### Response fields
 
@@ -112,17 +116,14 @@ With `sort`, use `priority`, `email`, `state`, `due`, or `attempt_count`; `order
 | `next_cursor` | `string or null` | Selection-bound continuation for explicit sorted queries. |
 | `campaign` | `Header` | Campaign metadata. |
 | `counts` | `object` | Sparse state counts: omitted states have zero rows; the map itself is required. |
-| `items` | `DeliveryRow[]` | Recipients in the requested page. |
-| `next_after` | `integer or null` | Next recipient cursor. |
+| `items` | `DeliveryRow[]` | Participants in the requested page. |
+| `next_after` | `integer or null` | Continuation for an unsorted query. |
 | `policy` | `Policy or null` | Effective presence-only policy. |
 | `mailer_enabled` | `boolean` | Whether this process runs delivery workers. |
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `id` | `integer` | Internal recipient identity. |
-| `participant` | `string or null` | Reference that selects this recipient's event history. Null in a pseudonymous campaign, whose delivery view never connects an address to its participant. |
-| `rid` | `string` | Opaque public recipient identifier. |
-| `email` | `string` | Administrator-supplied recipient address. |
+| `participant` | `ParticipantView` | The person this row is about. See [participants](results-and-exports.md#participants). |
 | `attempt_count` | `integer` | Total persisted attempts. |
 | `state` | `DeliveryState` | Transport state. |
 | `due` | `integer` | Next or last due UTC seconds. |
@@ -157,20 +158,20 @@ With `sort`, use `priority`, `email`, `state`, `due`, or `attempt_count`; `order
 | `state` | `AttemptState` | Recorded outcome. |
 | `stage` | `string` | Protocol stage if known. |
 | `smtp_code` | `integer or null` | SMTP response if known. |
-| `message_id` | `string` | Delivery correlation identifier. |
+| `message_id` | `string or null` | Message-ID for finding the message in mail-server logs. Null in a pseudonymous campaign, because those logs name the recipient. |
 
 Attempt states are `preparing`, `submitting`, `retry`, `accepted`, `failed`, `unknown`, `blocked`, `cancelled`, and `abandoned`. An abandoned preparation never reached an authorized SMTP submission. Attempt timestamps are Unix seconds. `smtp_code` is null when no SMTP reply code was received.
 
-## GET `/api/campaigns/{id}/delivery/{recipient_id}/attempts`
+## GET `/api/campaigns/{id}/delivery/{participant}/attempts`
 
-Read one recipient’s delivery attempts.
+Read one participant’s delivery attempts.
 
 **Request:** Query: campaign::request::HistoryPage. **Response:** `200 OK`, `campaign::reads::Attempts` as `application/json`.
 
-This independent example shows a recipient whose delivery has completed. A page holds at most 100 attempts, newest first. Pass `next_attempt` as the optional exclusive cursor `before` to continue.
+This independent example shows a participant whose delivery has completed. A page holds at most 100 attempts, newest first. Pass `next_attempt` as the optional exclusive cursor `before` to continue.
 
 ```sh
-curl --request GET "$RUPHISH_URL/api/campaigns/1/delivery/1/attempts" \
+curl --request GET "$RUPHISH_URL/api/campaigns/1/delivery/5f0c6d0e9b7a4c0f8a4be2c1d3f60718/attempts" \
   --header "Authorization: Bearer $RUPHISH_API_KEY"
 ```
 
@@ -178,8 +179,7 @@ Example response:
 
 ```json
 {
-  "result_id": 1,
-  "email": "ada@example.com",
+  "participant": "5f0c6d0e9b7a4c0f8a4be2c1d3f60718",
   "attempts": [
     {
       "generation": 1,
@@ -197,8 +197,7 @@ Example response:
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
-| `result_id` | `integer` | Recipient identity. |
-| `email` | `string` | Administrator-supplied address. |
+| `participant` | `string` | The requested reference. |
 | `attempts` | `Attempt[]` | Attempt page. |
 | `next_attempt` | `integer or null` | Older-attempt continuation. |
 
@@ -208,7 +207,7 @@ Read one participant’s events as editable records.
 
 **Request:** Query: campaign::request::HistoryPage. **Response:** `200 OK`, `campaign::reads::ParticipantHistory` as `application/json`.
 
-`participant` is the reference from the delivery row or, in a pseudonymous campaign, from [results](results-and-exports.md#reporting-mode). It is valid only within its campaign; any other value returns `404`. A page holds at most 100 events, newest first. Pass `next_event` as the optional exclusive cursor `before` to continue.
+`participant` is the `reference` from a delivery row or from [results](results-and-exports.md#participants). It is valid only within its campaign; any other value returns `404`. A page holds at most 100 events, newest first. Pass `next_event` as the optional exclusive cursor `before` to continue.
 
 ```sh
 curl --request GET "$RUPHISH_URL/api/campaigns/1/participants/5f0c6d0e9b7a4c0f8a4be2c1d3f60718/events" \
@@ -268,7 +267,7 @@ Example response:
 
 Each event’s `record` is the current [editable event record](event-corrections.md#response-fields); its `client` is always null in a pseudonymous campaign. Historical event details are sanitized JSON strings.
 
-## POST `/api/campaigns/{id}/delivery/{recipient_id}`
+## POST `/api/campaigns/{id}/delivery/{participant}`
 
 Apply an explicit recovery decision to the reviewed delivery generation.
 
@@ -286,7 +285,7 @@ Request body (`request.json`):
 ```
 
 ```sh
-curl --request POST "$RUPHISH_URL/api/campaigns/1/delivery/1" \
+curl --request POST "$RUPHISH_URL/api/campaigns/1/delivery/5f0c6d0e9b7a4c0f8a4be2c1d3f60718" \
   --header "Authorization: Bearer $RUPHISH_API_KEY" \
   --header "Content-Type: application/json" \
   --data-binary @request.json

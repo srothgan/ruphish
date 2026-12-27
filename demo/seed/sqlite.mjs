@@ -283,17 +283,16 @@ export function seed(db, data, { administrator = 'demo', participantOrigin } = {
           group.id,
         );
       }
-      // As at launch, participants are numbered in a random order that hides the audience order.
+      // Stored in the order the campaign numbers its participants.
       const participants = new Map(
-        results
-          .map((r) => ({ id: r.id, reference: randomBytes(16).toString('hex') }))
-          .sort((a, b) => (a.reference < b.reference ? -1 : 1))
-          .map(({ id, reference }) => [
-            id,
+        [...results]
+          .sort((a, b) => a.participant.number - b.participant.number)
+          .map((r) => [
+            r.id,
             insert(
               'INSERT INTO ruphish_participants(campaign_id,reference) VALUES(?,?)',
               c.id,
-              reference,
+              r.participant.reference,
             ),
           ]),
       );

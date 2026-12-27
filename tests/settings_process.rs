@@ -290,7 +290,7 @@ fn company_policy_authorization_domains_integrations_and_closure_survive_restart
         409
     );
     let first = campaign(&c, &base, key, "https://policy.example.test");
-    let rid = first["results"][0]["id"].as_str().unwrap();
+    let rid = tracking_id(directory.path(), &first);
     let visit = || {
         c.get(format!("{public}/?rid={rid}"))
             .header("x-forwarded-host", "policy.example.test")

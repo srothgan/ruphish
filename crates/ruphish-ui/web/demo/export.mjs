@@ -97,26 +97,24 @@ export function workbook(sheets) {
   return zip(files);
 }
 
-const recipientHeaders = [
-  'Recipient ID',
-  'Email',
+const participantHeaders = [
+  'Participant',
+  'Participant reference',
   'Name',
+  'Position',
   'Delivery',
   'Accepted events',
   'Open events',
   'Click events',
   'Submission events',
   'Report events',
-  'First Name',
-  'Last Name',
-  'Position',
   'Send Date (UTC)',
   'Modified Date (UTC)',
 ];
 const eventHeaders = [
   'Event ID',
-  'Recipient ID',
-  'Email',
+  'Participant',
+  'Participant reference',
   'Time (UTC)',
   'Event',
   'Source',
@@ -127,19 +125,6 @@ const eventHeaders = [
   'Device',
 ];
 
-const participantHeaders = [
-  'Participant',
-  'Participant reference',
-  ...recipientHeaders.slice(3, 9),
-  ...recipientHeaders.slice(12),
-];
-const participantEventHeaders = [
-  'Event ID',
-  'Participant',
-  'Participant reference',
-  ...eventHeaders.slice(3, 8),
-];
-
 // UTC seconds as a cell; Go zero time stays blank, as in production exports.
 function secondsDate(seconds) {
   return Number.isSafeInteger(seconds) && seconds !== -62135596800
@@ -148,9 +133,6 @@ function secondsDate(seconds) {
 }
 
 export function exportResponse(value, query) {
-  const hidden = value.reporting_mode === 'pseudonymous';
-  const people = hidden ? value.participants : value.recipients;
-  const noun = hidden ? 'participant' : 'recipient';
   const format = query.get('format') ?? 'csv';
   const scope = query.get('scope') ?? 'recipients';
   if (
@@ -172,15 +154,16 @@ export function exportResponse(value, query) {
     const rows =
       scope === 'events'
         ? value.events.map((e) => ({
-            ...(hidden ? { participant: e.participant?.label ?? null } : { email: e.email }),
+            participant: e.participant?.label ?? null,
             time: e.time,
             event: eventLabel(e.kind),
             source: e.source,
             password_present: e.password_present,
             client: e.client ?? null,
           }))
-        : people.map((r) => ({
-            ...(hidden ? { participant: r.participant.label } : { email: r.email, name: r.name }),
+        : value.participants.map((r) => ({
+            participant: r.participant.label,
+            name: r.participant.name,
             delivery: r.delivery,
             sent: r.counts.accepted,
             opened: r.counts.opened,
@@ -192,36 +175,39 @@ export function exportResponse(value, query) {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
   }
-  const recipients = [
-    hidden ? participantHeaders : recipientHeaders,
-    ...people.map((r) => [
-      ...(hidden ? [r.participant.label, r.participant.reference] : [r.id, r.email, r.name]),
+  const participants = [
+    participantHeaders,
+    ...value.participants.map((r) => [
+      r.participant.label,
+      r.participant.reference,
+      r.participant.name,
+      r.position,
       r.delivery,
       ...countValues(r.counts),
-      ...(hidden ? [] : [r.first_name ?? '', r.last_name ?? '', r.position ?? '']),
       secondsDate(r.send_date),
       secondsDate(r.modified_date),
     ]),
   ];
   const events = [
-    hidden ? participantEventHeaders : eventHeaders,
+    eventHeaders,
     ...value.events.map((e) => [
       e.id,
-      ...(hidden
-        ? [e.participant?.label ?? '', e.participant?.reference ?? '']
-        : [e.recipient_id ?? '', e.email]),
+      e.participant?.label ?? '',
+      e.participant?.reference ?? '',
       e.time,
       eventLabel(e.kind),
       e.source,
       e.password_present === null ? '' : String(e.password_present),
       e.edited ?? false,
-      ...(hidden ? [] : [e.client?.browser ?? '', e.client?.os ?? '', e.client?.device ?? '']),
+      e.client?.browser ?? '',
+      e.client?.os ?? '',
+      e.client?.device ?? '',
     ]),
   ];
   let bytes;
   let mime;
   if (format === 'csv') {
-    bytes = csv(scope === 'events' ? events : recipients);
+    bytes = csv(scope === 'events' ? events : participants);
     mime = 'text/csv; charset=utf-8';
   } else {
     const summary = [
@@ -231,10 +217,10 @@ export function exportResponse(value, query) {
       ['Audience', value.audience],
       ['From (inclusive UTC seconds)', query.has('from') ? Number(query.get('from')) : ''],
       ['Until (exclusive UTC seconds)', query.has('until') ? Number(query.get('until')) : ''],
-      [hidden ? 'Participant search' : 'Recipient search', query.get('search') ?? ''],
+      ['Participant search', query.get('search') ?? ''],
       [
-        hidden ? 'Selected participant references' : 'Selected recipient IDs',
-        query.get(`${noun}s`) ?? query.get(noun) ?? '',
+        'Selected participant references',
+        query.get('participants') ?? query.get('participant') ?? '',
       ],
       ['Event filter', query.get('event') ?? ''],
       ['Source filter', query.get('source') ?? ''],
@@ -247,17 +233,17 @@ export function exportResponse(value, query) {
       'Reported',
     ].entries()) {
       summary.push(
-        [`${name} unique ${noun}s`, value.unique[metrics[index]]],
+        [`${name} unique participants`, value.unique[metrics[index]]],
         [`${name} total events`, value.totals[metrics[index]]],
       );
     }
     summary.push(
       ['Filtered event rows', value.event_total],
-      [`Filtered ${noun} rows`, value.recipient_total],
+      ['Filtered participant rows', value.recipient_total],
     );
     bytes = workbook([
       ['Summary', summary],
-      ...(scope !== 'events' ? [[hidden ? 'Participants' : 'Recipients', recipients]] : []),
+      ...(scope !== 'events' ? [['Participants', participants]] : []),
       ...(scope !== 'recipients' ? [['Events', events]] : []),
     ]);
     mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';

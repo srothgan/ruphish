@@ -20,6 +20,8 @@ const settingsFeedback = scenario === 'settings-feedback';
 const recipientEditor = ['recipient-editor', 'recipient-create', 'recipient-duplicate'].includes(
   scenario,
 );
+/** The synthetic participant reference of a recipient of an identified campaign. */
+const participant = (recipient) => recipient.toString(16).padStart(32, '0');
 const returnOrigin =
   '/campaigns/2/results?source=public&event=link_clicked&from=0&until=1999999999&sort=name&order=desc&offset=1&limit=25';
 const path =
@@ -115,16 +117,16 @@ const path =
     'results-refresh': '/campaigns/2/results',
     'recipient-return': returnOrigin,
     'recipient-error-return':
-      '/campaigns/2/results/recipients/999999?return_to=' + encodeURIComponent(returnOrigin),
-    'recipient-direct': '/campaigns/2/results/recipients/20003',
-    'recipient-foreign-return':
-      '/campaigns/2/results/recipients/20003?return_to=%2Fcampaigns%2F3%2Fresults%3Foffset%3D50',
+      `/campaigns/2/results/recipients/${participant(999999)}?return_to=` +
+      encodeURIComponent(returnOrigin),
+    'recipient-direct': `/campaigns/2/results/recipients/${participant(20003)}`,
+    'recipient-foreign-return': `/campaigns/2/results/recipients/${participant(20003)}?return_to=%2Fcampaigns%2F3%2Fresults%3Foffset%3D50`,
     'pseudonymous-results': '/campaigns/5/results',
-    'delivery-missing': '/campaigns/2/delivery?recipient=999999',
+    'delivery-missing': `/campaigns/2/delivery?recipient=${participant(999999)}`,
     'delivery-refresh': '/campaigns/2/delivery',
-    'event-editor': '/campaigns/2/delivery?recipient=20003',
-    'event-editor-stale-403': '/campaigns/2/delivery?recipient=20003',
-    'event-editor-stale-404': '/campaigns/2/delivery?recipient=20003',
+    'event-editor': `/campaigns/2/delivery?recipient=${participant(20003)}`,
+    'event-editor-stale-403': `/campaigns/2/delivery?recipient=${participant(20003)}`,
+    'event-editor-stale-404': `/campaigns/2/delivery?recipient=${participant(20003)}`,
     'completed-direct': '/campaigns/2/results',
     bookmark: '/campaigns/2?source=mailbox#history',
     dashboard: '/',
@@ -428,6 +430,7 @@ if (scenario === 'sort-directory') {
   }));
 }
 const api = createDemoApi({ now, data, storage: { getItem: () => '1' } });
+const isSample = (row) => row.participant.reference === participant(20003);
 const requests = [];
 const changes = [];
 let failure =
@@ -802,7 +805,7 @@ globalThis.fetch = async (request, options) => {
       release = resolve;
     });
   }
-  if (holdHistory && url.pathname === '/api/campaigns/2/delivery/20003/attempts') {
+  if (holdHistory && url.pathname === `/api/campaigns/2/delivery/${participant(20003)}/attempts`) {
     holdHistory = false;
     return new Promise((resolve) => {
       releaseHistory = () =>
@@ -825,12 +828,12 @@ globalThis.fetch = async (request, options) => {
     const response = await api.execute(request, options);
     const value = await response.json();
     if (resultsMode === 'reordered') {
-      value.recipients.reverse();
-      value.recipients.find((row) => row.id === 20003).email = 'updated@example.test';
+      value.participants.reverse();
+      value.participants.find(isSample).participant.label = 'updated@example.test';
     } else if (resultsMode === 'removed') {
-      value.recipients = value.recipients.filter((row) => row.id !== 20003);
+      value.participants = value.participants.filter((row) => !isSample(row));
     } else if (resultsMode === 'empty') {
-      value.recipients = [];
+      value.participants = [];
       value.recipient_total = 0;
     }
     return new Response(JSON.stringify(value), {
@@ -848,9 +851,9 @@ globalThis.fetch = async (request, options) => {
     const value = await response.json();
     if (deliveryMode === 'reordered') {
       value.items.reverse();
-      value.items.find((row) => row.id === 20003).email = 'updated@example.test';
+      value.items.find(isSample).participant.label = 'updated@example.test';
     } else if (deliveryMode === 'removed') {
-      value.items = value.items.filter((row) => row.id !== 20003);
+      value.items = value.items.filter((row) => !isSample(row));
     } else if (deliveryMode === 'empty') {
       value.items = [];
       value.next_after = null;
@@ -2980,7 +2983,7 @@ if (scenario === 'results-refresh') {
   const rows = () => [...document.querySelectorAll('.recipient-outcome')];
   const id = (row) => new URL(row.querySelector('a').href).pathname.split('/').at(-1);
   const original = rows().map(id);
-  const retained = rows().find((row) => id(row) === '20003');
+  const retained = rows().find((row) => id(row) === participant(20003));
   assert.ok(retained);
   const refresh = () => document.querySelector('.refresh-indicator').closest('button').click();
   resultsMode = 'reordered';
@@ -2988,7 +2991,7 @@ if (scenario === 'results-refresh') {
   await until(() => settled() && retained.textContent.includes('updated@example.test'));
   assert.deepEqual(rows().map(id), [...original].reverse());
   assert.equal(
-    rows().find((row) => id(row) === '20003'),
+    rows().find((row) => id(row) === participant(20003)),
     retained,
   );
   resultsMode = 'failure';
@@ -2998,16 +3001,16 @@ if (scenario === 'results-refresh') {
     () => requests.length > before && settled() && document.querySelector('.query-refresh-error'),
   );
   assert.equal(
-    rows().find((row) => id(row) === '20003'),
+    rows().find((row) => id(row) === participant(20003)),
     retained,
   );
   assert.ok(retained.textContent.includes('updated@example.test'));
   resultsMode = 'removed';
   refresh();
-  await until(() => settled() && !rows().some((row) => id(row) === '20003'));
+  await until(() => settled() && !rows().some((row) => id(row) === participant(20003)));
   assert.deepEqual(
     rows().map(id),
-    original.filter((value) => value !== '20003'),
+    original.filter((value) => value !== participant(20003)),
   );
   resultsMode = 'empty';
   refresh();
@@ -3037,11 +3040,11 @@ if (scenario.startsWith('recipient-') && !recipientEditor) {
       .filter(
         (url) =>
           url.pathname === '/api/campaigns/2/results' &&
-          url.searchParams.get('recipient') === recipient,
+          url.searchParams.get('participant') === recipient,
       );
     assert.ok(history.length > 0);
     for (const url of history) {
-      for (const key of ['source', 'event', 'from', 'until', 'recipients', 'return_to']) {
+      for (const key of ['source', 'event', 'from', 'until', 'participants', 'return_to']) {
         assert.equal(url.searchParams.has(key), false, 'recipient history must not inherit ' + key);
       }
       assert.equal(url.searchParams.get('event_order'), 'asc');
@@ -3075,8 +3078,8 @@ if (scenario.startsWith('recipient-') && !recipientEditor) {
 if (scenario === 'delivery-missing') {
   await until(() => document.querySelector('.query-failure [role="alert"]'));
   assert.equal(document.querySelectorAll('.recipient-summary').length, 0);
-  assert.ok(requests.includes('/api/campaigns/2/delivery?after=999998&limit=1'));
-  assert.equal(win.location.search, '?recipient=999999');
+  assert.ok(requests.includes(`/api/campaigns/2/delivery?participant=${participant(999999)}`));
+  assert.equal(win.location.search, `?recipient=${participant(999999)}`);
   process.exit(0);
 }
 
@@ -3093,11 +3096,13 @@ if (scenario === 'delivery-refresh') {
   );
   pagination()[0].click();
   await until(() => settled() && document.querySelector('.recipient-toggle').id === first);
-  const toggle = document.querySelector('#recipient-toggle-20003');
+  const toggleId = `#recipient-toggle-${participant(20003)}`;
+  const historyId = `#recipient-history-${participant(20003)}`;
+  const toggle = document.querySelector(toggleId);
   toggle.click();
-  await until(() => document.querySelector('#recipient-history-20003 .delivery-timeline li'));
+  await until(() => document.querySelector(`${historyId} .delivery-timeline li`));
   const summary = toggle.closest('tr');
-  const history = document.querySelector('#recipient-history-20003');
+  const history = document.querySelector(historyId);
   const originalOrder = [...document.querySelectorAll('.recipient-toggle')].map(
     (button) => button.id,
   );
@@ -3106,9 +3111,9 @@ if (scenario === 'delivery-refresh') {
   holdDelivery = true;
   refresh();
   await until(() => releaseDelivery);
-  assert.equal(document.querySelector('#recipient-toggle-20003'), toggle);
+  assert.equal(document.querySelector(toggleId), toggle);
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(document.querySelector('#recipient-history-20003'), history);
+  assert.equal(document.querySelector(historyId), history);
   assert.ok(
     history.querySelector('.delivery-timeline li'),
     'confirmed history remains while refreshing',
@@ -3120,17 +3125,13 @@ if (scenario === 'delivery-refresh') {
     [...document.querySelectorAll('.recipient-toggle')].map((button) => button.id),
     originalOrder.toReversed(),
   );
-  assert.equal(
-    document.querySelector('#recipient-toggle-20003'),
-    toggle,
-    'reordering preserves recipient identity',
-  );
-  assert.equal(document.querySelector('#recipient-history-20003'), history);
+  assert.equal(document.querySelector(toggleId), toggle, 'reordering preserves recipient identity');
+  assert.equal(document.querySelector(historyId), history);
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
   deliveryMode = 'removed';
   refresh();
-  await until(() => settled() && !document.querySelector('#recipient-toggle-20003'));
-  assert.equal(document.querySelector('#recipient-history-20003'), null);
+  await until(() => settled() && !document.querySelector(toggleId));
+  assert.equal(document.querySelector(historyId), null);
   assert.ok(
     [...document.querySelectorAll('.recipient-toggle')].every(
       (button) => button.getAttribute('aria-expanded') === 'false',
@@ -3166,16 +3167,33 @@ if (scenario === 'pseudonymous-results') {
       .getAttribute('href')
       .startsWith(`/campaigns/5/results/recipients/${participant.reference}?`),
   );
-  assert.ok(link.closest('tr').textContent.includes(person.participant.label));
+  const label = `participant-${person.participant.number}@pseudonymous.invalid`;
+  assert.ok(link.closest('tr').textContent.includes(label));
   link.click();
   const button = (name) =>
     [...document.querySelectorAll('button')].find((node) => node.textContent.trim() === name);
-  await until(() => settled() && button('Ereignisse bearbeiten'));
-  assert.ok(document.querySelector('h1').textContent.includes(person.participant.label));
+  await until(() => settled() && document.querySelector('.recipient-observation'));
+  assert.ok(document.querySelector('h1').textContent.includes(label));
+  assert.equal(button('Ereignisse bearbeiten'), undefined, 'events are corrected under Sending');
+  assertNobodyNamed();
+
+  // Sending names nobody either, and is where the participant's events are corrected.
+  document.querySelector('a.breadcrumb').click();
+  const sending = () =>
+    document.querySelector('.campaign-sections a[href="/campaigns/5/delivery"]');
+  await until(() => settled() && sending());
+  sending().click();
+  const toggle = () => document.querySelector(`#recipient-toggle-${person.participant.reference}`);
+  await until(() => settled() && toggle());
+  assert.ok(toggle().closest('tr').textContent.includes(label));
+  assertNobodyNamed();
+  toggle().click();
+  await until(() => settled() && document.querySelector('.delivery-timeline li'));
+  assert.equal(document.querySelector('.attempt-message-id'), null);
   assertNobodyNamed();
 
   const before = person.events.length;
-  const observations = () => document.querySelectorAll('.recipient-observation').length;
+  const observations = () => document.querySelectorAll('.delivery-timeline li').length;
   const observed = observations();
   button('Ereignisse bearbeiten').click();
   await until(() => document.querySelector('.event-review > button'));

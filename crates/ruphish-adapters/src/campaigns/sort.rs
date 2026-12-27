@@ -92,7 +92,7 @@ pub(crate) fn delivery(sort: DeliverySort) -> (String, String, String) {
             "CASE state WHEN 'unknown' THEN '0' WHEN 'blocked' THEN '1' WHEN 'failed' THEN '2' WHEN 'accepted' THEN '4' WHEN 'cancelled' THEN '5' ELSE '3' END",
             "CASE WHEN state IN ('ready','preparing','submitting','retry') THEN due ELSE 0 END",
         ),
-        DeliverySort::Email => ("1", "email", "0"),
+        DeliverySort::Participant => ("1", "CASE WHEN number=0 THEN label ELSE '' END", "number"),
         DeliverySort::State => ("1", "state", "0"),
         DeliverySort::Due => ("1", "''", "due"),
         DeliverySort::AttemptCount => ("1", "''", "attempt_count"),

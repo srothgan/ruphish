@@ -1,5 +1,6 @@
 //! Actual provider reads and downloaded artifacts across page boundaries.
 use super::*;
+use ruphish_application::campaign::DeliverySelection;
 use ruphish_domain::{
     pagination::{Cursor as SortedCursor, DeliverySort, DirectorySort, SortedPage},
     reporting::{EventSort, RecipientSort, SortDirection},
@@ -88,7 +89,7 @@ async fn exercise(db: &Database) {
     }
     for (sort, ascending, descending) in [
         (
-            DeliverySort::Email,
+            DeliverySort::Participant,
             vec![9002, 9004, 9003, 9005, 9001],
             vec![9001, 9005, 9003, 9004, 9002],
         ),
@@ -121,10 +122,10 @@ async fn exercise(db: &Database) {
             let mut actual = Vec::new();
             loop {
                 let page = store
-                    .deliveries_sorted(actor, 900, 0, 2, Some(selection.clone()))
+                    .select_deliveries(actor, 900, DeliverySelection::Sorted(selection.clone()), 2)
                     .await
                     .unwrap();
-                actual.extend(page.items.into_iter().map(|row| row.id));
+                actual.extend(page.items.iter().map(|row| result(&row.participant)));
                 let Some(next) = page.next_cursor else {
                     break;
                 };
@@ -137,46 +138,47 @@ async fn exercise(db: &Database) {
         }
     }
     let reports = db.reporting();
+    // Participants that sort alike follow in the order of their labels.
     for (sort, ascending, descending) in [
         (
-            RecipientSort::Email,
+            RecipientSort::Participant,
             vec![9002, 9004, 9003, 9005, 9001],
             vec![9001, 9005, 9003, 9004, 9002],
         ),
         (
             RecipientSort::Name,
-            vec![9003, 9001, 9002, 9004, 9005],
-            vec![9005, 9004, 9001, 9002, 9003],
+            vec![9003, 9002, 9001, 9004, 9005],
+            vec![9005, 9004, 9002, 9001, 9003],
         ),
         (
             RecipientSort::Delivery,
-            vec![9001, 9003, 9004, 9002, 9005],
-            vec![9002, 9005, 9004, 9001, 9003],
+            vec![9003, 9001, 9004, 9002, 9005],
+            vec![9002, 9005, 9004, 9003, 9001],
         ),
         (
             RecipientSort::Accepted,
-            vec![9001, 9002, 9003, 9004, 9005],
-            vec![9001, 9002, 9003, 9004, 9005],
+            vec![9002, 9004, 9003, 9005, 9001],
+            vec![9002, 9004, 9003, 9005, 9001],
         ),
         (
             RecipientSort::Opened,
-            vec![9001, 9003, 9005, 9004, 9002],
-            vec![9002, 9004, 9001, 9003, 9005],
+            vec![9003, 9005, 9001, 9004, 9002],
+            vec![9002, 9004, 9003, 9005, 9001],
         ),
         (
             RecipientSort::Clicked,
-            vec![9001, 9002, 9003, 9004, 9005],
-            vec![9001, 9002, 9003, 9004, 9005],
+            vec![9002, 9004, 9003, 9005, 9001],
+            vec![9002, 9004, 9003, 9005, 9001],
         ),
         (
             RecipientSort::Submitted,
-            vec![9001, 9002, 9004, 9003, 9005],
-            vec![9003, 9005, 9001, 9002, 9004],
+            vec![9002, 9004, 9001, 9003, 9005],
+            vec![9003, 9005, 9002, 9004, 9001],
         ),
         (
             RecipientSort::Reported,
-            vec![9001, 9002, 9003, 9004, 9005],
-            vec![9001, 9002, 9003, 9004, 9005],
+            vec![9002, 9004, 9003, 9005, 9001],
+            vec![9002, 9004, 9003, 9005, 9001],
         ),
     ] {
         for (order, expected) in [
@@ -190,7 +192,7 @@ async fn exercise(db: &Database) {
                         actor,
                         900,
                         reporting::Filter {
-                            sort: Some(sort),
+                            sort,
                             order,
                             limit: 2,
                             offset,
@@ -200,14 +202,7 @@ async fn exercise(db: &Database) {
                     .await
                     .unwrap();
                 assert_eq!(page.recipient_total, 5);
-                actual.extend(
-                    page.rows
-                        .identified()
-                        .unwrap()
-                        .0
-                        .iter()
-                        .map(|row| row.subject.id),
-                );
+                actual.extend(page.participants.iter().map(|row| result(&row.participant)));
             }
             assert_eq!(actual, expected);
             let download = reports
@@ -215,7 +210,7 @@ async fn exercise(db: &Database) {
                     actor,
                     900,
                     reporting::Filter {
-                        sort: Some(sort),
+                        sort,
                         order,
                         limit: 2,
                         offset: 2,
@@ -231,11 +226,11 @@ async fn exercise(db: &Database) {
                 .headers()
                 .unwrap()
                 .iter()
-                .position(|v| v == "Recipient ID")
+                .position(|v| v == "Participant reference")
                 .unwrap();
             let exported: Vec<i64> = csv
                 .records()
-                .map(|row| row.unwrap()[column].parse().unwrap())
+                .map(|row| i64::from_str_radix(&row.unwrap()[column], 16).unwrap())
                 .collect();
             assert_eq!(exported, expected, "export must use complete sorted set");
         }
@@ -278,7 +273,7 @@ async fn exercise(db: &Database) {
                 )
                 .await
                 .unwrap();
-            actual.extend(page.rows.identified().unwrap().1.iter().map(|row| row.id));
+            actual.extend(page.events.iter().map(|row| row.id));
         }
         assert_eq!(actual, expected);
     }
@@ -287,7 +282,7 @@ async fn exercise(db: &Database) {
             actor,
             900,
             reporting::Filter {
-                sort: Some(RecipientSort::Opened),
+                sort: RecipientSort::Opened,
                 order: SortDirection::Desc,
                 event: vec![ruphish_domain::events::Kind::EmailOpened],
                 limit: 1,
@@ -298,7 +293,7 @@ async fn exercise(db: &Database) {
         .await
         .unwrap();
     assert_eq!(filtered.recipient_total, 2);
-    assert_eq!(filtered.rows.identified().unwrap().0[0].subject.id, 9004);
+    assert_eq!(result(&filtered.participants[0].participant), 9004);
     assert_eq!(
         reports
             .analysis(
@@ -357,7 +352,7 @@ async fn exercise(db: &Database) {
             actor,
             900,
             reporting::Filter {
-                recipient: Some(9002),
+                participant: Some(reference(9002)),
                 event: vec![
                     ruphish_domain::events::Kind::EmailOpened,
                     ruphish_domain::events::Kind::FormSubmitted,
@@ -607,16 +602,16 @@ async fn workflow_sorting(db: &Database) {
         let mut actual = Vec::new();
         loop {
             let page = store
-                .deliveries_sorted(actor, 980, 0, 2, Some(selection.clone()))
+                .select_deliveries(actor, 980, DeliverySelection::Sorted(selection.clone()), 2)
                 .await
                 .unwrap();
-            actual.extend(page.items.into_iter().map(|row| row.id));
+            actual.extend(page.items.iter().map(|row| result(&row.participant)));
             let Some(next) = page.next_cursor else {
                 break;
             };
             let cursor: SortedCursor<DeliverySort> = serde_json::from_str(&next).unwrap();
             assert!(cursor.valid(&DeliverySort::Priority, order, "delivery-priority"));
-            assert!(!cursor.valid(&DeliverySort::Email, order, "delivery-priority"));
+            assert!(!cursor.valid(&DeliverySort::Participant, order, "delivery-priority"));
             selection.after = Some(cursor.position);
             assert!(
                 actual.len() <= expected.len(),
@@ -632,8 +627,8 @@ const UNKNOWN_TRANSPORT: &str = "UPDATE ruphish_delivery SET state='unknown' WHE
 async fn delivery_states(db: &Database) {
     let actor = db.accounts().by_name("admin").await.unwrap().identity;
     for (order, expected) in [
-        (SortDirection::Asc, vec![9001, 9003, 9004, 9002, 9005]),
-        (SortDirection::Desc, vec![9005, 9002, 9004, 9001, 9003]),
+        (SortDirection::Asc, vec![9003, 9001, 9004, 9002, 9005]),
+        (SortDirection::Desc, vec![9005, 9002, 9004, 9003, 9001]),
     ] {
         let snapshot = db
             .reporting()
@@ -641,7 +636,7 @@ async fn delivery_states(db: &Database) {
                 actor,
                 900,
                 reporting::Filter {
-                    sort: Some(RecipientSort::Delivery),
+                    sort: RecipientSort::Delivery,
                     order,
                     limit: 50,
                     ..Default::default()
@@ -651,35 +646,26 @@ async fn delivery_states(db: &Database) {
             .unwrap();
         assert_eq!(
             snapshot
-                .rows
-                .identified()
-                .unwrap()
-                .0
+                .participants
                 .iter()
-                .map(|row| row.subject.id)
+                .map(|row| result(&row.participant))
                 .collect::<Vec<_>>(),
             expected
         );
         assert_eq!(
             snapshot
-                .rows
-                .identified()
-                .unwrap()
-                .0
+                .participants
                 .iter()
-                .find(|row| row.subject.id == 9004)
+                .find(|row| result(&row.participant) == 9004)
                 .unwrap()
                 .delivery,
             ruphish_domain::campaign::DeliveryState::Cancelled
         );
         assert_eq!(
             snapshot
-                .rows
-                .identified()
-                .unwrap()
-                .0
+                .participants
                 .iter()
-                .find(|row| row.subject.id == 9005)
+                .find(|row| result(&row.participant) == 9005)
                 .unwrap()
                 .delivery,
             ruphish_domain::campaign::DeliveryState::Unknown
@@ -728,25 +714,15 @@ async fn event_selection(db: &Database) {
     let selected = reports.analysis(actor, 950, filter.clone()).await.unwrap();
     assert_eq!(selected.audience, 4);
     assert_eq!(selected.recipient_total, 1);
-    assert_eq!(selected.rows.identified().unwrap().0[0].subject.id, 9501);
+    assert_eq!(result(&selected.participants[0].participant), 9501);
     assert_eq!(selected.event_total, 5);
     assert_eq!(
-        selected
-            .rows
-            .identified()
-            .unwrap()
-            .1
-            .iter()
-            .map(|e| e.id)
-            .collect::<Vec<_>>(),
+        selected.events.iter().map(|e| e.id).collect::<Vec<_>>(),
         [95001, 95002, 95003, 95004, 95005]
     );
     assert_eq!(selected.totals, [0, 1, 1, 2, 1]);
     assert_eq!(selected.unique, [0, 1, 1, 1, 1]);
-    assert_eq!(
-        selected.rows.identified().unwrap().0[0].counts,
-        [0, 1, 1, 2, 1]
-    );
+    assert_eq!(selected.participants[0].counts, [0, 1, 1, 2, 1]);
     assert_eq!(
         selected.first_observed,
         [
@@ -772,13 +748,10 @@ async fn event_selection(db: &Database) {
         .await
         .unwrap();
     assert_eq!(union.recipient_total, 2);
-    assert_eq!(union.rows.identified().unwrap().0[0].subject.id, 9503);
-    assert_eq!(
-        union.rows.identified().unwrap().0[0].counts,
-        [0, 0, 1, 0, 1]
-    );
+    assert_eq!(result(&union.participants[0].participant), 9503);
+    assert_eq!(union.participants[0].counts, [0, 0, 1, 0, 1]);
     assert_eq!(union.event_total, 7);
-    assert_eq!(union.rows.identified().unwrap().1.len(), 1);
+    assert_eq!(union.events.len(), 1);
     assert_eq!(union.totals, [0, 1, 2, 2, 2]);
     assert_eq!(union.unique, [0, 1, 2, 1, 2]);
     assert_eq!(union.buckets[0].counts, [0, 1, 2, 2, 2]);
@@ -791,7 +764,11 @@ async fn event_selection(db: &Database) {
                 "95001", "95010", "95002", "95003", "95004", "95005", "95011",
             ],
         ),
-        ("recipients", "Recipient ID", vec!["9501", "9503"]),
+        (
+            "recipients",
+            "Participant",
+            vec!["a@example.test", "c@example.test"],
+        ),
     ] {
         let download = reports
             .export(actor, 950, union_filter.clone(), "csv", scope)
@@ -829,11 +806,11 @@ async fn event_selection(db: &Database) {
             ..filter.clone()
         },
         reporting::Filter {
-            recipients: vec![9502, 9503],
+            participants: vec![reference(9502), reference(9503)],
             ..filter.clone()
         },
         reporting::Filter {
-            recipient: Some(9502),
+            participant: Some(reference(9502)),
             ..filter.clone()
         },
         reporting::Filter {

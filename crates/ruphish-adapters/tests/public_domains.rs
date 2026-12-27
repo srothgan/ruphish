@@ -245,13 +245,14 @@ async fn gophish_conversion_preserves_history_and_new_retry_receipts_survive_res
         )
         .await
         .unwrap();
+    let participant = analysis.participants[0].participant.reference.clone();
     let recipient = db
         .reporting()
         .analysis(
             caller(),
             1,
             ruphish_application::reporting::Filter {
-                recipient: Some(1),
+                participant,
                 limit: 100,
                 ..Default::default()
             },
@@ -261,10 +262,7 @@ async fn gophish_conversion_preserves_history_and_new_retry_receipts_survive_res
     assert_eq!(recipient.totals, [0, 2, 2, 3, 0]);
     assert_eq!(
         recipient
-            .rows
-            .identified()
-            .unwrap()
-            .1
+            .events
             .iter()
             .filter(|event| event.kind
                 == ruphish_domain::events::RecordedKind::Known(

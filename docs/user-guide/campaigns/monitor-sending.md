@@ -59,7 +59,7 @@ For failed or blocked deliveries, fix the cause before choosing the available re
 
 An interrupted connection can leave Ruphish unsure whether the mail server accepted a message. Ruphish does not automatically resend it.
 
-1. Check the provider's logs using the message identifier and attempt time.
+1. Check the provider's logs using the message identifier and attempt time. A [pseudonymous campaign](../results/view-campaign-results.md#pseudonymous-campaigns) does not show the identifier, so check whether the server accepted every email sent at that time.
 2. If acceptance is confirmed, choose **Mark as sent**.
 3. If you decide to send again, choose **Resend despite uncertainty** and review the confirmation.
 

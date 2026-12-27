@@ -109,7 +109,7 @@ PUT replaces the editable configuration rather than applying a JSON patch. Omiss
 
 RFC 3339 timestamps are strings with an offset, normally normalized to UTC with `Z`. Operational timestamps explicitly documented as Unix seconds are integer seconds, not milliseconds. Nullable timestamps are returned as null when unknown.
 
-Public recipient tokens (`rid`, or the string `id` in a full campaign recipient) differ from numeric recipient row IDs in results and delivery endpoints. Resource IDs are scoped to their resource family.
+Campaign endpoints refer to a recipient by a random [participant reference](results-and-exports.md#participants) that is valid only within its campaign. They return neither row IDs nor the `rid` token from tracking links. Resource IDs are scoped to their resource family.
 
 ## Success and retry behavior
 
