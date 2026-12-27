@@ -1,5 +1,5 @@
 //! Webhook and reporting mailbox resources share presentation primitives.
-use crate::account::access::can_modify;
+use crate::account::access::{can_modify, editor};
 use crate::api::client::Api;
 use crate::campaigns::pages::text;
 use crate::management_queries::ManagementQueries;
@@ -265,6 +265,7 @@ pub(super) fn list(api: Api, token: String, kind: Kind) -> impl IntoView {
                             search=search
                             title=Signal::derive(move || kind.empty_title().to_owned())
                             guidance=Signal::derive(move || kind.empty_guidance().to_owned())
+                            can_create=can_edit
                         />
                     </TableEmpty>
 
@@ -354,10 +355,13 @@ pub(super) fn page(api: Api, token: String, kind: Kind, editing: bool) -> impl I
             key=|id| id.clone()
             children=move |id| {
                 if id == "new" {
-                    form(api, token.get_value(), kind, None).into_any()
+                    editor(None, || form(api, token.get_value(), kind, None).into_any())
                 } else if let Ok(id) = id.parse::<i64>() && id > 0 {
                     if editing {
-                        form(api, token.get_value(), kind, Some(id)).into_any()
+                        editor(
+                            Some(format!("{}/{id}", kind.path())),
+                            || form(api, token.get_value(), kind, Some(id)).into_any(),
+                        )
                     } else {
                         detail(api, token.get_value(), kind, id).into_any()
                     }
@@ -462,8 +466,7 @@ fn form(api: Api, token: String, kind: Kind, id: Option<i64>) -> impl IntoView {
     let tasks = ViewTasks::default();
     let token = StoredValue::new(token);
     let navigate = StoredValue::new(use_navigate());
-    let editable = can_modify();
-    let blocked = Signal::derive(move || busy.get() || loading.get() || !loaded.get() || !editable);
+    let blocked = Signal::derive(move || busy.get() || loading.get() || !loaded.get());
     crate::shared::navigation::protect_draft(move || {
         loaded.get() && draft.get() != baseline.get() || busy.get()
     });
@@ -598,8 +601,6 @@ fn form(api: Api, token: String, kind: Kind, id: Option<i64>) -> impl IntoView {
                         leptos_i18n::t_string!(i18n, ui.loading_resource)
                     } else if load_failed.get() {
                         leptos_i18n::t_string!(i18n, ui.resource_could_not_be_loaded)
-                    } else if !editable {
-                        leptos_i18n::t_string!(i18n, ui.read_only_access)
                     } else if draft.get() != baseline.get() {
                         leptos_i18n::t_string!(i18n, ui.unsaved_changes)
                     } else if id.is_none() {

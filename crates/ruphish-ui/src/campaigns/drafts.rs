@@ -157,14 +157,20 @@ pub(crate) fn page(api: Api, token: String, editing: bool) -> impl IntoView {
         <For
             each=move || vec![params.with(|p| p.get("id").unwrap_or_default())]
             key=|id| id.clone()
-            children=move |id| load(api, token.get_value(), id, editing)
+            children=move |id| {
+                if editing {
+                    crate::account::access::editor(
+                        Some(format!("/campaigns/drafts/{id}")),
+                        || edit(api, token.get_value(), id).into_any(),
+                    )
+                } else {
+                    read_only(api, token.get_value(), id).into_any()
+                }
+            }
         />
     }
 }
-fn load(api: Api, token: String, id: String, editing: bool) -> impl IntoView {
-    if !editing {
-        return read_only(api, token, id).into_any();
-    }
+fn edit(api: Api, token: String, id: String) -> impl IntoView {
     let id = StoredValue::new(id);
     let token = StoredValue::new(token);
     let tasks = ViewTasks::default();
@@ -233,7 +239,6 @@ fn load(api: Api, token: String, id: String, editing: bool) -> impl IntoView {
             {content}
         </ReadBoundary>
     }
-    .into_any()
 }
 fn read_only(api: Api, token: String, id: String) -> impl IntoView {
     let queries = expect_context::<CampaignQueries>();

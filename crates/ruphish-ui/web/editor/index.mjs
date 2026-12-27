@@ -20,7 +20,6 @@ export function mountEditor(
   onChange,
   variablesJson,
   onVisualState = () => {},
-  readOnly = false,
   locale = 'en',
   allowForms = false,
 ) {
@@ -48,8 +47,6 @@ export function mountEditor(
   const open = document.createElement('button');
   open.type = 'button';
   setText(open, 'edit_visually');
-  open.disabled = readOnly;
-  picker.disabled = readOnly;
   const sourceButton = document.createElement('button');
   sourceButton.type = 'button';
   setText(sourceButton, 'source');
@@ -69,7 +66,7 @@ export function mountEditor(
   const phrases = new Compartment();
   const extensions = [
     phrases.of(EditorState.phrases.of(codeMirrorPhrases(locale))),
-    editable.of(EditorView.editable.of(!readOnly)),
+    editable.of(EditorView.editable.of(true)),
     lineNumbers(),
     drawSelection(),
     highlightActiveLine(),
@@ -94,14 +91,14 @@ export function mountEditor(
     visual = null;
     onVisualState(false);
     sourcePane.hidden = false;
-    open.disabled = readOnly;
+    open.disabled = false;
     sourceButton.disabled = true;
-    picker.disabled = readOnly;
+    picker.disabled = false;
     note.hidden = false;
     setText(mode, 'source');
     note.setAttribute('role', 'status');
     setText(note, 'source_help');
-    view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(!readOnly)) });
+    view.dispatch({ effects: editable.reconfigure(EditorView.editable.of(true)) });
     view.requestMeasure();
   };
   const editor = {
@@ -131,9 +128,6 @@ export function mountEditor(
       editor.setLocale(locale);
     },
     insert(name) {
-      if (readOnly) {
-        return;
-      }
       if (visual) {
         if (!visual.ready) {
           visual.pending.push(name);
@@ -159,7 +153,7 @@ export function mountEditor(
       visual.frame.contentWindow.postMessage({ type: 'snapshot', token: visual.token }, '*');
     },
     openVisual() {
-      if (readOnly || visual) {
+      if (visual) {
         return;
       }
       closeVisual();
@@ -195,7 +189,7 @@ export function mountEditor(
         if (message.type === 'opened') {
           visual.ready = true;
           onVisualState(false);
-          picker.disabled = readOnly;
+          picker.disabled = false;
           note.hidden = true;
           labels.delete(note);
           note.textContent = '';

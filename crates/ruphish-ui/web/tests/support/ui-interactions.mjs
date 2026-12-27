@@ -17,6 +17,7 @@ const longDraftName =
   'Quarterly security awareness follow-up for colleagues joining the international customer support and operations teams';
 const settingsHidden = scenario.startsWith('settings-hidden-');
 const settingsFeedback = scenario === 'settings-feedback';
+const viewer = scenario.startsWith('viewer-');
 const recipientEditor = ['recipient-editor', 'recipient-create', 'recipient-duplicate'].includes(
   scenario,
 );
@@ -85,8 +86,11 @@ const path =
     'unknown-attribution': '/groups/1/edit',
     'form-import': '/groups?import=1',
     'form-webhook': '/webhooks/new',
-    'integration-readonly-webhook': '/webhooks/new',
-    'integration-readonly-mailbox': '/reporting-mailboxes/new',
+    'viewer-forms': '/groups/1/edit',
+    'viewer-empty': '/groups',
+    'viewer-campaign': '/campaigns/3/delivery',
+    'viewer-account': '/user',
+    'viewer-password-setup': '/campaigns/new',
     'integration-mailbox-reset': '/reporting-mailboxes/1',
     'form-mailbox': '/reporting-mailboxes/new',
     'form-filters': returnOrigin,
@@ -201,6 +205,7 @@ win.Response = globalThis.Response;
 Object.assign(preferences, { language: 'de', format_locale: 'de-DE', time_zone: 'Europe/Berlin' });
 if (
   scenario.startsWith('auth-') ||
+  viewer ||
   dashboardTabs ||
   settingsHidden ||
   settingsFeedback ||
@@ -429,6 +434,29 @@ if (scenario === 'sort-directory') {
     },
   }));
 }
+if (scenario === 'viewer-empty') {
+  for (const collection of [
+    'campaigns',
+    'drafts',
+    'groups',
+    'templates',
+    'pages',
+    'learning-pages',
+    'smtp',
+    'domains',
+    'webhooks',
+    'reporting-mailboxes',
+  ]) {
+    data[collection] = [];
+  }
+}
+if (scenario === 'viewer-campaign') {
+  // Deliveries that offer recovery to accounts that may change the campaign.
+  const active = data.campaigns.find((c) => c.header.id === 3);
+  active.results = active.results.filter((r) => r.state === 'failed').slice(0, 2);
+  assert.equal(active.results.length, 2);
+  active.results[1].state = 'unknown';
+}
 const api = createDemoApi({ now, data, storage: { getItem: () => '1' } });
 const isSample = (row) => row.participant.reference === participant(20003);
 const requests = [];
@@ -489,6 +517,9 @@ const groupDownloads = [];
 globalThis.fetch = async (request, options) => {
   const url = new URL(request.url);
   requests.push(url.pathname + url.search);
+  if (viewer && request.method !== 'GET') {
+    writes.push(`${request.method} ${url.pathname}`);
+  }
   if (settingsFeedback && url.pathname === '/api/settings' && request.method === 'PUT') {
     writes.push({ body: await request.clone().json(), revision: request.headers.get('if-match') });
     if (holdSettingsSave) {
@@ -759,9 +790,13 @@ globalThis.fetch = async (request, options) => {
       scenario.startsWith('integration-')
     ) {
       value.user.role = { slug: 'user', name: 'User', description: 'Regular user' };
-      value.user.permissions = scenario.startsWith('integration-readonly')
-        ? ['view_objects']
-        : ['view_objects', 'modify_objects'];
+      value.user.permissions = ['view_objects', 'modify_objects'];
+      value.actor = null;
+    }
+    if (viewer) {
+      value.user.role = { slug: 'viewer', name: 'Viewer', description: 'Read-only access' };
+      value.user.password_change_required = scenario === 'viewer-password-setup';
+      value.user.permissions = ['view_objects'];
       value.actor = null;
     }
     if (sessionExpired) {
@@ -903,6 +938,7 @@ async function until(condition) {
     if (
       (scenario.startsWith('auth-') ||
         dashboardTabs ||
+        viewer ||
         settingsHidden ||
         settingsFeedback ||
         scenario.startsWith('campaign-wizard') ||
@@ -2252,12 +2288,141 @@ if (scenario === 'integration-mailbox-reset') {
   process.exit(0);
 }
 
-if (scenario.startsWith('integration-readonly')) {
-  await until(() => document.querySelector('form button[type="submit"]'));
-  assert.ok(document.querySelector('form button[type="submit"]').disabled);
-  assert.ok(document.querySelector('a[href="/webhooks"]'));
-  assert.ok(document.querySelector('a[href="/reporting-mailboxes"]'));
-  assert.equal(document.querySelector('a[href="/settings"]'), null);
+if (viewer) {
+  const button = (label) =>
+    [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+  const offered = (node) => node && !node.hidden && !node.closest('[hidden]');
+  const heading = () => document.querySelector('.admin-content h1')?.textContent;
+  /** Follow a link inside the application, as a bookmark or a shared address would open it. */
+  const visit = async (path) => {
+    const link = document.createElement('a');
+    link.href = path;
+    document.querySelector('.admin-content').append(link);
+    link.click();
+    link.remove();
+    await nextTurn();
+  };
+  const assertNoEditing = (path) => {
+    for (const link of document.querySelectorAll('.admin-content a')) {
+      if (offered(link)) {
+        assert.doesNotMatch(link.getAttribute('href'), /\/(new|edit)(\?|$)/, `link on ${path}`);
+      }
+    }
+    for (const label of ['Edit', 'Delete', 'Duplicate', 'Import', 'Send test', 'Save changes']) {
+      assert.ok(!offered(button(label)), `${path} does not offer ${label}`);
+    }
+  };
+  const resources = ['groups', 'templates', 'pages', 'learning-pages', 'smtp'];
+  const shared = [...resources, 'domains', 'webhooks', 'reporting-mailboxes'];
+
+  if (scenario === 'viewer-forms') {
+    // Opened directly at an edit address, then every other create and edit address.
+    for (const path of [...shared.map((name) => `/${name}/1`), '/campaigns/drafts/1']) {
+      if (path !== '/groups/1') {
+        await visit(`${path}/edit`);
+      }
+      await until(() => win.location.pathname === path && settled());
+      assertNoEditing(path);
+      assert.equal(document.querySelector('.admin-content form'), null, `${path} opens no form`);
+    }
+    for (const path of [
+      ...shared.map((name) => `/${name}/new`),
+      ...resources.map((name) => `/${name}/new?duplicate=1`),
+      '/groups/new?draft=unknown',
+      '/campaigns/new',
+      '/campaigns/new?draft=unknown',
+    ]) {
+      await visit('/campaigns');
+      await until(() => heading() === 'Campaigns');
+      await visit(path);
+      await until(() => heading() === '403 - Access denied');
+      assert.equal(win.location.pathname + win.location.search, path);
+      assert.match(document.body.textContent, /Your account has read-only access\./);
+      assertNoEditing(path);
+      assert.equal(document.querySelector('.admin-content form'), null, `${path} opens no form`);
+    }
+    await visit('/users/new');
+    await until(() => document.body.textContent.includes('Administrator permissions are required'));
+    assert.equal(document.querySelector('nav a[href="/settings"]'), null);
+  }
+
+  if (scenario === 'viewer-empty') {
+    for (const path of [...shared.map((name) => `/${name}`), '/campaigns', '/']) {
+      if (path !== '/groups') {
+        await visit(path);
+      }
+      await until(
+        () =>
+          win.location.pathname === path &&
+          document.querySelector('.admin-content .management-empty'),
+      );
+      const empty = document.querySelector('.admin-content .management-empty');
+      assert.ok(empty.textContent.trim(), `${path} says that it is empty`);
+      assert.equal(empty.querySelector('p'), null, `${path} does not ask to create something`);
+      assertNoEditing(path);
+    }
+  }
+
+  if (scenario === 'viewer-campaign') {
+    await until(() => settled() && document.querySelector('.recipient-actions'));
+    const rows = document.querySelector('.recipient-actions').closest('tbody').textContent;
+    assert.match(rows, /Sending failed/);
+    assert.match(rows, /Sending unconfirmed/);
+    for (const label of ['Actions', 'Retry after correction', 'Mark as sent']) {
+      assert.ok(!offered(button(label)), `sending does not offer ${label}`);
+    }
+    document.querySelector('.admin-content tbody button[aria-expanded]').click();
+    await until(() =>
+      document.querySelector('.recipient-history')?.textContent.includes('history'),
+    );
+    assert.ok(!offered(button('Edit events')));
+    for (const section of ['setup', 'results', 'connections']) {
+      const path = `/campaigns/3/${section}`;
+      document.querySelector(`.campaign-sections a[href^="${path}"]`).click();
+      await until(() => win.location.pathname === path && settled());
+      assertNoEditing(path);
+    }
+  }
+
+  if (scenario === 'viewer-account') {
+    await until(() => button('Replace API key…'));
+    assert.ok(document.querySelector('.admin-content a[href="/user/password"]'));
+    button('Replace API key…').click();
+    await until(() => document.querySelector('.confirmation'));
+    assert.equal(writes.length, 0, 'opening the confirmation replaces nothing');
+    [...document.querySelectorAll('.confirmation button')]
+      .find((b) => !/cancel|keep/i.test(b.textContent))
+      .click();
+    await until(() => document.querySelector('.form-message.success.has-content'));
+    assert.deepEqual(writes, ['POST /api/reset']);
+    writes.length = 0;
+    for (const [path, form] of [
+      ['/user/password', 'input[type="password"]'],
+      ['/user/settings', 'select'],
+    ]) {
+      await visit(path);
+      await until(() => document.querySelector(`.admin-content form ${form}`));
+      assert.equal(document.querySelector(`.admin-content form ${form}`).disabled, false);
+    }
+  }
+
+  if (scenario === 'viewer-password-setup') {
+    // Mandatory setup comes before permissions, on known and unknown addresses alike.
+    for (const path of ['/campaigns/new', '/', '/groups/1/edit', '/users', '/user', '/unknown']) {
+      if (path !== '/campaigns/new') {
+        await visit(path);
+      }
+      await until(
+        () =>
+          win.location.pathname === path &&
+          document.querySelectorAll('.admin-content input[type="password"]').length === 2,
+      );
+    }
+    await visit('/logout');
+    await until(() => heading() === 'Sign out?');
+    assert.equal(document.querySelector('.admin-content input[type="password"]'), null);
+  }
+  assert.deepEqual(writes, [], 'browsing changes nothing');
   process.exit(0);
 }
 

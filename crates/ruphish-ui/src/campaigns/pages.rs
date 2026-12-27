@@ -222,11 +222,16 @@ pub(crate) fn list(api: Api, token: String) -> impl IntoView {
                                         .to_owned()
                                 }
                             })>
-                                <p>
-                                    {tr!(
-                                        ui.create_a_campaign_to_select_an_audience_review_content_and_choose_a_schedule
-                                    )}
-                                </p>
+                                {can_edit
+                                    .then(|| {
+                                        view! {
+                                            <p>
+                                                {tr!(
+                                                    ui.create_a_campaign_to_select_an_audience_review_content_and_choose_a_schedule
+                                                )}
+                                            </p>
+                                        }
+                                    })}
                             </EmptyState>
                         </Show>
                     </TableEmpty>
@@ -464,6 +469,10 @@ fn entry_redirect(id: String) -> impl IntoView {
 }
 
 pub(crate) fn new(api: Api, token: String) -> impl IntoView {
+    crate::account::access::editor(None, || create(api, token).into_any())
+}
+
+fn create(api: Api, token: String) -> impl IntoView {
     let query = use_query_map();
     let drafts = use_context::<crate::resources::imports::drafts::ImportDrafts>();
     let key = query.with(|q| q.get("draft"));
@@ -832,7 +841,6 @@ pub(crate) fn CreateCampaign(
         step.set(ruphish_domain::campaign::draft::field_step(&field))
     }));
     let message = Message::new(String::new());
-    let can_edit = can_modify();
     crate::shared::navigation::protect_draft(move || {
         draft.with(|d| {
             d.generation != persistence.saved_generation.get()
@@ -864,7 +872,7 @@ pub(crate) fn CreateCampaign(
         let mut request = None;
         draft.update(|state| {
             review_flow.update_value(|flow| {
-                request = flow.update(state, step == 3, loading, can_edit, retry);
+                request = flow.update(state, step == 3, loading, retry);
             })
         });
         let Some((request, body)) = request else {
@@ -1189,7 +1197,7 @@ pub(crate) fn CreateCampaign(
                     ]
                     current=step
                     disabled=Signal::derive(move || {
-                        busy.get() || loading.get() || !can_edit
+                        busy.get() || loading.get()
                             || draft.with(|d| d.launch.is_some() || d.page_request.is_some())
                     })
                     disabled_steps=Signal::derive(move || {
@@ -1200,8 +1208,7 @@ pub(crate) fn CreateCampaign(
                 <FormFields
                     class="resource-read-panel detail-card"
                     disabled=Signal::derive(move || {
-                        busy.get() || loading.get() || !can_edit
-                            || draft.with(|d| d.launch.is_some())
+                        busy.get() || loading.get() || draft.with(|d| d.launch.is_some())
                     })
                 >
                     {message.view()}
@@ -1914,7 +1921,7 @@ pub(crate) fn CreateCampaign(
                     <Show when=move || step.get() == 3>
                         <ActionButton
                             disabled=Signal::derive(move || {
-                                busy.get() || !can_edit || recipient.get().is_empty()
+                                busy.get() || recipient.get().is_empty()
                                     || draft
                                         .with(|d| d.review.is_none() || d.review_request.is_some())
                             })
@@ -1928,7 +1935,7 @@ pub(crate) fn CreateCampaign(
                     </ActionLink>
                     <ActionButton
                         disabled=Signal::derive(move || {
-                            busy.get() || !can_edit || step.get() == 0
+                            busy.get() || step.get() == 0
                                 || draft.with(|d| d.launch.is_some() || d.page_request.is_some())
                         })
                         on_click=move |_| save.run(Some(step.get_untracked().saturating_sub(1)))
@@ -1937,7 +1944,7 @@ pub(crate) fn CreateCampaign(
                     </ActionButton>
                     <ActionButton
                         disabled=Signal::derive(move || {
-                            busy.get() || !can_edit
+                            busy.get()
                                 || draft.with(|d| d.launch.is_some() || d.page_request.is_some())
                         })
                         on_click=move |_| save.run(None)
@@ -1954,8 +1961,7 @@ pub(crate) fn CreateCampaign(
                         style=ButtonStyle::Primary
                         hidden=Signal::derive(move || step.get() == 3)
                         disabled=Signal::derive(move || {
-                            busy.get() || loading.get() || !can_edit
-                                || draft.with(|d| d.page_request.is_some())
+                            busy.get() || loading.get() || draft.with(|d| d.page_request.is_some())
                         })
                         on_click=move |_| save.run(Some((step.get_untracked() + 1).min(3)))
                     >
@@ -1965,7 +1971,7 @@ pub(crate) fn CreateCampaign(
                         style=ButtonStyle::Primary
                         hidden=Signal::derive(move || step.get() != 3)
                         disabled=Signal::derive(move || {
-                            busy.get() || loading.get() || !can_edit
+                            busy.get() || loading.get()
                                 || draft.with(|d| d.review.is_none() || d.review_request.is_some())
                         })
                         on_click=launch

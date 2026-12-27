@@ -57,6 +57,8 @@ pub(crate) fn ListEmptyState(
     search: RwSignal<String>,
     #[prop(into, default = trs!(ui.no_resources_found))] title: Signal<String>,
     #[prop(into, default = trs!(ui.create_a_resource_to_get_started))] guidance: Signal<String>,
+    /// Whether to show the guidance, which asks for a first entry.
+    can_create: bool,
 ) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
 
@@ -69,15 +71,17 @@ pub(crate) fn ListEmptyState(
                     leptos_i18n::t_string!(i18n, ui.no_matching_results).to_owned()
                 }
             })>
-                <p>
-                    {move || {
-                        if search.get().trim().is_empty() {
-                            guidance.get()
-                        } else {
-                            leptos_i18n::t_string!(i18n, ui.try_another_search).to_owned()
-                        }
-                    }}
-                </p>
+                <Show when=move || can_create || !search.get().trim().is_empty()>
+                    <p>
+                        {move || {
+                            if search.get().trim().is_empty() {
+                                guidance.get()
+                            } else {
+                                leptos_i18n::t_string!(i18n, ui.try_another_search).to_owned()
+                            }
+                        }}
+                    </p>
+                </Show>
             </EmptyState>
         </Show>
     }

@@ -457,6 +457,7 @@ fn list(api: Api, current_user: i64, token: String) -> impl IntoView {
                             search=search
                             title=trs!(ui.no_users_found)
                             guidance=trs!(ui.create_a_user_to_get_started)
+                            can_create=true
                         />
                     </TableEmpty>
 

@@ -1,5 +1,5 @@
 //! Domain management uses the shared resource shell, forms and confirmation dialog.
-use crate::account::access::can_modify;
+use crate::account::access::{can_modify, editor};
 use crate::api::client::Api;
 use crate::management_queries::ManagementQueries;
 use crate::shared::components::*;
@@ -173,6 +173,7 @@ pub(super) fn list(api: Api, token: String) -> impl IntoView {
                             guidance=trs!(
                                 ui.add_a_hostname_prove_dns_control_and_check_routing_and_https_before_using_it_in
                             )
+                            can_create=can_edit
                         />
                     </TableEmpty>
 
@@ -258,10 +259,13 @@ pub(super) fn detail(api: Api, token: String, editing: bool) -> impl IntoView {
             key=|s| s.clone()
             children=move |s| {
                 if s == "new" {
-                    form(api, token.clone(), None).into_any()
+                    editor(None, || form(api, token.clone(), None).into_any())
                 } else if let Ok(id) = s.parse::<i64>() && id > 0 {
                     if editing {
-                        form(api, token.clone(), Some(id)).into_any()
+                        editor(
+                            Some(format!("/domains/{id}")),
+                            || form(api, token.clone(), Some(id)).into_any(),
+                        )
                     } else {
                         show(api, token.clone(), id).into_any()
                     }
@@ -289,7 +293,6 @@ fn form(api: Api, token: String, id: Option<i64>) -> impl IntoView {
     let message = Message::new(String::new());
     let write_error = RwSignal::new(None::<crate::api::error::ApiError>);
     let token = StoredValue::new(token);
-    let can_edit = can_modify();
     let dirty = Memo::new(move |_| {
         loaded.get() && baseline.get() != (name.get(), origin.get(), enabled.get())
     });
@@ -297,7 +300,7 @@ fn form(api: Api, token: String, id: Option<i64>) -> impl IntoView {
     let reload = RwSignal::new(0u64);
     let load_error = RwSignal::new(None::<crate::api::error::ApiError>);
     let loading = RwSignal::new(id.is_some());
-    let blocked = Signal::derive(move || busy.get() || loading.get() || !loaded.get() || !can_edit);
+    let blocked = Signal::derive(move || busy.get() || loading.get() || !loaded.get());
     if let Some(id) = id {
         Effect::new(move |_| {
             reload.get();
