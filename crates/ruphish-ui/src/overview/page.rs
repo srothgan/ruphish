@@ -19,7 +19,7 @@ pub(crate) fn page() -> impl IntoView {
     let drafts = expect_context::<crate::campaigns::queries::CampaignQueries>()
         .directory
         .observe(|| ("drafts".into(), String::new(), "name".into(), "asc".into()));
-    let can_create = crate::campaigns::pages::editable();
+    let can_create = crate::account::access::can_modify();
     view! {
         <ManagementPage>
             <PageHeader title=trs!(ui.dashboard)>
@@ -64,7 +64,7 @@ fn snapshot_sections(
     let sorting = TableSorting::new("recent-campaigns", "recent", SortDirection::Desc);
     let api = expect_context::<crate::api::client::Api>();
     let i18n = crate::localization::use_i18n();
-    let can_edit = crate::campaigns::pages::editable();
+    let can_edit = crate::account::access::can_modify();
 
     let no_campaigns = s.recent.is_empty();
     let inventory = s.inventory;

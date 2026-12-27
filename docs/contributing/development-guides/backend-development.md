@@ -40,7 +40,9 @@ The decoder's tests cover exact byte budgets, UTF-8 byte lengths, object shape, 
 
 ## Preserve authorization and concurrency
 
-Role permissions govern shared resources. Authenticate the caller, enforce the operation's permission, and recheck authorization and the revision inside the write transaction. Do not reinterpret creator attribution as private access scope. See [permissions](../../administration/team-administration/shared-access-and-permissions.md).
+Role permissions govern shared resources. Authenticate the caller, enforce the operation's permission, and recheck authorization and the revision inside the write transaction. Name the permission with `ruphish_domain::account::Permission`, and never decide access from a role's name. Do not reinterpret creator attribution as private access scope. See [permissions](../../administration/team-administration/shared-access-and-permissions.md).
+
+When you add an API route, also call it in `tests/viewer_process.rs`. That test compares its calls with the declared routes and fails until the new one is listed as either readable or refused for a Viewer.
 
 Configuration revisions, worker generations, and idempotency keys solve different problems. Revisions detect stale edits; generations fence obsolete workers; operation identities reconcile retries. Never substitute one for another. Endpoint-specific `If-Match` or body requirements belong in the public API reference.
 

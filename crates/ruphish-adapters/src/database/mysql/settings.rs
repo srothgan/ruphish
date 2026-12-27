@@ -1,5 +1,9 @@
 //! Persisted company policy and administrator-only campaign closure.
-use ruphish_application::{auth::Identity, resources::Error, settings::*};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    resources::Error,
+    settings::*,
+};
 use sqlx::{MySqlConnection, MySqlPool, Row, mysql::MySqlRow};
 
 /// Provider implementation sharing the startup-owned pool.
@@ -71,10 +75,15 @@ pub(super) async fn require_integration(
         }))
     }
 }
-async fn authorize(c: &mut MySqlConnection, caller: Identity, write: bool) -> Result<(), Error> {
-    crate::database::mysql::resources::authorize(c, caller, write)
+/// Company policy always requires administration; `permission` also selects the write locks.
+async fn authorize(
+    c: &mut MySqlConnection,
+    caller: Identity,
+    permission: Permission,
+) -> Result<(), Error> {
+    crate::database::mysql::resources::authorize(c, caller, permission)
         .await?
-        .require("modify_system")?;
+        .require(Permission::Administer)?;
     Ok(())
 }
 async fn active(c: &mut MySqlConnection) -> Result<Vec<i64>, Error> {
@@ -95,7 +104,7 @@ impl Repository for SettingsStore {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let value = load(&mut tx).await?;
         tx.commit()
             .await
@@ -129,7 +138,7 @@ impl Repository for SettingsStore {
         let mut tx = crate::database::mysql::locks::exclusive_policy(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let old = load(&mut tx).await?;
         if old.revision != revision {
             return Err(Error::Changed);
@@ -200,7 +209,7 @@ impl Repository for SettingsStore {
         let mut tx = crate::database::mysql::locks::exclusive_policy(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let ids = active(&mut tx).await?;
         let campaigns = ids.len() as i64;
         let pending_deliveries = pending(&mut tx).await?;
@@ -239,7 +248,7 @@ impl Repository for SettingsStore {
         let mut tx = crate::database::mysql::locks::exclusive_policy(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let row=sqlx::query("SELECT campaign_ids,expires_at,result FROM ruphish_campaign_closures WHERE token=? AND actor_id=?")
             .bind(token).bind(caller.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(Error::NotFound("Confirmation"))?;
         if let Some(result) = row

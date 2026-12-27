@@ -296,11 +296,12 @@ fn form(api: Api, token: String, id: Option<i64>) -> impl IntoView {
                             value=role
                             on_change=Callback::new(move |v| role.set(v))
                         >
+                            <option value="viewer">{tr!(ui.viewer)}</option>
                             <option value="user">{tr!(ui.user)}</option>
                             <option value="admin">{tr!(ui.administrator_2)}</option>
                             {move || {
                                 let slug = role.get();
-                                (!matches!(slug.as_str(), "user" | "admin"))
+                                (!matches!(slug.as_str(), "viewer" | "user" | "admin"))
                                     .then(|| {
                                         view! { <option value=slug.clone()>{slug.clone()}</option> }
                                     })

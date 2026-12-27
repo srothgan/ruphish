@@ -1,7 +1,11 @@
 //! Observed-event analysis with a separate cumulative progression summary.
 use crate::database::participants::{event_columns, shown};
 use crate::reporting::{MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, METRIC_LABELS};
-use ruphish_application::{auth::Identity, reporting::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    reporting::*,
+    resources::Error,
+};
 use sqlx::{PgPool, Row};
 
 /// Authorized reporting snapshot reads using the startup pool.
@@ -59,7 +63,7 @@ impl Snapshots for Reports {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let campaign = sqlx::query("SELECT name,status,created_date,COALESCE((SELECT track_opens FROM ruphish_campaign_policy WHERE campaign_id=campaigns.id),TRUE) AS track_opens,(SELECT reporting_mode FROM ruphish_campaign_policy WHERE campaign_id=campaigns.id) AS reporting_mode FROM campaigns WHERE id=$1 ")
             .bind(id)
             .fetch_optional(&mut *tx)

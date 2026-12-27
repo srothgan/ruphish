@@ -1,6 +1,8 @@
 //! Account modules.
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) mod access;
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod menu;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod pages;

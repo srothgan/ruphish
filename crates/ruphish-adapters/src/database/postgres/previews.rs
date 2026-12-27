@@ -1,6 +1,6 @@
 //! Preview persistence; owned snapshots leave no connection held by the renderer.
 use ruphish_application::{
-    auth::Identity,
+    auth::{Identity, Permission},
     delivery::{MessageInput, PreviewPersistence, PreviewSnapshot},
     resources::*,
 };
@@ -36,7 +36,7 @@ impl PreviewPersistence for PreviewStore {
             .await
             .map_err(Error::from)?;
         user.authenticate(caller)?;
-        user.require("modify_objects")?;
+        user.require(Permission::Modify)?;
         crate::database::text::preview(m)?;
         // Recheck continued existence after message composition; caller authorization was checked above.
         for (kind, id) in [(Kind::Template, m.template_id), (Kind::Page, m.page_id)] {

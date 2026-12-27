@@ -71,7 +71,7 @@ async fn editor_identity(
     context: &Context,
 ) -> Result<ruphish_application::auth::Identity, Rejection> {
     let user = context.api(None).await?;
-    user.require("modify_objects")
+    user.require(ruphish_application::auth::Permission::Modify)
         .map_err(|e| error(e.into()))?;
     Ok(user.identity)
 }
@@ -724,7 +724,7 @@ async fn update(context: Context, Path(id): Path<i64>, body: Bytes) -> Result<Re
 }
 async fn save(context: Context, id: Option<i64>, body: Bytes) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
-    user.require("modify_objects")
+    user.require(ruphish_application::auth::Permission::Modify)
         .map_err(|e| error(e.into()))?;
     let kind = kind(&context)?;
     if let Some(id) = id {

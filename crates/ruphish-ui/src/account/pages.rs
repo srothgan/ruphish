@@ -10,6 +10,7 @@ use crate::trs;
 use leptos::prelude::*;
 use leptos::task::spawn_local_scoped_with_cancellation as spawn_local;
 use ruphish_contracts::auth::BrowserSession;
+use ruphish_domain::account::Permission;
 
 pub(crate) use account_menu::copy_text;
 
@@ -462,13 +463,7 @@ fn shell(api: Api, session: BrowserSession) -> impl IntoView {
     provide_context(PasswordNotice(RwSignal::new(false)));
     provide_context(users::Notice(RwSignal::new(None)));
     let user = session.user.clone();
-    provide_context(crate::resources::pages::ResourceAccess(
-        user.as_ref().is_some_and(|user| {
-            user.permissions
-                .iter()
-                .any(|permission| permission == "modify_objects")
-        }),
-    ));
+    crate::account::access::provide(user.clone());
     let username = user
         .as_ref()
         .map(|u| u.username.clone())
@@ -481,9 +476,7 @@ fn shell(api: Api, session: BrowserSession) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    let admin = user
-        .as_ref()
-        .is_some_and(|u| u.permissions.iter().any(|p| p == "modify_system"));
+    let admin = crate::account::access::permits(Permission::Administer);
     let required = user.as_ref().is_some_and(|u| u.password_change_required);
     let token = StoredValue::new(session.csrf_token.clone());
     provide_context(crate::campaigns::events::table::Csrf(token));

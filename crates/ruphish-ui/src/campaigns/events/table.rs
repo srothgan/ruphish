@@ -363,7 +363,7 @@ pub(crate) fn table(
         <Show when=move || editing.get()>{form()}</Show>
         <div class="event-review" hidden=move || editing.get()>
             <p>{tr!(ui.event_effective_explanation)}</p>
-            <Show when=crate::campaigns::pages::editable>
+            <Show when=crate::account::access::can_modify>
                 <ActionButton
                     kind="button"
                     disabled=Signal::derive(move || editor.with(|s| s.draft.is_some()))
@@ -484,7 +484,7 @@ pub(crate) fn table(
                                 <td>
                                     <div class="table-actions">
                                         <Show when=move || {
-                                            crate::campaigns::pages::editable()
+                                            crate::account::access::can_modify()
                                                 && current.get().is_some_and(|r| r.editable())
                                         }>
                                             <ActionButton

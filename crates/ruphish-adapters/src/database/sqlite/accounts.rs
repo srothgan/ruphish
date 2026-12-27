@@ -2,7 +2,7 @@
 use ruphish_application::auth::{
     Account, DisplayIdentity, Error, Identity, Repository, Role, Write,
 };
-use ruphish_domain::account::preserve_administrator;
+use ruphish_domain::account::{Permission, preserve_administrator};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 
 /// SQLx account repository; authorization is rechecked within every write transaction.
@@ -90,8 +90,13 @@ async fn bump(connection: &mut SqliteConnection, id: i64) -> Result<(), Error> {
     sqlx::query("INSERT INTO ruphish_auth_state(user_id,epoch) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET epoch=epoch+1").bind(id).execute(connection).await.map_err(storage)?;
     Ok(())
 }
-async fn remaining_admins(connection: &mut SqliteConnection) -> Result<i64, Error> {
-    sqlx::query_scalar("SELECT count(*) FROM users u JOIN roles r ON r.id=u.role_id WHERE r.slug='admin' AND COALESCE(u.account_locked,0)=0").fetch_one(connection).await.map_err(storage)
+/// Count unlocked accounts whose role grants administration, whatever the role is called.
+async fn administrators(connection: &mut SqliteConnection) -> Result<i64, Error> {
+    sqlx::query_scalar("SELECT count(*) FROM users u WHERE COALESCE(u.account_locked,0)=0 AND EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=u.role_id AND p.slug=?)")
+        .bind(Permission::Administer.slug())
+        .fetch_one(connection)
+        .await
+        .map_err(storage)
 }
 fn random_key() -> Result<String, Error> {
     let mut bytes = [0; 32];
@@ -138,7 +143,7 @@ impl Repository for Accounts {
         let mut tx = self.pool.begin().await.map_err(storage)?;
         let actor = account(&mut tx, caller.id).await?;
         actor.authenticate(caller)?;
-        actor.require("modify_system")?;
+        actor.require(Permission::Administer)?;
         let rows = sqlx::query("SELECT u.*,COALESCE(a.epoch,0) AS epoch,p.language,p.format_locale,p.time_zone,p.show_utc_offset FROM users u LEFT JOIN ruphish_auth_state a ON a.user_id=u.id LEFT JOIN ruphish_user_preferences p ON p.user_id=u.id ORDER BY u.id")
             .fetch_all(&mut *tx).await.map_err(storage)?;
         let role_rows = sqlx::query("SELECT id,slug,name,description FROM roles WHERE EXISTS(SELECT 1 FROM users WHERE users.role_id=roles.id)")
@@ -176,9 +181,7 @@ impl Repository for Accounts {
         actor.authenticate(caller)?;
         let result_id = match write {
             Write::Preferences(preferences) => {
-                if actor.password_change_required {
-                    return Err(ruphish_application::auth::AccountError::ResetRequired.into());
-                }
+                actor.require_setup()?;
                 preferences.validation().finish()?;
                 sqlx::query("INSERT INTO ruphish_user_preferences(user_id,language,format_locale,time_zone,show_utc_offset) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language,format_locale=excluded.format_locale,time_zone=excluded.time_zone,show_utc_offset=excluded.show_utc_offset")
                     .bind(caller.id).bind(preferences.language).bind(preferences.format_locale).bind(preferences.time_zone).bind(preferences.show_utc_offset)
@@ -213,7 +216,7 @@ impl Repository for Accounts {
                 Some(caller.id)
             }
             Write::RotateKey => {
-                actor.require("modify_objects")?;
+                actor.require_setup()?;
                 sqlx::query("UPDATE users SET api_key=? WHERE id=?")
                     .bind(random_key()?)
                     .bind(caller.id)
@@ -232,7 +235,7 @@ impl Repository for Accounts {
                     actor.authorize_edit(&existing, &edit)?;
                     Some(existing)
                 } else {
-                    actor.require("modify_system")?;
+                    actor.require(Permission::Administer)?;
                     None
                 };
                 let role_id: i64 = sqlx::query_scalar("SELECT id FROM roles WHERE slug=?")
@@ -242,13 +245,10 @@ impl Repository for Accounts {
                     .map_err(storage)?
                     .ok_or(Error::RoleNotFound)?;
                 let id = if let Some(existing) = existing {
-                    preserve_administrator(
-                        existing.role.slug == "admin" && !existing.account_locked,
-                        edit.role == "admin" && !edit.account_locked,
-                        remaining_admins(&mut tx).await?,
-                    )?;
+                    let administered = existing.administers();
                     sqlx::query("UPDATE users SET username=?,role_id=?,hash=?,password_change_required=?,account_locked=? WHERE id=?")
                         .bind(edit.username).bind(role_id).bind(hash.unwrap_or(existing.hash)).bind(edit.password_change_required).bind(edit.account_locked).bind(existing.identity.id).execute(&mut *tx).await.map_err(storage)?;
+                    preserve_administrator(administered, administrators(&mut tx).await?)?;
                     bump(&mut tx, existing.identity.id).await?;
                     existing.identity.id
                 } else {
@@ -260,11 +260,6 @@ impl Repository for Accounts {
             Write::Delete(id) => {
                 actor.delete_account(id)?;
                 let target = account(&mut tx, id).await?;
-                preserve_administrator(
-                    target.role.slug == "admin" && !target.account_locked,
-                    false,
-                    remaining_admins(&mut tx).await?,
-                )?;
                 sqlx::query("INSERT INTO ruphish_deleted_accounts(id,username) SELECT id,username FROM users WHERE id=?")
                     .bind(id).execute(&mut *tx).await.map_err(storage)?;
                 for statement in [
@@ -278,6 +273,7 @@ impl Repository for Accounts {
                         .await
                         .map_err(storage)?;
                 }
+                preserve_administrator(target.administers(), administrators(&mut tx).await?)?;
                 // Keep the generation tombstone so SQLite identifier reuse cannot revive an old session.
                 bump(&mut tx, id).await?;
                 None

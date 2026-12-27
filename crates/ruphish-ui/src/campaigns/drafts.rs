@@ -267,7 +267,7 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
             );
         }
     });
-    let can_edit = crate::campaigns::pages::editable();
+    let can_edit = crate::account::access::can_modify();
     let i18n = crate::localization::use_i18n();
     let title = Signal::derive(move || {
         let name = text(&config.get(), "name");

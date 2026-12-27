@@ -1,7 +1,11 @@
 //! Shared dashboard aggregation over the existing database. Read-only, and
 //! never reads entered participant values: credentials-entered counts only the
 //! stored password-presence boolean.
-use ruphish_application::{auth::Identity, overview::*, resources::Error};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    overview::*,
+    resources::Error,
+};
 use ruphish_domain::campaign::DeliveryState;
 use sqlx::{PgPool, Row};
 
@@ -25,7 +29,7 @@ impl Repository for Overview {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
 
         // Recent campaigns, newest first, with audience size.
         let rows = sqlx::query(
@@ -160,7 +164,7 @@ impl Repository for Overview {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::postgres::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::postgres::resources::authorize(&mut tx, caller, Permission::View).await?;
         let since = window.since(now);
         let counts = aggregate(&mut tx, since, now, None).await?;
         let previous = if let Some(until) = since {

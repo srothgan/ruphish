@@ -7,7 +7,7 @@ sidebar:
 
 Account endpoints return application accounts, including their API keys. Listing accounts, creating an account, and reading another account require `modify_system`. Editing an account requires `modify_objects`. Editing another account also requires `modify_system`. Only administrators can change roles, lock accounts, or require a password change.
 
-To grant read-only access to shared work, set `"role": "viewer"` in the create or update request. The built-in Viewer role grants only `view_objects`. Viewers can read their own account with `GET /api/users/{id}`, but cannot update it with `PUT` or rotate their key with `POST /api/reset`. They can still change their [password and display preferences](../user-guide/your-account.md).
+To grant read-only access to shared work, set `"role": "viewer"` in the create or update request. The built-in Viewer role grants only `view_objects`. Viewers can read their own account with `GET /api/users/{id}` and rotate their key with `POST /api/reset`, but cannot update the account with `PUT`. They can still change their [password and display preferences](../user-guide/your-account.md).
 
 ## Request fields
 
@@ -212,7 +212,7 @@ Example response:
 
 ## POST `/api/reset`
 
-Rotate the authenticated account’s API key. **Request:** empty URL-encoded form, with Bearer authentication. **Response:** `200 OK`, `common::Envelope<String>`. This example is independent of account deletion above.
+Rotate the authenticated account’s API key. Every account can do this for itself, whatever its role; the new key has the same permissions. **Request:** empty URL-encoded form, with Bearer authentication. **Response:** `200 OK`, `common::Envelope<String>`. This example is independent of account deletion above.
 
 ```sh
 curl --request POST "$RUPHISH_URL/api/reset" \

@@ -1,8 +1,8 @@
 //! Campaign preparation and operational delivery views within the shared shell.
+use crate::account::access::can_modify;
 use crate::api::client::Api;
 use crate::campaigns::draft_state::Draft;
 use crate::campaigns::queries::CampaignQueries;
-use crate::resources::pages::ResourceAccess;
 use crate::shared::components::*;
 use crate::shared::feedback::Message;
 use crate::tr;
@@ -30,9 +30,6 @@ pub(crate) fn text(value: &Value, key: &str) -> String {
 }
 pub(crate) fn array(value: &Value, key: &str) -> Vec<Value> {
     value[key].as_array().cloned().unwrap_or_default()
-}
-pub(crate) fn editable() -> bool {
-    use_context::<ResourceAccess>().is_some_and(|v| v.0)
 }
 
 /// Mark a pseudonymous campaign beside its name. Identified campaigns stay unmarked.
@@ -114,7 +111,7 @@ pub(crate) fn list(api: Api, token: String) -> impl IntoView {
                 .is_some_and(crate::api::error::ApiError::needs_write_recovery)
         })
     });
-    let can_edit = editable();
+    let can_edit = can_modify();
     let deleting = RwSignal::new(None::<Value>);
     let mutating = RwSignal::new(false);
     let tasks = crate::shared::tasks::ViewTasks::default();
@@ -835,7 +832,7 @@ pub(crate) fn CreateCampaign(
         step.set(ruphish_domain::campaign::draft::field_step(&field))
     }));
     let message = Message::new(String::new());
-    let can_edit = editable();
+    let can_edit = can_modify();
     crate::shared::navigation::protect_draft(move || {
         draft.with(|d| {
             d.generation != persistence.saved_generation.get()
@@ -2004,7 +2001,7 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
     let duplicate_navigate = use_navigate();
     let token = StoredValue::new(token);
     let navigate = use_navigate();
-    let can_edit = editable();
+    let can_edit = can_modify();
     let refresh_state = crate::campaigns::queries::RefreshState::provide();
     let query_params = leptos_router::hooks::use_query_map();
     let selected_recipient = Memo::new(move |_| {

@@ -1,7 +1,7 @@
 //! Domain management uses the shared resource shell, forms and confirmation dialog.
+use crate::account::access::can_modify;
 use crate::api::client::Api;
 use crate::management_queries::ManagementQueries;
-use crate::resources::pages::ResourceAccess;
 use crate::shared::components::*;
 use crate::shared::feedback::Message;
 use crate::shared::table_sort::Value as SortValue;
@@ -12,9 +12,6 @@ use ruphish_contracts::domains::{Domain, Edit};
 use ruphish_domain::reporting::SortDirection;
 use serde_json::json;
 
-fn editable() -> bool {
-    use_context::<ResourceAccess>().is_some_and(|v| v.0)
-}
 fn state(d: &Domain) -> &'static str {
     let i18n = crate::localization::use_i18n();
 
@@ -101,7 +98,7 @@ pub(super) fn list(api: Api, token: String) -> impl IntoView {
     let confirmed = Signal::derive(move || list.data.with(Option::is_some));
     let search = RwSignal::new(String::new());
     let message = Message::new(String::new());
-    let can_edit = editable();
+    let can_edit = can_modify();
     let deletion = ResourceDeletion::new();
     let deleted = Callback::new(move |id| {
         queries.domain_deleted(id);
@@ -292,7 +289,7 @@ fn form(api: Api, token: String, id: Option<i64>) -> impl IntoView {
     let message = Message::new(String::new());
     let write_error = RwSignal::new(None::<crate::api::error::ApiError>);
     let token = StoredValue::new(token);
-    let can_edit = editable();
+    let can_edit = can_modify();
     let dirty = Memo::new(move |_| {
         loaded.get() && baseline.get() != (name.get(), origin.get(), enabled.get())
     });
@@ -519,7 +516,7 @@ fn show(api: Api, token: String, id: i64) -> impl IntoView {
     let token = StoredValue::new(token);
     let message = Message::new(String::new());
     let clock = RwSignal::new(js_sys::Date::now() / 1000.0);
-    let can_edit = editable();
+    let can_edit = can_modify();
     let ticks = StoredValue::new(0u64);
     if let Ok(timer) = set_interval_with_handle(
         move || {

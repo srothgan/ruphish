@@ -2,7 +2,7 @@
 use crate::database::mysql::campaigns::Campaigns;
 use crate::database::mysql::campaigns::storage;
 use ruphish_application::{
-    auth::Identity,
+    auth::{Identity, Permission},
     campaign::directory::{Cursor, Entry, Filter, Page},
     resources::Error,
 };
@@ -18,7 +18,7 @@ impl Campaigns {
         let mut tx = crate::database::mysql::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        crate::database::mysql::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::View).await?;
         let limit = limit.clamp(1, 200);
         let rows = if let Some(order) = &after.sorted {
             let position = order.after.clone().unwrap_or_default();

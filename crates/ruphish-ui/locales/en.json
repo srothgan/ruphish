@@ -503,6 +503,7 @@
     "retry_loading_user": "Retry loading user",
     "user": "User",
     "administrator_2": "Administrator",
+    "viewer": "Viewer",
     "require_password_change": "Require password change",
     "lock_account": "Lock account",
     "users": "Users",

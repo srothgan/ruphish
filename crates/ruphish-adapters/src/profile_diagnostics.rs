@@ -1,7 +1,7 @@
 //! One transactional attempt algorithm shared by the three SQL providers.
 macro_rules! repository {
     ($connection:ty, $pool:ty, $row:ty, $postgres:expr) => {
-        use ruphish_application::auth::Identity;
+        use ruphish_application::auth::{Identity, Permission};
         use ruphish_application::profile_diagnostics::*;
         use ruphish_application::resources::Error;
         use sqlx::Row;
@@ -51,7 +51,7 @@ macro_rules! repository {
         impl Repository for Tests {
             async fn read(&self, caller: Identity, profile: i64, now: i64) -> Result<Summary, Error> {
                 let mut tx = write(&self.pool).await.map_err(storage)?;
-                super::resources::authorize(&mut tx, caller, false).await?;
+                super::resources::authorize(&mut tx, caller, Permission::View).await?;
                 guard(&mut tx).await.map_err(storage)?;
                 super::resources::load(&mut tx, ruphish_application::resources::Kind::Profile, profile).await?;
                 recover(&mut tx, profile, now).await?;
@@ -69,7 +69,7 @@ macro_rules! repository {
             }
             async fn begin(&self, caller: Identity, profile: i64, request: Request, now: i64) -> Result<Start, Error> {
                 let mut tx = write(&self.pool).await.map_err(storage)?;
-                super::resources::authorize(&mut tx, caller, true).await?;
+                super::resources::authorize(&mut tx, caller, Permission::Modify).await?;
                 recover(&mut tx, profile, now).await?;
                 let resource = super::resources::load(&mut tx, ruphish_application::resources::Kind::Profile, profile).await?;
                 if let Some(row) = query!("SELECT * FROM ruphish_profile_tests WHERE id=?").bind(&request.id).fetch_optional(&mut *tx).await.map_err(storage)? {

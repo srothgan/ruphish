@@ -2,7 +2,7 @@
 use crate::database::sqlite::campaigns::Campaigns;
 use crate::database::sqlite::campaigns::storage;
 use ruphish_application::{
-    auth::Identity,
+    auth::{Identity, Permission},
     campaign::directory::{Cursor, Entry, Filter, Page},
     resources::Error,
 };
@@ -16,7 +16,7 @@ impl Campaigns {
         limit: i64,
     ) -> Result<Page, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, false).await?;
+        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::View).await?;
         let limit = limit.clamp(1, 200);
         let rows = if let Some(order) = &after.sorted {
             let position = order.after.clone().unwrap_or_default();

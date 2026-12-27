@@ -364,6 +364,7 @@ pub fn role_label(
     match role.slug.as_str() {
         "admin" => leptos_i18n::t_string!(context, ui.administrator_2).to_owned(),
         "user" => leptos_i18n::t_string!(context, ui.user).to_owned(),
+        "viewer" => leptos_i18n::t_string!(context, ui.viewer).to_owned(),
         _ => role.name.clone(),
     }
 }

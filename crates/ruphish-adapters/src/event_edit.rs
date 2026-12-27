@@ -28,7 +28,7 @@ pub(crate) fn metadata(fact: &Fact) -> ruphish_domain::events::Metadata {
 macro_rules! repository {
     ($connection:ty, $postgres:expr) => {
         use ruphish_application::{
-            auth::Identity,
+            auth::{Identity, Permission},
             event_edit::*,
             reporting::{CampaignId, Mode, Participant, ParticipantId, ParticipantReference},
             resources::Error,
@@ -55,9 +55,9 @@ macro_rules! repository {
             caller: Identity,
             campaign: i64,
             reference: &ParticipantReference,
-            write: bool,
+            permission: Permission,
         ) -> Result<Scope, Error> {
-            super::resources::authorize(c, caller, write).await?;
+            super::resources::authorize(c, caller, permission).await?;
             let row = query!("SELECT c.launch_date,c.created_date,c.completed_date,p.id AS participant_id,(SELECT reporting_mode FROM ruphish_campaign_policy WHERE campaign_id=c.id) AS reporting_mode FROM campaigns c JOIN ruphish_participants p ON p.campaign_id=c.id WHERE c.id=? AND p.reference=?")
                 .bind(campaign).bind(reference.as_str()).fetch_optional(&mut *c).await.map_err(storage)?
                 .ok_or(Error::NotFound("Participant"))?;
@@ -141,7 +141,7 @@ macro_rules! repository {
                 &self, caller: Identity, campaign: i64, participant: &ParticipantReference, before: Option<i64>,
             ) -> Result<History, Error> {
                 let mut tx = snapshot(&self.pool).await?;
-                let scope = authorize(&mut tx, caller, campaign, participant, false).await?;
+                let scope = authorize(&mut tx, caller, campaign, participant, Permission::View).await?;
                 let mut events = rows(&mut tx, &scope, before.unwrap_or(i64::MAX), PAGE + 1).await?;
                 commit(tx).await?;
                 let more = events.len() > PAGE;
@@ -155,7 +155,7 @@ macro_rules! repository {
                 &self, caller: Identity, campaign: i64, participant: &ParticipantReference, change: Change, now: i64,
             ) -> Result<Outcome, Error> {
                 let mut tx = begin(&self.pool).await?;
-                let scope = authorize(&mut tx, caller, campaign, participant, true).await?;
+                let scope = authorize(&mut tx, caller, campaign, participant, Permission::Modify).await?;
                 let participant = scope.participant;
                 let value = validate(&change, scope.start, scope.end, now).map_err(|e| Error::Invalid(e.into()))?;
                 if change.action == Action::Add {

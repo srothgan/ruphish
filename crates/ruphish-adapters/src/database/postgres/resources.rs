@@ -1,7 +1,10 @@
 //! Shared resource transactions over the preserved legacy tables.
 use crate::database::postgres::InsertId;
 use ruphish_application::datetime;
-use ruphish_application::{auth::Identity, resources::*};
+use ruphish_application::{
+    auth::{Identity, Permission},
+    resources::*,
+};
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 
 #[derive(Clone)]
@@ -30,21 +33,21 @@ fn table(kind: Kind) -> &'static str {
 pub(super) async fn authorize(
     c: &mut PgConnection,
     caller: Identity,
-    write: bool,
+    permission: Permission,
 ) -> Result<ruphish_application::auth::Account, Error> {
-    authorize_with_lock(c, caller, write, write).await
+    authorize_with_lock(c, caller, permission, permission != Permission::View).await
 }
 /// Review needs modify permission but is a consistent read, not a write transaction.
 pub(super) async fn authorize_review(
     c: &mut PgConnection,
     caller: Identity,
 ) -> Result<ruphish_application::auth::Account, Error> {
-    authorize_with_lock(c, caller, true, false).await
+    authorize_with_lock(c, caller, Permission::Modify, false).await
 }
 async fn authorize_with_lock(
     c: &mut PgConnection,
     caller: Identity,
-    write: bool,
+    permission: Permission,
     lock: bool,
 ) -> Result<ruphish_application::auth::Account, Error> {
     if lock {
@@ -59,11 +62,7 @@ async fn authorize_with_lock(
         .await
         .map_err(Error::from)?;
     user.authenticate(caller)?;
-    user.require(if write {
-        "modify_objects"
-    } else {
-        "view_objects"
-    })?;
+    user.require(permission)?;
     Ok(user)
 }
 fn text(row: &PgRow, field: &str) -> Result<String, Error> {
@@ -243,7 +242,7 @@ impl Repository for Resources {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM {}  ORDER BY id",
             table(kind)
@@ -269,7 +268,7 @@ impl Repository for Resources {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(crate::resources::summaries::query(
             kind,
             table(kind),
@@ -303,7 +302,7 @@ impl Repository for Resources {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let result = load(&mut tx, kind, id).await?;
         tx.commit()
             .await
@@ -319,7 +318,7 @@ impl Repository for Resources {
         let mut tx = crate::database::postgres::locks::snapshot(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, false).await?;
+        authorize(&mut tx, caller, Permission::View).await?;
         let ids: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM {} WHERE name=$1 ORDER BY id LIMIT 2",
             table(kind)
@@ -353,7 +352,7 @@ impl Repository for Resources {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         crate::database::text::resource(&value)?;
         let kind = value.kind();
         let old = if let Some(id) = existing {
@@ -549,7 +548,7 @@ impl Repository for Resources {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(storage)?;
-        authorize(&mut tx, caller, true).await?;
+        authorize(&mut tx, caller, Permission::Modify).await?;
         let old = load(&mut tx, kind, id).await?;
         condition(&old, expected.as_deref())?;
         if usage(&mut tx, kind, id).await? > 0 {

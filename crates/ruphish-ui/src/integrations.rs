@@ -1,8 +1,8 @@
 //! Webhook and reporting mailbox resources share presentation primitives.
+use crate::account::access::can_modify;
 use crate::api::client::Api;
 use crate::campaigns::pages::text;
 use crate::management_queries::ManagementQueries;
-use crate::resources::pages::ResourceAccess;
 use crate::shared::components::*;
 use crate::shared::datetime::display::instant;
 use crate::shared::feedback::Message;
@@ -181,7 +181,7 @@ pub(super) fn list(api: Api, token: String, kind: Kind) -> impl IntoView {
     let confirmed = Signal::derive(move || list.data.with(Option::is_some));
     let search = RwSignal::new(String::new());
     let message = Message::new(String::new());
-    let can_edit = use_context::<ResourceAccess>().is_some_and(|access| access.0);
+    let can_edit = can_modify();
     let deletion = ResourceDeletion::new();
     let deleted = Callback::new(move |id| {
         queries.integration_deleted(kind, id);
@@ -462,7 +462,7 @@ fn form(api: Api, token: String, kind: Kind, id: Option<i64>) -> impl IntoView {
     let tasks = ViewTasks::default();
     let token = StoredValue::new(token);
     let navigate = StoredValue::new(use_navigate());
-    let editable = use_context::<ResourceAccess>().is_some_and(|access| access.0);
+    let editable = can_modify();
     let blocked = Signal::derive(move || busy.get() || loading.get() || !loaded.get() || !editable);
     crate::shared::navigation::protect_draft(move || {
         loaded.get() && draft.get() != baseline.get() || busy.get()
@@ -833,7 +833,7 @@ fn detail(api: Api, token: String, kind: Kind, id: i64) -> impl IntoView {
             ),
         });
     });
-    let editable = use_context::<ResourceAccess>().is_some_and(|access| access.0);
+    let editable = can_modify();
     let interval = set_interval_with_handle(
         move || {
             if !read

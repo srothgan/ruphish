@@ -1,4 +1,5 @@
 //! Resource lists and full-page editors using the preserved HTTP boundary.
+use crate::account::access::can_modify;
 use crate::api::client::Api;
 use crate::preview_document;
 use crate::resources::draft::Confirmed;
@@ -19,9 +20,6 @@ use leptos::{html, prelude::*, task::spawn_local_scoped_with_cancellation as spa
 use ruphish_contracts::resources::request as input;
 use ruphish_domain::reporting::SortDirection;
 use serde_json::{Value, json};
-
-#[derive(Clone, Copy)]
-pub(crate) struct ResourceAccess(pub bool);
 
 #[derive(Clone, Copy)]
 pub(crate) enum Screen {
@@ -274,7 +272,7 @@ pub(super) fn download(value: &impl serde::Serialize, name: &str, message: Messa
 pub(crate) fn list(api: Api, token: String, family: Family) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
 
-    let can_edit = use_context::<ResourceAccess>().is_some_and(|access| access.0);
+    let can_edit = can_modify();
     let token = StoredValue::new(token);
     let query = leptos_router::hooks::use_query_map();
     let import_open = RwSignal::new(
@@ -621,7 +619,7 @@ fn edit(
         check_message: Message::new(String::new()),
         html_revision: StoredValue::new(0),
         diagnostics: RwSignal::new(None),
-        readonly: !use_context::<ResourceAccess>().is_some_and(|access| access.0),
+        readonly: !can_modify(),
         replace_url,
     };
     let test_open = RwSignal::new(false);
