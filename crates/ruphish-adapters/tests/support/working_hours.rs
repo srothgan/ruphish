@@ -13,7 +13,7 @@ pub(super) async fn exercise(
 ) {
     let store = db.campaigns();
     input.idempotency = None;
-    input.launch = Some(now + 3600);
+    input.schedule.launch = Some(now + 3600);
     input.policy.redirect_url = Some(String::new());
     let unrestricted = store.create(actor, input.clone(), now).await.unwrap();
     assert!(unrestricted.working_hours.is_none());
@@ -49,7 +49,7 @@ pub(super) async fn exercise(
         working_hours: Some(unfinished),
         ..Default::default()
     };
-    input.launch = None;
+    input.schedule.launch = None;
     let draft = store
         .create_draft(
             actor,
@@ -97,7 +97,7 @@ pub(super) async fn exercise(
     changed.weekdays = vec![Day::Friday];
     for unreviewed in [None, Some(changed.policy().unwrap())] {
         let mut input = input.clone();
-        input.working_hours = unreviewed;
+        input.schedule.working_hours = unreviewed;
         assert!(matches!(
             store
                 .launch_draft(actor, draft.id, saved.revision, input, now)
@@ -106,7 +106,7 @@ pub(super) async fn exercise(
         ));
     }
     let restricted = input.clone();
-    input.working_hours = Some(entered.policy().unwrap());
+    input.schedule.working_hours = Some(entered.policy().unwrap());
     let launched = store
         .launch_draft(actor, draft.id, saved.revision, input, now)
         .await
@@ -170,13 +170,13 @@ async fn enforce(
     mut input: campaign::Create,
     now: i64,
 ) {
-    input.launch = None;
+    input.schedule.launch = None;
     let opens = (now.div_euclid(60) + 10) * 60;
     let closes = opens + 5 * 60;
-    input.working_hours = daily(opens, 5);
+    input.schedule.working_hours = daily(opens, 5);
     let restricted = store.create(actor, input.clone(), now).await.unwrap();
     // The restricted campaign is due first and shares its profile with this one.
-    input.working_hours = None;
+    input.schedule.working_hours = None;
     let open = store.create(actor, input.clone(), now + 1).await.unwrap();
     let other = store.claim(now + 1).await.unwrap().unwrap();
     assert_eq!(

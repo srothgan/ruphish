@@ -634,7 +634,12 @@ impl Campaigns {
         let p = prepare_authorized(&self.content_work, &mut tx, &input, now).await?;
         let created = stamp(now)?;
         let launch = stamp(p.launch)?;
-        let end = input.send_by.map(stamp).transpose()?.unwrap_or(ZERO.into());
+        let end = input
+            .schedule
+            .send_by
+            .map(stamp)
+            .transpose()?
+            .unwrap_or(ZERO.into());
         let status = if p.launch <= now {
             "In progress"
         } else {
@@ -669,7 +674,7 @@ impl Campaigns {
             .bind(p.policy.learning_page_id)
             .bind(p.policy.track_opens)
             .bind(input.reporting.as_str())
-            .bind(working_hours::encode(input.working_hours.as_ref())?)
+            .bind(working_hours::encode(input.schedule.working_hours.as_ref())?)
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
@@ -683,7 +688,7 @@ impl Campaigns {
             crate::database::participants::sending_order(input.reporting, p.recipients)?;
         let mut audience = Vec::with_capacity(recipients.len());
         for (index, r) in recipients.iter().enumerate() {
-            let due = send_date(p.launch, input.send_by, index, recipients.len())
+            let due = send_date(p.launch, input.schedule.send_by, index, recipients.len())
                 .ok_or_else(|| Error::Invalid("Campaign schedule overflow".into()))?;
             let rid = loop {
                 let candidate = random()?;

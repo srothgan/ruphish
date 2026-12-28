@@ -89,26 +89,10 @@ pub fn validate_launch(
         ));
     }
     let c = &draft.configuration;
-    let resolve = |value: &Option<ruphish_domain::campaign::draft::LocalTime>| {
-        value
-            .as_ref()
-            .map(|value| {
-                crate::datetime::resolve_local(&value.local, &value.time_zone)
-                    .map(|time| time.as_second())
-                    .map_err(|e| Error::Invalid(e.to_string()))
-            })
-            .transpose()
-    };
-    let launch = resolve(&c.launch_local)?;
-    let end = resolve(&c.send_by_local)?;
-    if launch.is_some_and(|time| time < now) {
+    let schedule = c.schedule()?;
+    if schedule.launch_passed(now) {
         return Err(Error::DraftSchedulePast);
     }
-    let working_hours = c
-        .working_hours
-        .as_ref()
-        .map(|hours| hours.policy())
-        .transpose()?;
     let Some(policy) = &c.policy else {
         return Err(Error::Invalid("Draft policy is incomplete".into()));
     };
@@ -117,9 +101,7 @@ pub fn validate_launch(
     };
     if c.name != input.name
         || c.url != input.url
-        || launch != input.launch
-        || end != input.send_by
-        || working_hours != input.working_hours
+        || schedule != input.schedule
         || c.selection.groups.iter().map(|s| s.id).collect::<Vec<_>>()
             != input.groups.iter().map(|s| s.id).collect::<Vec<_>>()
         || c.selection.template.id != input.template.id

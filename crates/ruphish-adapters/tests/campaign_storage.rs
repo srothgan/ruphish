@@ -352,7 +352,7 @@ async fn creation_is_atomic_deduplicated_and_idempotent_with_stable_policy() {
     let db = prepared_database(&path, &fixture).await;
     let store = db.campaigns();
     let mut request = input(&fixture);
-    request.send_by = Some(1_900_000_600);
+    request.schedule.send_by = Some(1_900_000_600);
     request.idempotency = Some(("review-123".into(), "independent-body-fingerprint".into()));
     request.policy.redirect_url = Some(String::new());
     let campaign = store
@@ -702,8 +702,8 @@ async fn schedule_and_result_snapshots_cover_immediate_future_mixed_and_overlap_
         (Some(now), Some(now), vec!["Sending", "Sending"]),
     ] {
         let mut request = input(&fixture);
-        request.launch = launch;
-        request.send_by = end;
+        request.schedule.launch = launch;
+        request.schedule.send_by = end;
         let campaign = store.create(caller(), request, now).await.unwrap();
         let progress = campaign.progress(now);
         assert_eq!(
@@ -764,8 +764,8 @@ async fn schedule_and_result_snapshots_cover_immediate_future_mixed_and_overlap_
     }
     for (launch, end) in [(None, Some(now - 1)), (Some(now + 1), Some(now))] {
         let mut request = input(&fixture);
-        request.launch = launch;
-        request.send_by = end;
+        request.schedule.launch = launch;
+        request.schedule.send_by = end;
         assert!(store.create(caller(), request, now).await.is_err());
     }
     db.close().await;
@@ -1329,7 +1329,7 @@ async fn abandoned_work_waits_for_working_hours_after_restart_and_completion_end
         time_zone: "UTC".into(),
     };
     let mut input = input(&fixture);
-    input.working_hours = Some(hours.policy().unwrap());
+    input.schedule.working_hours = Some(hours.policy().unwrap());
     let campaign = store.create(caller(), input, now).await.unwrap();
     // The worker disappears while preparing, and its lease ends after the window has closed.
     let lost = store.claim(now).await.unwrap().unwrap();

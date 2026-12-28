@@ -58,12 +58,8 @@ pub struct Create {
     pub profile: Selection,
     /// Public URL template.
     pub url: String,
-    /// UTC launch seconds; omission means transaction creation time.
-    pub launch: Option<i64>,
-    /// UTC end of initial distribution, not a retry deadline.
-    pub send_by: Option<i64>,
-    /// Weekly sending hours; omission permits any time.
-    pub working_hours: Option<working_hours::WorkingHours>,
+    /// Resolved launch, distribution end and sending hours.
+    pub schedule: Schedule,
     /// Optional campaign capture/redirect overrides.
     pub policy: Overrides,
     /// Caller-scoped launch key and canonical request digest.

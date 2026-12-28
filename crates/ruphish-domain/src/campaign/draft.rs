@@ -1,4 +1,12 @@
 //! Incomplete campaign configuration. Saving never authorizes execution.
+use super::{
+    Schedule,
+    working_hours::{Definition, WorkingHours},
+};
+use crate::{
+    datetime,
+    validation::{Code, Report},
+};
 use serde::{Deserialize, Serialize};
 
 /// A saved resource reference, never a resource body or service credential.
@@ -31,6 +39,25 @@ pub struct LocalTime {
     pub local: String,
     /// IANA zone used when reviewing and launching.
     pub time_zone: String,
+}
+impl LocalTime {
+    /// Resolve to UTC seconds, naming the part of `field` that needs correction.
+    fn resolve(&self, field: &str) -> Result<i64, Report> {
+        let (part, code, message) = if self.local.is_empty() {
+            ("local", Code::Required, "Choose a date and time")
+        } else {
+            match datetime::resolve_local(&self.local, &self.time_zone) {
+                Ok(time) => return Ok(time.as_second()),
+                Err(datetime::Error::UnknownZone) => {
+                    ("time_zone", Code::Invalid, "Unknown time zone")
+                }
+                Err(_) => ("local", Code::Invalid, "Invalid local date/time"),
+            }
+        };
+        let mut report = Report::default();
+        report.reject(format!("{field}.{part}"), code, message);
+        Err(report)
+    }
 }
 
 /// Open tracking and post-submission destination settings.
@@ -72,7 +99,7 @@ pub struct Configuration {
     /// Optional end of initial distribution.
     pub send_by_local: Option<LocalTime>,
     /// Optional weekly sending hours, possibly unfinished; None permits any time.
-    pub working_hours: Option<super::working_hours::Definition>,
+    pub working_hours: Option<Definition>,
     /// How results will refer to participants.
     pub reporting_mode: crate::reporting::Mode,
 }
@@ -117,17 +144,14 @@ impl Configuration {
 
 impl Configuration {
     /// Readiness through a wizard step. Persistence deliberately uses `validate` instead.
-    pub fn readiness(&self, through: usize, now: i64) -> crate::validation::Report {
-        use crate::validation::{Code, Report};
-        let mut fields = crate::campaign::Fields {
+    pub fn readiness(&self, through: usize, now: i64) -> Report {
+        let fields = crate::campaign::Fields {
             name: &self.name,
             groups: !self.selection.groups.is_empty()
                 && self.selection.groups.iter().all(|r| r.id > 0),
             template: self.selection.template.id > 0,
             page: self.selection.page.id > 0,
             smtp: self.selection.smtp.id > 0,
-            launch: now,
-            send_by: None,
         };
         let mut report = fields.audience_validation();
         if through >= 1 {
@@ -154,57 +178,68 @@ impl Configuration {
             }
         }
         if through >= 2 {
-            let mut times = Report::default();
-            let mut resolve = |time: &Option<LocalTime>, field: &str| -> Option<i64> {
-                let time = time.as_ref()?;
-                if time.local.is_empty() {
-                    times.reject(
-                        format!("{field}.local"),
-                        Code::Required,
-                        "Choose a date and time",
-                    );
-                    return None;
-                }
-                match crate::datetime::resolve_local(&time.local, &time.time_zone) {
-                    Ok(value) => Some(value.as_second()),
-                    Err(crate::datetime::Error::UnknownZone) => {
-                        times.reject(
-                            format!("{field}.time_zone"),
-                            Code::Invalid,
-                            "Unknown time zone",
+            // Report unfinished times and hours together, but relate only valid values.
+            let hours = self.sending_hours();
+            match self.times() {
+                Ok(mut schedule) => {
+                    schedule.working_hours = hours.as_ref().ok().cloned().flatten();
+                    if schedule.launch_passed(now) {
+                        report.reject(
+                            "launch_local.local",
+                            Code::SchedulePast,
+                            "Draft schedule is in the past",
                         );
-                        None
-                    }
-                    Err(_) => {
-                        times.reject(
-                            format!("{field}.local"),
-                            Code::Invalid,
-                            "Invalid local date/time",
-                        );
-                        None
+                    } else {
+                        report.extend(schedule.validation(now));
                     }
                 }
-            };
-            let launch = resolve(&self.launch_local, "launch_local");
-            let end = resolve(&self.send_by_local, "send_by_local");
-            if launch.is_some_and(|time| time < now) {
-                times.reject(
-                    "launch_local.local",
-                    Code::SchedulePast,
-                    "Draft schedule is in the past",
-                );
+                Err(invalid) => report.extend(invalid),
             }
-            if times.is_empty() {
-                fields.launch = launch.unwrap_or(now);
-                fields.send_by = end;
-                times.extend(fields.schedule_validation());
-            }
-            report.extend(times);
-            if let Some(Err(invalid)) = self.working_hours.as_ref().map(|hours| hours.policy()) {
+            if let Err(invalid) = hours {
                 report.extend(invalid);
             }
         }
         report
+    }
+
+    /// The finished schedule, or every value that still prevents its use.
+    pub fn schedule(&self) -> Result<Schedule, Report> {
+        match (self.times(), self.sending_hours()) {
+            (Ok(times), Ok(working_hours)) => Ok(Schedule {
+                working_hours,
+                ..times
+            }),
+            (Err(mut report), Err(hours)) => {
+                report.extend(hours);
+                Err(report)
+            }
+            (Err(report), Ok(_)) | (Ok(_), Err(report)) => Err(report),
+        }
+    }
+
+    fn sending_hours(&self) -> Result<Option<WorkingHours>, Report> {
+        self.working_hours
+            .as_ref()
+            .map(Definition::policy)
+            .transpose()
+    }
+
+    /// Resolve the entered times alone; working hours are validated separately.
+    fn times(&self) -> Result<Schedule, Report> {
+        let mut report = Report::default();
+        let mut resolve = |time: &Option<LocalTime>, field: &str| {
+            let time = time.as_ref()?;
+            time.resolve(field)
+                .map_err(|invalid| report.extend(invalid))
+                .ok()
+        };
+        let schedule = Schedule {
+            launch: resolve(&self.launch_local, "launch_local"),
+            send_by: resolve(&self.send_by_local, "send_by_local"),
+            working_hours: None,
+        };
+        report.finish()?;
+        Ok(schedule)
     }
 }
 

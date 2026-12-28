@@ -173,6 +173,121 @@ fn conflicting_schedule_forms_reject_every_command_without_effects_then_draft_la
     process.stop();
 }
 
+/// The saved draft, not the submitted command, decides whether a launch may start.
+#[test]
+fn a_draft_with_an_unusable_schedule_cannot_launch_until_it_is_corrected() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let ready = configuration_for(&base);
+    let mut broken = ready.clone();
+    broken["launch_local"] = json!({"local":"2030-01-07T10:00","time_zone":"Mars/Olympus"});
+    broken["send_by_local"] = json!({"local":"2030-02-30T10:00","time_zone":"UTC"});
+    broken["working_hours"] =
+        json!({"weekdays":["monday"],"opens":"09:00","closes":"","time_zone":"UTC"});
+    let saved = create(&base, "unusable-schedule-01", &broken, 3);
+    let path = format!("/api/campaign-drafts/{}", saved["id"]);
+    let launch_path = format!("{path}/launch");
+    process.stop();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    assert_eq!(read(&base, &path), saved);
+    let before = counts(directory.path());
+
+    // A valid command for the same resources must not stand in for the saved schedule.
+    let body = launch_body(&base, &ready, &saved["revision"]);
+    let response = request(&base, "POST", &launch_path, &body);
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        response.json::<Value>().unwrap()["validation"]["issues"],
+        json!([
+            {"field":"launch_local.time_zone","code":"invalid"},
+            {"field":"send_by_local.local","code":"invalid"},
+            {"field":"working_hours.closes","code":"required"},
+        ])
+    );
+    assert_eq!(counts(directory.path()), before);
+    assert_eq!(read(&base, &path), saved);
+
+    let mut corrected = ready;
+    corrected["launch_local"] = json!({"local":"2030-01-07T10:00","time_zone":"Europe/Berlin"});
+    corrected["send_by_local"] = json!({"local":"2030-01-07T12:00","time_zone":"Europe/Berlin"});
+    corrected["working_hours"] =
+        json!({"weekdays":["monday"],"opens":"09:00","closes":"17:00","time_zone":"UTC"});
+    let saved = save(&base, &path, saved["revision"].clone(), &corrected, 3);
+    // Each part of the schedule belongs to the review; changing any one is another launch.
+    let reviewed = launch_body(&base, &corrected, &saved["revision"]);
+    for (field, value) in [
+        (
+            "launch_local",
+            json!({"local":"2030-01-07T10:01","time_zone":"Europe/Berlin"}),
+        ),
+        (
+            "send_by_local",
+            json!({"local":"2030-01-07T12:00","time_zone":"UTC"}),
+        ),
+        ("working_hours", Value::Null),
+    ] {
+        let mut unreviewed = reviewed.clone();
+        unreviewed["campaign"][field] = value;
+        let response = request(&base, "POST", &launch_path, &unreviewed);
+        assert_eq!(response.status(), 412, "{field}");
+        assert_eq!(counts(directory.path()), before, "{field}");
+    }
+    let launched: Value = request(&base, "POST", &launch_path, &reviewed)
+        .error_for_status()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(launched["launch_date"], "2030-01-07T09:00:00Z");
+    assert_eq!(launched["send_by_date"], "2030-01-07T11:00:00Z");
+    assert_eq!(launched["working_hours"], corrected["working_hours"]);
+    assert_eq!(counts(directory.path())[0], before[0] + 1);
+    process.stop();
+}
+
+/// Time passes between review and launch, so a reviewed launch time can expire unnoticed.
+#[test]
+fn a_launch_time_that_passes_after_review_is_refused_instead_of_sending_immediately() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let mut config = configuration_for(&base);
+    let launch = time::OffsetDateTime::now_utc() + time::Duration::seconds(5);
+    let (year, month, day) = launch.to_calendar_date();
+    let local = format!(
+        "{year}-{:02}-{day:02}T{:02}:{:02}:{:02}",
+        u8::from(month),
+        launch.hour(),
+        launch.minute(),
+        launch.second()
+    );
+    config["launch_local"] = json!({"local":local,"time_zone":"UTC"});
+    let saved = create(&base, "expiring-launch-time-01", &config, 3);
+    let path = format!("/api/campaign-drafts/{}", saved["id"]);
+    let review = request(&base, "POST", "/api/campaign-drafts/prepare", &config);
+    assert_eq!(review.status(), 200, "the launch time must still be ahead");
+    let body = launch_body(&base, &config, &saved["revision"]);
+    let before = counts(directory.path());
+    while time::OffsetDateTime::now_utc().unix_timestamp() <= launch.unix_timestamp() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for (path, body) in [
+        (format!("{path}/launch"), &body),
+        ("/api/campaign-drafts/prepare".to_owned(), &config),
+    ] {
+        let response = request(&base, "POST", &path, body);
+        assert_eq!(response.status(), 400, "{path}");
+        let error: Value = response.json().unwrap();
+        assert_eq!(error["code"], "DRAFT_SCHEDULE_PAST", "{path}");
+        assert_eq!(
+            error["validation"]["issues"],
+            json!([{"field":"launch_local.local","code":"schedule_past"}]),
+            "{path}"
+        );
+    }
+    assert_eq!(counts(directory.path()), before);
+    assert_eq!(read(&base, &path), saved);
+    process.stop();
+}
+
 /// The reporting choice travels from a draft through review and launch to every list and copy,
 /// and launching with another choice than the saved one is refused.
 #[test]

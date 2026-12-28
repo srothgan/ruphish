@@ -245,9 +245,11 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
         page: select(input.selection.page),
         profile: select(input.selection.smtp),
         url: input.url,
-        launch: timestamp(input.launch_date),
-        send_by: timestamp(input.send_by_date),
-        working_hours,
+        schedule: app::Schedule {
+            launch: timestamp(input.launch_date),
+            send_by: timestamp(input.send_by_date),
+            working_hours,
+        },
         policy: app::Overrides {
             track_opens: p.track_opens,
             redirect_url: p.redirect_url,
@@ -257,10 +259,14 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
         reporting: input.reporting_mode,
     };
     for (local, target, field) in [
-        (input.launch_local, &mut result.launch, "launch_local.local"),
+        (
+            input.launch_local,
+            &mut result.schedule.launch,
+            "launch_local.local",
+        ),
         (
             input.send_by_local,
-            &mut result.send_by,
+            &mut result.schedule.send_by,
             "send_by_local.local",
         ),
     ] {
@@ -313,7 +319,7 @@ async fn prepare(context: Context, body: Bytes) -> Result<Response, Rejection> {
 async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
     let input = decode(&context, &body)?;
-    if draft && input.launch.is_some_and(|time| time < now()) {
+    if draft && input.schedule.launch_passed(now()) {
         return Err(error(Error::DraftSchedulePast));
     }
 
@@ -360,8 +366,10 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
     let count = p.recipients.len();
     let conflict_count = p.conflict_count;
     let launch_date = p.launch;
-    let first_eligible_date =
-        app::preparation::first_eligible(&input, launch_date.max(now())).map_err(error)?;
+    let first_eligible_date = input
+        .schedule
+        .first_eligible(launch_date.max(now()))
+        .map_err(|report| error(Error::Validation(report)))?;
     let policy = read_policy(&p.policy);
     let learning_revision = p.learning.as_ref().map(|r| r.revision.to_string());
     let warnings = if let ruphish_application::resources::Content::Page(page) = &p.page.content {
@@ -388,10 +396,10 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
             total: count,
             duplicate_count: total - count,
             launch_date,
-            send_by_date: input.send_by,
+            send_by_date: input.schedule.send_by,
             selection,
             policy,
-            working_hours: input.working_hours.as_ref().map(Into::into),
+            working_hours: input.schedule.working_hours.as_ref().map(Into::into),
             first_eligible_date,
             reporting_mode: input.reporting,
             mailer_enabled: context.mailer_enabled(),

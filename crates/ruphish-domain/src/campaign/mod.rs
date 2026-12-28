@@ -1,9 +1,11 @@
 //! Campaign delivery rules independent of sockets, storage and wall clocks.
 
 pub mod draft;
+mod schedule;
 mod state;
 pub mod working_hours;
 
+pub use schedule::Schedule;
 pub use state::{AttemptState, CampaignStatus, DeliveryState, DirectoryState};
 
 /// Evidence-based handling of a failed delivery attempt.
@@ -295,17 +297,12 @@ pub struct Fields<'a> {
     pub page: bool,
     /// Whether a sending profile was selected.
     pub smtp: bool,
-    /// Effective launch instant (immediate delivery uses the caller's clock).
-    pub launch: i64,
-    /// Optional initial distribution end.
-    pub send_by: Option<i64>,
 }
 impl Fields<'_> {
     /// Evaluate independent requirements before expensive resource preparation.
     pub fn validation(&self) -> crate::validation::Report {
         let mut report = self.audience_validation();
         report.extend(self.content_validation());
-        report.extend(self.schedule_validation());
         report
     }
     /// Requirements owned by the audience step.
@@ -340,18 +337,6 @@ impl Fields<'_> {
             if !selected {
                 report.reject(field, Code::Required, message);
             }
-        }
-        report
-    }
-    /// Distribution end ordering, shared by legacy requests and draft readiness.
-    pub fn schedule_validation(&self) -> crate::validation::Report {
-        let mut report = crate::validation::Report::default();
-        if self.send_by.is_some_and(|end| end < self.launch) {
-            report.reject(
-                "send_by_local.local",
-                crate::validation::Code::ScheduleOrder,
-                "The launch date must be before the \"send emails by\" date",
-            );
         }
         report
     }
