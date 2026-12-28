@@ -47,6 +47,9 @@ pub struct Campaign {
     pub page: resource::Resource<resource::Page>,
     /// Frozen sender identity with current transport settings, never the stored password.
     pub smtp: resource::Resource<resource::Profile>,
+    /// Weekly sending hours fixed at launch; null permits any time.
+    #[serde(deserialize_with = "nullable")]
+    pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
     /// How the campaign refers to its participants.
     pub reporting_mode: Mode,
     /// The immutable audience with its projected progress.

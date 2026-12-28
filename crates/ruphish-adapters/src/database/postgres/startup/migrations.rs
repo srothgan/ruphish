@@ -12,6 +12,7 @@ const REPORTING_PARTICIPANTS: &str =
 const ADD_VIEWER_ROLE: &str = include_str!("../../../../migrations/postgres/3_add_viewer_role.sql");
 const STABLE_CHECK_CONSTRAINTS: &str =
     include_str!("../../../../migrations/postgres/4_stable_check_constraints.sql");
+const WORKING_HOURS: &str = include_str!("../../../../migrations/postgres/5_working_hours.sql");
 
 fn migrator() -> Migrator {
     Migrator {
@@ -42,6 +43,13 @@ fn migrator() -> Migrator {
                 Cow::Borrowed("stable check constraints"),
                 MigrationType::Simple,
                 STABLE_CHECK_CONSTRAINTS.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                5,
+                Cow::Borrowed("working hours"),
+                MigrationType::Simple,
+                WORKING_HOURS.into_sql_str(),
                 false,
             ),
         ]),

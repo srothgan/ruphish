@@ -151,6 +151,7 @@
   ["column", "ruphish_campaign_policy", "redirect_url", 3, "longtext", "NO", null, "", "", "utf8mb4_0900_bin"],
   ["column", "ruphish_campaign_policy", "reporting_mode", 5, "varchar(16)", "NO", "identified", "", "", "utf8mb4_0900_bin"],
   ["column", "ruphish_campaign_policy", "track_opens", 1, "tinyint(1)", "NO", "1", "", "", null],
+  ["column", "ruphish_campaign_policy", "working_hours", 6, "text", "YES", null, "", "", "utf8mb4_0900_bin"],
   ["column", "ruphish_deleted_accounts", "id", 1, "bigint", "NO", null, "", "", null],
   ["column", "ruphish_deleted_accounts", "username", 2, "varchar(255)", "NO", null, "", "", "utf8mb4_0900_bin"],
   ["column", "ruphish_delivery", "campaign_id", 2, "bigint", "NO", null, "", "", null],

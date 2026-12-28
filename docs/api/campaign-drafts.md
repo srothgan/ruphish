@@ -17,9 +17,10 @@ Draft persistence accepts incomplete configuration and does not authorize mail d
 | `policy` | `Policy or null` | None means page defaults have not been resolved yet. |
 | `launch_local` | `LocalTime or null` | None requests immediate delivery at launch. |
 | `send_by_local` | `LocalTime or null` | Optional end of initial distribution. |
+| `working_hours` | `WorkingHours or null` | Optional [working hours](campaigns.md#working-hours). Null permits any time. |
 | `reporting_mode` | `string` | `identified` (default) or `pseudonymous`. Fixed once the draft is launched. |
 
-`selection` contains ordered `groups` plus `template`, `page`, and `smtp`, each as `{ "id": 1 }`. Zero means unselected; negative IDs are invalid. Draft input defaults omitted fields, but responses always contain the complete configuration. `policy` is nullable; when present it contains `track_opens`, nullable `redirect_url`, and optional `learning_page_id`. A null redirect means unresolved defaults. Local time objects contain `local` and `time_zone` strings, which may still be incomplete. Unknown fields are rejected.
+`selection` contains ordered `groups` plus `template`, `page`, and `smtp`, each as `{ "id": 1 }`. Zero means unselected; negative IDs are invalid. Draft input defaults omitted fields, but responses always contain the complete configuration. `policy` is nullable; when present it contains `track_opens`, nullable `redirect_url`, and optional `learning_page_id`. A null redirect means unresolved defaults. Local time objects contain `local` and `time_zone` strings, which may still be incomplete. A `working_hours` object needs all four fields, but an empty weekday list and empty strings can be saved; launching requires valid hours. Unknown fields are rejected.
 
 | Attribute | Type | Contract |
 | --- | --- | --- |
@@ -141,6 +142,7 @@ Example response:
       "time_zone": "UTC"
     },
     "send_by_local": null,
+    "working_hours": null,
     "reporting_mode": "identified"
   },
   "step": 3,
@@ -210,6 +212,7 @@ Example response:
           "time_zone": "UTC"
         },
         "send_by_local": null,
+        "working_hours": null,
         "reporting_mode": "identified"
       },
       "step": 3,
@@ -282,6 +285,7 @@ Example response:
       "time_zone": "UTC"
     },
     "send_by_local": null,
+    "working_hours": null,
     "reporting_mode": "identified"
   },
   "step": 3,
@@ -391,6 +395,7 @@ Example response:
       "time_zone": "UTC"
     },
     "send_by_local": null,
+    "working_hours": null,
     "reporting_mode": "identified"
   },
   "step": 3,
@@ -491,6 +496,8 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "working_hours": null,
+  "first_eligible_date": null,
   "reporting_mode": "identified",
   "mailer_enabled": true,
   "conflict_count": 0,

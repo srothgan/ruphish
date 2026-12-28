@@ -242,7 +242,7 @@ async fn all_populated_goose_versions_upgrade_without_losing_records_or_the_sour
             .fetch_one(&mut connection)
             .await
             .unwrap(),
-            3
+            4
         );
         // Conversion imports into the baseline; migration 2 then allocates participants.
         converted_recipients += assert_participants(&mut connection).await;
@@ -359,7 +359,7 @@ async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_par
     for (query, expected) in [
         (
             "SELECT max(version) FROM _sqlx_migrations WHERE success=1",
-            3,
+            4,
         ),
         (triggers, 0),
         // The undelivered job enqueued under 0.1.0 is preserved.
@@ -377,7 +377,7 @@ async fn released_baseline_upgrade_moves_the_outbox_and_allocates_identified_par
             2,
         ),
         (
-            "SELECT count(*) FROM ruphish_campaign_policy WHERE campaign_id=3 AND reporting_mode='identified'",
+            "SELECT count(*) FROM ruphish_campaign_policy WHERE campaign_id=3 AND reporting_mode='identified' AND working_hours IS NULL",
             1,
         ),
         // A submission receipt keeps deduplicating, now for the recipient's participant.

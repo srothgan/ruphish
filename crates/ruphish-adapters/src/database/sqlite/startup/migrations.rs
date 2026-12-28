@@ -13,6 +13,7 @@ pub(in crate::database::sqlite) const BASELINE: &str =
 const REPORTING_PARTICIPANTS: &str =
     include_str!("../../../../migrations/sqlite/2_reporting_participants.sql");
 const ADD_VIEWER_ROLE: &str = include_str!("../../../../migrations/sqlite/3_add_viewer_role.sql");
+const WORKING_HOURS: &str = include_str!("../../../../migrations/sqlite/4_working_hours.sql");
 
 pub(in crate::database::sqlite) fn migrator() -> Migrator {
     Migrator {
@@ -36,6 +37,13 @@ pub(in crate::database::sqlite) fn migrator() -> Migrator {
                 Cow::Borrowed("add viewer role"),
                 MigrationType::Simple,
                 ADD_VIEWER_ROLE.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                4,
+                Cow::Borrowed("working hours"),
+                MigrationType::Simple,
+                WORKING_HOURS.into_sql_str(),
                 false,
             ),
         ]),

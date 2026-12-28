@@ -36,7 +36,8 @@ pub(super) struct Forward {
     pub(super) description: &'static str,
     /// Applied before the data, while the progress marker is in its schema phase.
     pub(super) schema: &'static [Step],
-    /// Committed in one transaction with the history row and the move to the removal phase.
+    /// Committed in one transaction with the history row and the move to the removal phase;
+    /// empty when only the schema changes.
     pub(super) data: &'static str,
     /// Superseded objects removed once the data no longer needs them.
     pub(super) removal: &'static [Step],
@@ -85,7 +86,7 @@ fn tables(
 }
 
 /// Forward migrations in version order.
-pub(super) const FORWARD: [Forward; 2] = [REPORTING_PARTICIPANTS, ADD_VIEWER_ROLE];
+pub(super) const FORWARD: [Forward; 3] = [REPORTING_PARTICIPANTS, ADD_VIEWER_ROLE, WORKING_HOURS];
 
 const REPORTING_PARTICIPANTS: Forward = Forward {
     version: 2,
@@ -230,5 +231,17 @@ const ADD_VIEWER_ROLE: Forward = Forward {
     description: "add viewer role",
     schema: &[],
     data: include_str!("../../../../migrations/mysql/3_add_viewer_role.sql"),
+    removal: &[],
+};
+
+/// NULL permits any time, which keeps existing campaigns unchanged.
+const WORKING_HOURS: Forward = Forward {
+    version: 4,
+    description: "working hours",
+    schema: &[Step {
+        sql: "ALTER TABLE ruphish_campaign_policy ADD COLUMN working_hours TEXT",
+        effect: Effect::Create(&[Object::Column("ruphish_campaign_policy", "working_hours")]),
+    }],
+    data: "",
     removal: &[],
 };

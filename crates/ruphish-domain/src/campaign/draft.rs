@@ -71,6 +71,8 @@ pub struct Configuration {
     pub launch_local: Option<LocalTime>,
     /// Optional end of initial distribution.
     pub send_by_local: Option<LocalTime>,
+    /// Optional weekly sending hours, possibly unfinished; None permits any time.
+    pub working_hours: Option<super::working_hours::Definition>,
     /// How results will refer to participants.
     pub reporting_mode: crate::reporting::Mode,
 }
@@ -104,6 +106,12 @@ impl Configuration {
                 .into_iter()
                 .flatten()
                 .all(|time| text(&time.local, 100) && text(&time.time_zone, 100))
+            && self.working_hours.as_ref().is_none_or(|hours| {
+                hours.weekdays.len() <= 7
+                    && [&hours.opens, &hours.closes, &hours.time_zone]
+                        .into_iter()
+                        .all(|value| text(value, 100))
+            })
     }
 }
 
@@ -192,6 +200,9 @@ impl Configuration {
                 times.extend(fields.schedule_validation());
             }
             report.extend(times);
+            if let Some(Err(invalid)) = self.working_hours.as_ref().map(|hours| hours.policy()) {
+                report.extend(invalid);
+            }
         }
         report
     }
@@ -201,7 +212,10 @@ impl Configuration {
 pub fn field_step(field: &str) -> usize {
     if field == "name" || field.starts_with("selection.groups") {
         0
-    } else if field.starts_with("launch_local") || field.starts_with("send_by_local") {
+    } else if ["launch_local", "send_by_local", "working_hours"]
+        .iter()
+        .any(|schedule| field.starts_with(schedule))
+    {
         2
     } else {
         1

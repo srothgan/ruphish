@@ -1,7 +1,7 @@
 //! Weekly calendar guarantees, with independently specified UTC expectations.
 #![allow(clippy::unwrap_used)]
 use ruphish_domain::{
-    campaign::working_hours::{Error, WorkingHours},
+    campaign::working_hours::{Day, Definition, Error, WorkingHours},
     datetime::{self, Time, Timestamp, Weekday, parse, utc},
 };
 
@@ -204,4 +204,175 @@ fn the_end_of_the_calendar_is_an_explicit_error() {
         hours.next_eligible(latest),
         Err(datetime::Error::OutOfRange)
     );
+}
+
+fn definition(weekdays: &[Day], opens: &str, closes: &str, time_zone: &str) -> Definition {
+    Definition {
+        weekdays: weekdays.to_vec(),
+        opens: opens.into(),
+        closes: closes.into(),
+        time_zone: time_zone.into(),
+    }
+}
+
+#[test]
+fn a_finished_definition_becomes_one_canonical_policy() {
+    let entered = definition(
+        &[Day::Friday, Day::Monday, Day::Friday],
+        "09:00",
+        "17:30",
+        "europe/berlin",
+    );
+    let policy = entered.policy().unwrap();
+    // Monday and Friday from 09:00 to 17:30 in Berlin, which is UTC+1 in January.
+    for (value, eligible) in [
+        ("2026-01-05T08:00:00Z", true),
+        ("2026-01-05T16:30:00Z", false),
+        ("2026-01-06T08:00:00Z", false),
+        ("2026-01-09T16:29:59Z", true),
+    ] {
+        assert_eq!(policy.contains(parse(value).unwrap()), eligible, "{value}");
+    }
+    let canonical = definition(
+        &[Day::Monday, Day::Friday],
+        "09:00",
+        "17:30",
+        "Europe/Berlin",
+    );
+    assert_eq!(Definition::from(&policy), canonical);
+    assert_eq!(canonical.policy().unwrap(), policy);
+}
+
+#[test]
+fn every_day_selects_its_own_weekday() {
+    use Day::{Friday, Monday, Saturday, Sunday, Thursday, Tuesday, Wednesday};
+    // 5 January 2026 is a Monday.
+    for (offset, day) in [
+        Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let policy = definition(&[day], "00:00", "23:59", "UTC")
+            .policy()
+            .unwrap();
+        assert_eq!(Definition::from(&policy).weekdays, [day]);
+        for other in 0..7 {
+            let instant = parse(&format!("2026-01-{:02}T12:00:00Z", 5 + other)).unwrap();
+            assert_eq!(policy.contains(instant), other == offset, "{day:?} {other}");
+        }
+    }
+}
+
+#[test]
+fn unusable_definitions_name_the_field_to_correct() {
+    use ruphish_domain::validation::Code::{Invalid, Required};
+    for (days, opens, closes, zone, expected) in [
+        (
+            &[][..],
+            "09:00",
+            "17:00",
+            "UTC",
+            vec![("weekdays", Required)],
+        ),
+        (
+            &[Day::Monday][..],
+            "",
+            "",
+            "UTC",
+            vec![("opens", Required), ("closes", Required)],
+        ),
+        (
+            &[Day::Monday][..],
+            "9:00",
+            "17:00",
+            "UTC",
+            vec![("opens", Invalid)],
+        ),
+        (
+            &[Day::Monday][..],
+            "09:00",
+            "24:00",
+            "UTC",
+            vec![("closes", Invalid)],
+        ),
+        (
+            &[Day::Monday][..],
+            "09:00:30",
+            "17:00",
+            "UTC",
+            vec![("opens", Invalid)],
+        ),
+        (
+            &[Day::Monday][..],
+            "09:0é",
+            "17:00",
+            "UTC",
+            vec![("opens", Invalid)],
+        ),
+        (
+            &[Day::Monday][..],
+            "09:00",
+            "09:00",
+            "UTC",
+            vec![("closes", Invalid)],
+        ),
+        (
+            &[Day::Monday][..],
+            "09:00",
+            "17:00",
+            "",
+            vec![("time_zone", Invalid)],
+        ),
+        (
+            &[Day::Monday][..],
+            "09:00",
+            "17:00",
+            "+02:00",
+            vec![("time_zone", Invalid)],
+        ),
+    ] {
+        let entered = definition(days, opens, closes, zone);
+        let report = entered.policy().unwrap_err();
+        let issues: Vec<_> = report
+            .issues()
+            .iter()
+            .map(|issue| (issue.field.clone(), issue.code))
+            .collect();
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(field, code)| (format!("working_hours.{field}"), code))
+            .collect();
+        assert_eq!(issues, expected, "{entered:?}");
+    }
+}
+
+#[test]
+fn drafts_keep_unfinished_hours_but_report_them_with_the_schedule() {
+    use ruphish_domain::campaign::draft::{Configuration, field_step};
+    let hours = |configuration: &Configuration, through| {
+        configuration
+            .readiness(through, 0)
+            .issues()
+            .iter()
+            .filter(|issue| issue.field.starts_with("working_hours"))
+            .map(|issue| field_step(&issue.field))
+            .collect::<Vec<_>>()
+    };
+    let mut draft = Configuration {
+        working_hours: Some(definition(&[], "09:00", "", "")),
+        ..Default::default()
+    };
+    assert!(draft.validate());
+    assert!(hours(&draft, 1).is_empty(), "earlier steps stay usable");
+    assert_eq!(hours(&draft, 2), [2]);
+    draft.working_hours = Some(definition(&[Day::Monday], "09:00", "17:00", "UTC"));
+    assert!(hours(&draft, 2).is_empty());
+    draft.working_hours = Some(definition(
+        &[Day::Monday],
+        "09:00",
+        "17:00",
+        &"x".repeat(101),
+    ));
+    assert!(!draft.validate(), "saved text stays bounded");
 }

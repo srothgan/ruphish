@@ -147,6 +147,7 @@ fn encode_campaign(
         template: template.ok_or_else(|| error(Error::Internal))?,
         page: page.ok_or_else(|| error(Error::Internal))?,
         smtp: smtp.ok_or_else(|| error(Error::Internal))?,
+        working_hours: c.working_hours.as_ref().map(Into::into),
         reporting_mode: c.reporting,
         participants: encode_participants(c, now)?,
         timeline: c
@@ -229,6 +230,12 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
         revision: s.revision,
     };
     let timestamp = |t: Option<Timestamp>| t.map(|t| t.0.as_second());
+    let working_hours = input
+        .working_hours
+        .as_ref()
+        .map(|hours| hours.policy())
+        .transpose()
+        .map_err(|report| error(Error::Validation(report)))?;
     let p = input.policy.unwrap_or_default();
     let mut result = app::Create {
         learning_revision: input.learning_revision,
@@ -240,6 +247,7 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
         url: input.url,
         launch: timestamp(input.launch_date),
         send_by: timestamp(input.send_by_date),
+        working_hours,
         policy: app::Overrides {
             track_opens: p.track_opens,
             redirect_url: p.redirect_url,
@@ -352,6 +360,8 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
     let count = p.recipients.len();
     let conflict_count = p.conflict_count;
     let launch_date = p.launch;
+    let first_eligible_date =
+        app::preparation::first_eligible(&input, launch_date.max(now())).map_err(error)?;
     let policy = read_policy(&p.policy);
     let learning_revision = p.learning.as_ref().map(|r| r.revision.to_string());
     let warnings = if let ruphish_application::resources::Content::Page(page) = &p.page.content {
@@ -381,6 +391,8 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
             send_by_date: input.send_by,
             selection,
             policy,
+            working_hours: input.working_hours.as_ref().map(Into::into),
+            first_eligible_date,
             reporting_mode: input.reporting,
             mailer_enabled: context.mailer_enabled(),
             conflict_count,
@@ -576,6 +588,7 @@ fn encode_header(c: &app::CampaignHeader, lookup: &Lookup) -> reads::Header {
         template_sender: c.template_sender.clone(),
         total: c.total,
         policy: c.policy.as_ref().map(read_policy),
+        working_hours: c.working_hours.as_ref().map(Into::into),
         domain_id: c.domain_id,
         domain_block: c.domain_block.clone(),
     }
@@ -819,6 +832,7 @@ async fn duplicate(context: Context, Path(id): Path<i64>) -> Result<Response, Re
             url: campaign.url,
             selection,
             policy: campaign.policy.as_ref().map(read_policy),
+            working_hours: campaign.working_hours.as_ref().map(Into::into),
             reporting_mode: campaign.reporting,
         },
         None,

@@ -22,6 +22,7 @@ Campaigns are executions. Saving incomplete configuration uses [campaign drafts]
 | `policy` | `Policy or null` | Optional open tracking and destination choices. |
 | `launch_local` | `LocalTime or null` | Named-zone launch input; exclusive with launch_date. |
 | `send_by_local` | `LocalTime or null` | Named-zone distribution end; exclusive with send_by_date. |
+| `working_hours` | `WorkingHours or null, optional` | Weekly sending hours, fixed after creation. Null or omitted permits any time. See [working hours](#working-hours). |
 | `reporting_mode` | `string, optional` | `identified` (default) or `pseudonymous`. Fixed after creation. See [reporting mode](results-and-exports.md#reporting-mode). |
 
 ### Selection
@@ -51,6 +52,28 @@ Preparation resolves missing revisions. For creation, send the reviewed revision
 Absent policy defaults to open tracking enabled and the page redirect default. A null `redirect_url` inherits the page value; an empty string explicitly disables the custom redirect. A learning page and a nonempty custom redirect are mutually exclusive. When selecting learning content, carry its reviewed `learning_revision` into the launch command.
 
 Absolute schedule fields accept RFC 3339 strings with an offset. Local schedule objects have `local` (for example `2030-01-01T09:00`) and `time_zone` (for example `Europe/Berlin`). Supply either absolute or local input for each boundary. Missing launch input means immediate launch; missing send-by input means no distribution deadline. Local times are resolved on the server; invalid or ambiguous times are rejected.
+
+### Working hours
+
+`working_hours` limits sending to one weekly window. All four fields are required:
+
+| Attribute | Type | Contract |
+| --- | --- | --- |
+| `weekdays` | `string[]` | Lowercase English names, `monday` through `sunday`, on which the window opens. At least one is required. |
+| `opens` | `string` | Local start as `HH:MM`, included. |
+| `closes` | `string` | Local end as `HH:MM`, excluded. An end earlier than the start falls on the following day. |
+| `time_zone` | `string` | IANA zone whose clock the window follows, independent of the launch time zone and of account preferences. |
+
+```json
+{
+  "weekdays": ["monday", "tuesday", "wednesday", "thursday", "friday"],
+  "opens": "09:00",
+  "closes": "17:00",
+  "time_zone": "Europe/Berlin"
+}
+```
+
+Preparation and creation reject unfinished or invalid hours and name the field, for example `working_hours.closes`. Responses return the hours in the form the campaign keeps: weekdays once each from Monday, and the canonical zone name. They cannot be changed after launch.
 
 ## POST `/api/campaigns/prepare`
 
@@ -140,6 +163,8 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "working_hours": null,
+  "first_eligible_date": null,
   "reporting_mode": "identified",
   "mailer_enabled": true,
   "conflict_count": 0,
@@ -166,6 +191,8 @@ Example response:
 | `send_by_date` | `integer or null` | Optional distribution end in UTC seconds. |
 | `selection` | `Selection<ReviewedResource>` | Resolved resource selections. |
 | `policy` | `Policy` | Effective tracking policy confirmed by review. |
+| `working_hours` | `WorkingHours or null` | [Working hours](#working-hours) in the form the launch will keep. |
+| `first_eligible_date` | `integer or null` | First time at or after launch that is inside the working hours, in UTC seconds. Null without working hours. Not a promise of delivery at that time. |
 | `reporting_mode` | `string` | How results will refer to participants. |
 | `mailer_enabled` | `boolean` | Whether delivery is enabled by startup configuration. |
 | `conflict_count` | `integer` | Total conflicts including those beyond the displayed sample. |
@@ -336,6 +363,7 @@ Example response:
     "username": "training@example.com",
     "has_password": true
   },
+  "working_hours": null,
   "reporting_mode": "identified",
   "participants": [
     {
@@ -401,6 +429,7 @@ Example response:
 | `template` | `Resource<Template>` | Frozen template; unavailable imported resources have explicit empty records. |
 | `page` | `Resource<Page>` | Frozen landing page. |
 | `smtp` | `Resource<Profile>` | Frozen sender identity with current transport settings, never the stored password. |
+| `working_hours` | `WorkingHours or null` | [Working hours](#working-hours) fixed at launch; null permits any time. |
 | `reporting_mode` | `string` | `identified` or `pseudonymous`. See [reporting mode](results-and-exports.md#reporting-mode). |
 | `participants` | `Participant[]` | The immutable audience in label order. |
 | `timeline` | `Event[], optional` | Committed history; omitted when empty and in creation acknowledgements. |
@@ -543,6 +572,7 @@ Example response:
       "username": "training@example.com",
       "has_password": true
     },
+    "working_hours": null,
     "reporting_mode": "identified",
     "participants": [
       {
@@ -676,6 +706,7 @@ Example response:
     "username": "training@example.com",
     "has_password": true
   },
+  "working_hours": null,
   "reporting_mode": "identified",
   "participants": [
     {
@@ -758,6 +789,7 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "working_hours": null,
   "domain_id": 1,
   "domain_block": null
 }
@@ -783,6 +815,7 @@ Example response:
 | `total` | `integer` | Confirmed audience size. |
 | `policy` | `Policy or null` | Effective policy; null for unsupported legacy state. |
 | `domain_id` | `integer or null` | Bound domain identity. |
+| `working_hours` | `WorkingHours or null` | [Working hours](#working-hours) fixed at launch; null permits any time. |
 | `domain_block` | `string or null` | Current domain eligibility failure. |
 
 Resource references contain numeric `id` and nullable `name`. `policy` contains `track_opens`, `redirect_url`, and optional `learning_page_id`; null means no known historical policy.
@@ -843,6 +876,7 @@ Example response:
         "track_opens": false,
         "redirect_url": ""
       },
+      "working_hours": null,
       "domain_id": 1,
       "domain_block": null
     }
@@ -1050,11 +1084,12 @@ Example response:
     "track_opens": false,
     "redirect_url": ""
   },
+  "working_hours": null,
   "reporting_mode": "identified"
 }
 ```
 
-The duplication response contains `name`, `url`, ID-only `selection`, nullable `policy`, and `reporting_mode`. A pseudonymous campaign returns no `groups`, so select them again. It carries no schedule or reviewed revisions; prepare the new configuration before creating or launching it.
+The duplication response contains `name`, `url`, ID-only `selection`, nullable `policy`, nullable `working_hours`, and `reporting_mode`. A pseudonymous campaign returns no `groups`, so select them again. It carries no launch time, send-by time, or reviewed revisions; prepare the new configuration before creating or launching it.
 
 ## POST `/api/campaigns/test`
 

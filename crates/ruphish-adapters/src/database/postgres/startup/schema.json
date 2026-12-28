@@ -152,6 +152,7 @@
     ["ruphish_campaign_policy", "redirect_url", "text", "NO", null, "NO", null, "C"],
     ["ruphish_campaign_policy", "learning_page_id", "bigint", "YES", null, "NO", null, null],
     ["ruphish_campaign_policy", "reporting_mode", "character varying", "NO", 16, "NO", "'identified'::character varying", "C"],
+    ["ruphish_campaign_policy", "working_hours", "text", "YES", null, "NO", null, "C"],
     ["ruphish_deleted_accounts", "id", "bigint", "NO", null, "NO", null, null],
     ["ruphish_deleted_accounts", "username", "character varying", "NO", 255, "NO", null, "C"],
     ["ruphish_delivery", "result_id", "bigint", "NO", null, "NO", null, null],

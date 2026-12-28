@@ -434,6 +434,8 @@ mod learning_pages;
 mod mysql_proxy;
 #[path = "support/observation_history.rs"]
 mod observation_history;
+#[path = "support/working_hours.rs"]
+mod working_hours;
 
 const DUPLICATE_ROLE_AND_PERMISSION_IDENTITIES: [&str; 4] = [
     "INSERT INTO roles(id,slug,name) VALUES(100,'admin','Another role')",
@@ -1517,6 +1519,7 @@ async fn workflows_with_commit_fault(
     campaign_origins::exercise(db, actor, input.clone(), now).await;
     open_tracking::exercise(db, actor, input.clone(), now).await;
     campaign_freezing::exercise(db, actor, input.clone(), now).await;
+    working_hours::exercise(db, inspect, actor, input.clone(), now).await;
     client_observations::exercise(db, actor, input.clone(), now).await;
     learning_pages::exercise(db, actor, normal.identity, input.clone(), now).await;
     campaign_drafts::exercise(db, actor, normal.identity, input.clone(), now, fault).await;
@@ -3329,6 +3332,11 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
             3,
         ),
         (
+            "existing campaigns stay unrestricted",
+            "SELECT count(*) FROM ruphish_campaign_policy WHERE working_hours IS NULL",
+            2,
+        ),
+        (
             "the recipient's event references its participant",
             "SELECT count(*) FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id WHERE e.id=101 AND l.result_id=11",
             1,
@@ -3534,6 +3542,11 @@ async fn postgres_participant_migration_backfills_campaign_scoped_identity() {
             "the migration is recorded",
             "SELECT count(*) FROM _sqlx_migrations WHERE version=2 AND success",
             1,
+        ),
+        (
+            "existing campaigns stay unrestricted",
+            "SELECT count(*) FROM ruphish_campaign_policy WHERE working_hours IS NULL",
+            2,
         ),
         (
             "the recipient's event references its participant",

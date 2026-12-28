@@ -63,6 +63,7 @@ Example response:
       "track_opens": false,
       "redirect_url": ""
     },
+    "working_hours": null,
     "domain_id": 1,
     "domain_block": null
   },
