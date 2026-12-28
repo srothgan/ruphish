@@ -55,8 +55,10 @@ export function bindAnchoredPanel(trigger, panel, win = window) {
     position();
     panel.querySelector('input:not(:disabled),a[href],button:not(:disabled)')?.focus();
   };
+  // A dialog opened over the panel handles its own input; one that contains the panel does not.
+  const covers = (dialog) => Boolean(dialog) && !dialog.contains(trigger);
   const outside = (event) => {
-    if (event.target.closest?.('dialog[open]')) {
+    if (covers(event.target.closest?.('dialog[open]'))) {
       return;
     }
     if (!panel.contains(event.target) && !trigger.contains(event.target)) {
@@ -64,7 +66,7 @@ export function bindAnchoredPanel(trigger, panel, win = window) {
     }
   };
   const keyboard = (event) => {
-    if (event.defaultPrevented || win.document.querySelector('dialog[open]')) {
+    if (event.defaultPrevented || [...win.document.querySelectorAll('dialog[open]')].some(covers)) {
       return;
     }
     if (
@@ -81,7 +83,7 @@ export function bindAnchoredPanel(trigger, panel, win = window) {
     }
   };
   const focus = (event) => {
-    if (event.target.closest?.('dialog[open]')) {
+    if (covers(event.target.closest?.('dialog[open]'))) {
       return;
     }
     if (!panel.contains(event.target) && !trigger.contains(event.target)) {

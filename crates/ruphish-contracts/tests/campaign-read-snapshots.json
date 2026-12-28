@@ -63,6 +63,7 @@
       "profile_sender": "Training <training@example.test>",
       "send_by_date": null,
       "complete_by_date": null,
+      "completed_date": null,
       "revision": 1,
       "smtp": {
         "id": 1,

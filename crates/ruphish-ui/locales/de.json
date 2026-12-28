@@ -1266,6 +1266,16 @@
     "saturday": "Samstag",
     "sunday": "Sonntag"
   },
+  "completion": {
+    "title": "Abschlusstermin",
+    "optional": "Abschlusstermin (optional)",
+    "help": "Die Kampagne wird zu diesem Zeitpunkt automatisch abgeschlossen. Noch wartende E-Mails werden abgebrochen, und neue Klicks, Eingaben und Meldungen werden nicht mehr erfasst. Die Ergebnisse bleiben verfügbar. Der Termin ist unabhängig vom Versandzeitraum: Wähle eine Zeit, nachdem die letzte geplante E-Mail gesendet werden kann. Ohne Termin schließt du die Kampagne selbst ab.",
+    "none": "Kein Termin",
+    "completed_at": "Abgeschlossen am",
+    "set": "Abschlusstermin festlegen",
+    "remove": "Termin entfernen",
+    "takes_effect": "Umgerechnete Zeit: {{ time }}"
+  },
   "validation": {
     "credential_reentry_required": "Die Verbindungseinstellungen wurden geändert. Gib das Passwort erneut ein.",
     "scheduled_help": "Wähle ein lokales Datum, eine Uhrzeit und eine Zeitzone. Zeitumstellungen werden automatisch berücksichtigt.",

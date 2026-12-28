@@ -617,13 +617,13 @@ async function workbookEntries(response) {
   return entries;
 }
 
-function setup(storage = new Map(), data, workingHours) {
+function setup(storage = new Map(), data, schedule) {
   const store = {
     getItem: (key) => storage.get(key),
     setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key),
   };
-  const api = createDemoApi({ now, storage: store, data, workingHours });
+  const api = createDemoApi({ now, storage: store, data, schedule });
   const request = async (path, method = 'GET', body, headers = {}) => {
     const response = await api.execute(
       new Request(`https://demo.example.test${path}`, {
@@ -1330,9 +1330,17 @@ test('the reporting choice is reviewed, launched and kept by a copy', async () =
 test('working hours stay with a draft, its review and a copied campaign', async () => {
   const asked = [];
   const confirmed = { ...officeHours, weekdays: ['monday'] };
-  const f = setup(new Map(), dataset(now), (hours, launch) => {
-    asked.push([hours, launch]);
-    return hours.opens ? { working_hours: confirmed, first_eligible_date: launch + 60 } : null;
+  const f = setup(new Map(), dataset(now), (times, at) => {
+    asked.push([times, at]);
+    return times.working_hours.opens
+      ? {
+          launch_date: at,
+          send_by_date: null,
+          complete_by_date: null,
+          working_hours: confirmed,
+          first_eligible_date: at + 60,
+        }
+      : null;
   });
   await f.login();
   const path = '/api/campaign-drafts/1';
@@ -1351,9 +1359,45 @@ test('working hours stay with a draft, its review and a copied campaign', async 
   asked.length = 0;
   const reviewed = await f.request(prepare, 'POST', copied);
   assert.equal(reviewed.status, 200);
-  assert.deepEqual(asked, [[officeHours, reviewed.value.launch_date]]);
+  assert.deepEqual(asked, [[{ working_hours: officeHours }, now]]);
   assert.deepEqual(reviewed.value.working_hours, confirmed);
   assert.equal(reviewed.value.first_eligible_date, reviewed.value.launch_date + 60);
+});
+
+test('a campaign deadline changes from its current revision only until completion', async () => {
+  const asked = [];
+  const saved = Date.parse('2035-06-01T10:00:00Z') / 1000;
+  const f = setup(new Map(), dataset(now), (times, at) => {
+    asked.push([times, at]);
+    return times.complete_by_local.local ? { complete_by_date: saved } : null;
+  });
+  await f.login();
+  const path = '/api/campaigns/3/completion-deadline';
+  const time = { local: '2035-06-01T10:00', time_zone: 'UTC' };
+  const change = (method, revision, body) =>
+    f.request(path, method, body, revision ? { 'if-match': `"${revision}"` } : {});
+  const read = async () => (await f.request('/api/campaigns/3/context')).value;
+  const original = await read();
+  assert.ok(Date.parse(original.complete_by_date) > now * 1000);
+  assert.equal((await change('PUT', null, { complete_by_local: time })).status, 428);
+  assert.equal((await change('PUT', 2, { complete_by_local: time })).status, 412);
+  for (const body of [{}, { complete_by_local: { local: '', time_zone: 'UTC' } }]) {
+    assert.equal((await change('PUT', 1, body)).status, 400);
+  }
+  assert.deepEqual(await read(), original);
+  asked.length = 0;
+  assert.equal((await change('PUT', 1, { complete_by_local: time })).status, 200);
+  assert.deepEqual(asked, [[{ complete_by_local: time }, now]]);
+  assert.equal(Date.parse((await read()).complete_by_date) / 1000, saved);
+  assert.equal((await change('DELETE', 1)).status, 412);
+  assert.equal((await change('DELETE', 2)).status, 200);
+  assert.equal((await read()).complete_by_date, null);
+  const completed = await f.request('/api/campaigns/1/context');
+  assert.ok(completed.value.completed_date);
+  const refused = await f.request('/api/campaigns/1/completion-deadline', 'DELETE', undefined, {
+    'if-match': '"1"',
+  });
+  assert.deepEqual([refused.status, refused.value.code], [409, 'CAMPAIGN_COMPLETED']);
 });
 
 test('analysis navigation lists campaign executions and opens their populated results', async () => {

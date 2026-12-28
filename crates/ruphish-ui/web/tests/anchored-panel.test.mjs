@@ -167,3 +167,42 @@ test('single-choice picker cannot submit from search and keeps keyboard radio na
     win.close();
   }
 });
+
+test('a panel inside an open dialog is dismissed on its own, but not from a dialog above it', () => {
+  const dom = new JSDOM(
+    '<dialog open><button id="trigger">Time zone</button><div id="panel" hidden><input type="search"></div><button id="beside">Save</button></dialog><dialog id="above"><button id="confirm">Discard</button></dialog>',
+  );
+  const win = dom.window;
+  installTopLayer(win);
+  const element = (id) => win.document.getElementById(id);
+  const panel = element('panel');
+  const remove = bindAnchoredPanel(element('trigger'), panel, win);
+  const escape = (target) => {
+    const event = new win.KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    element('trigger').click();
+    assert.equal(escape(panel.querySelector('input')), true, 'the dialog must not close as well');
+    assert.equal(panel.hidden, true);
+    assert.equal(escape(element('trigger')), false, 'the next Escape belongs to the dialog');
+
+    element('trigger').click();
+    element('beside').focus();
+    assert.equal(panel.hidden, true);
+
+    element('trigger').click();
+    element('above').setAttribute('open', '');
+    element('confirm').focus();
+    assert.equal(escape(element('confirm')), false);
+    assert.equal(panel.hidden, false);
+  } finally {
+    remove();
+    win.close();
+  }
+});

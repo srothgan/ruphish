@@ -1266,6 +1266,16 @@
     "saturday": "Saturday",
     "sunday": "Sunday"
   },
+  "completion": {
+    "title": "Completion deadline",
+    "optional": "Completion deadline (optional)",
+    "help": "The campaign completes by itself at this time. Emails still waiting are cancelled, and new clicks, submissions, and reports are no longer recorded. Results stay available. This is separate from the initial sending window: choose a time after the last planned email can be sent. Without a deadline, you complete the campaign yourself.",
+    "none": "No deadline",
+    "completed_at": "Completed",
+    "set": "Set completion deadline",
+    "remove": "Remove deadline",
+    "takes_effect": "Resolved time: {{ time }}"
+  },
   "validation": {
     "credential_reentry_required": "Connection settings changed. Re-enter the password.",
     "scheduled_help": "Choose a local date, time and time zone. Daylight saving changes are handled automatically.",

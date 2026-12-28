@@ -249,7 +249,7 @@ export function seed(db, data, { administrator = 'demo', participantOrigin } = {
         learning_html: null,
       };
       run(
-        'INSERT INTO campaigns(id,user_id,name,created_date,completed_date,template_id,page_id,status,url,smtp_id,launch_date,send_by_date,frozen_content) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO campaigns(id,user_id,name,created_date,completed_date,template_id,page_id,status,url,smtp_id,launch_date,send_by_date,complete_by,frozen_content) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         c.id,
         owner,
         c.name,
@@ -262,6 +262,7 @@ export function seed(db, data, { administrator = 'demo', participantOrigin } = {
         c.smtp.id,
         c.launch_date,
         c.send_by_date,
+        c.complete_by_date && Date.parse(c.complete_by_date) / 1000,
         JSON.stringify(snapshot),
       );
       run(

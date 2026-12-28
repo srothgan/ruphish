@@ -114,6 +114,7 @@ const path =
     'form-campaign': '/campaigns/new',
     'campaign-wizard': '/campaigns/new',
     'campaign-wizard-empty-uncertain': '/campaigns/new',
+    'campaign-deadline': '/campaigns/3/setup',
     'form-draft': '/campaigns/drafts/1/edit',
     'form-session': '/groups/new',
     'results-chart': '/campaigns/2/results',
@@ -217,7 +218,7 @@ if (
   scenario === 'history-domain' ||
   scenario === 'group-download' ||
   scenario.startsWith('integration-') ||
-  scenario.startsWith('campaign-wizard') ||
+  scenario.startsWith('campaign-') ||
   scenario === 'sort-directory' ||
   recipientEditor ||
   scenario.endsWith('-attribution') ||
@@ -461,8 +462,17 @@ const api = createDemoApi({
   now,
   data,
   storage: { getItem: () => '1' },
-  // Stands in for the server's review; a demo build brings the application's own rule.
-  workingHours: (hours, launch) => ({ working_hours: hours, first_eligible_date: launch }),
+  // Stands in for the server's schedule; a demo build brings the application's own rules.
+  schedule: (times, at) => {
+    const seconds = (time) => (time ? Date.parse(`${time.local}Z`) / 1000 : null);
+    return {
+      launch_date: seconds(times.launch_local) ?? at,
+      send_by_date: seconds(times.send_by_local),
+      complete_by_date: seconds(times.complete_by_local),
+      working_hours: times.working_hours ?? null,
+      first_eligible_date: times.working_hours ? at : null,
+    };
+  },
 });
 const isSample = (row) => row.participant.reference === participant(20003);
 const requests = [];
@@ -719,6 +729,10 @@ globalThis.fetch = async (request, options) => {
     });
   }
 
+  if (url.pathname.endsWith('/completion-deadline')) {
+    const body = request.method === 'PUT' ? await request.clone().json() : null;
+    writes.push({ method: request.method, body, revision: request.headers.get('if-match') });
+  }
   if (
     (scenario.startsWith('form-') || scenario.startsWith('campaign-wizard')) &&
     ['POST', 'PUT'].includes(request.method)
@@ -947,7 +961,7 @@ async function until(condition) {
         viewer ||
         settingsHidden ||
         settingsFeedback ||
-        scenario.startsWith('campaign-wizard') ||
+        scenario.startsWith('campaign-') ||
         scenario === 'sort-directory' ||
         recipientEditor ||
         recoveryPath ||
@@ -2188,11 +2202,33 @@ if (scenario.startsWith('campaign-wizard')) {
   set(field('Start'), '22:00');
   set(field('End'), '06:00');
   await until(() => document.body.textContent.includes('Ends on the following day.'));
+  const deadline = () => {
+    const heading = [...document.querySelectorAll('.resource-section h2')].find(
+      (node) => node.textContent === 'Completion deadline (optional)',
+    );
+    return [...heading.parentElement.querySelectorAll('input')];
+  };
+  const deadlineZone = (zone) => deadline().find((input) => input.value === zone);
+  assert.equal(deadline()[0].value, '', 'no deadline by default');
+  // Date formats belong to the browser and have their own tests; only the year is the same in all.
+  const shownDeadline = (parent) =>
+    [...parent.querySelectorAll('dt')].find((term) => term.textContent === 'Completion deadline')
+      .nextElementSibling.textContent;
+  // The last email can wait for the first Sunday evening, long after this time.
+  set(deadline()[0], '2020-01-01T10:00');
+  await nextTurn();
+  button('Continue').click();
+  await until(() => document.querySelector('.resource-section .field-error'));
+  assert.equal(step(), 2, 'a deadline before the last planned email cannot be reviewed');
+  deadlineZone('UTC').click();
+  set(deadline()[0], '2035-06-01T10:00');
+  await until(() => !document.querySelector('.resource-section .field-error'));
   button('Save changes').click();
   const detailPath = editPath.replace(/\/edit$/, '');
   await until(() => win.location.pathname === detailPath && settled());
   assert.ok(document.body.textContent.includes('Temporary wizard campaign'));
   assert.match(document.body.textContent, /\(next day\)\s*Sending days\s*Sunday/);
+  assert.match(shownDeadline(document), /2035/);
   if (demo) {
     assert.match(document.querySelector('.demo-toast').textContent, /Draft kept temporarily/);
     const dismiss = document.querySelector(
@@ -2221,6 +2257,7 @@ if (scenario.startsWith('campaign-wizard')) {
     [false, true, '22:00'],
     'the saved draft keeps its working hours',
   );
+  assert.equal(deadline()[0].value, '2035-06-01T10:00', 'the saved draft keeps its deadline');
   await advance(3);
   const launchLabel = demo ? 'Simulate launch' : 'Launch campaign';
   await until(() => button(launchLabel) && !button(launchLabel).disabled);
@@ -2233,6 +2270,7 @@ if (scenario.startsWith('campaign-wizard')) {
     reviewCard.textContent,
     /Earliest sending time.*\(next day\)\s*Sending days\s*Sunday/s,
   );
+  assert.match(shownDeadline(reviewCard), /2035/);
   assert.ok(!reviewCard.contains(button(launchLabel)));
   assert.ok(!reviewCard.contains(button('Send test email')));
   assert.ok(reviewCard.querySelector('section[aria-label="Record information"]'));
@@ -2302,6 +2340,93 @@ if (scenario.startsWith('campaign-wizard')) {
   if (demo) {
     assert.match(document.querySelector('.demo-toast').textContent, /Draft removed from this demo/);
   }
+  process.exit(0);
+}
+
+if (scenario === 'campaign-deadline') {
+  const button = (text) =>
+    [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === text);
+  const dialog = () => document.querySelector('dialog[open]');
+  const inputs = () => [...dialog().querySelectorAll('input')];
+  const enter = async (local, zone) => {
+    inputs()
+      .find((input) => input.type === 'radio' && input.value === zone)
+      .click();
+    inputs()[0].value = local;
+    inputs()[0].dispatchEvent(new win.Event('input', { bubbles: true }));
+    await nextTurn();
+  };
+  const setup = () => document.querySelector('.resource-read-panel').textContent;
+  const open = async () => {
+    await until(() => settled() && button('Set completion deadline') && !dialog());
+    button('Set completion deadline').click();
+    await until(dialog);
+  };
+  const { header } = data.campaigns.find((c) => c.header.id === 3);
+  await until(settled);
+  assert.match(setup(), /Completion deadline\s*30\.10\.2026, 18:00/);
+
+  await open();
+  assert.equal(inputs()[0].value, localMinute(header.complete_by_date));
+  assert.ok(button('Save changes').disabled, 'nothing has changed yet');
+  // The end of the initial sending window is not late enough.
+  await enter(localMinute(header.send_by_date), 'Europe/Berlin');
+  button('Save changes').click();
+  await until(() => dialog().querySelector('.field-error'));
+  assert.match(dialog().textContent, /after the last planned email/);
+  assert.equal(writes.length, 0, 'a deadline known to be too early is not sent');
+
+  // Another operator moves the deadline while this form is open.
+  Object.assign(header, { revision: 2, complete_by_date: '2035-05-05T05:05:00Z' });
+  await enter('2035-06-01T10:00', 'UTC');
+  assert.match(dialog().textContent, /Resolved time: 01\.06\.2035, 12:00/);
+  assert.match(
+    dialog().textContent,
+    /Europe\/Berlin \(UTC\+02:00\)/,
+    'zones show their offset at the entered time',
+  );
+  button('Save changes').click();
+  await until(() => button('Discard my changes and reload'));
+  assert.equal(writes.at(-1).revision, '"1"', 'the revision the form was opened with');
+  assert.equal(inputs()[0].value, '2035-06-01T10:00', 'a conflict keeps the entered time');
+  assert.equal(header.complete_by_date, '2035-05-05T05:05:00Z');
+  assert.ok(button('Save changes').disabled, 'a stale edit cannot be forced');
+  button('Discard my changes and reload').click();
+  await until(() => document.querySelectorAll('dialog[open]').length === 2);
+  [...document.querySelectorAll('dialog[open]')]
+    .at(-1)
+    .querySelector('.confirmation-actions button:last-child')
+    .click();
+  await until(() => dialog() && inputs()[0].value === localMinute('2035-05-05T05:05:00Z'));
+
+  await enter('2035-06-01T10:00', 'UTC');
+  button('Save changes').click();
+  await until(() => !dialog() && setup().includes('01.06.2035, 12:00'));
+  assert.deepEqual(writes.at(-1), {
+    method: 'PUT',
+    body: {
+      complete_by_date: null,
+      complete_by_local: { local: '2035-06-01T10:00', time_zone: 'UTC' },
+    },
+    revision: '"2"',
+  });
+
+  await open();
+  button('Remove deadline').click();
+  await until(() => !dialog() && /Completion deadline\s*No deadline/.test(setup()));
+  assert.deepEqual(writes.at(-1), { method: 'DELETE', body: null, revision: '"3"' });
+
+  // The campaign completes elsewhere while the form is open; only the server's answer shows it.
+  await open();
+  assert.ok(button('Remove deadline')?.hidden ?? true, 'there is no deadline to remove');
+  await enter('2035-07-01T10:00', 'UTC');
+  Object.assign(header, { status: 'Completed', completed_date: '2026-10-26T12:00:00Z' });
+  button('Save changes').click();
+  await until(() => dialog().querySelector('p[role="alert"]') && button('Save changes').disabled);
+  assert.equal(header.complete_by_date, null);
+  button('Cancel').click();
+  await until(() => !dialog() && /Completed\s*26\.10\.2026, 13:00/.test(setup()));
+  assert.ok(button('Set completion deadline').disabled, 'a completed campaign stays as it is');
   process.exit(0);
 }
 

@@ -22,9 +22,15 @@ Saved results remain available for analysis, correction, and export. A campaign'
 
 ### Complete at a planned time
 
-A campaign with a completion deadline completes by itself at that time, with the same effects as **Complete campaign**. You can still complete it earlier. API clients can plan, move, or remove the [completion deadline](../../api/campaigns.md#completion-deadline).
+A campaign with a completion deadline completes by itself at that time, with the same effects as **Complete campaign**. You can still complete it earlier. Plan the deadline [in the draft's schedule step](schedule-a-campaign.md#end-the-campaign-automatically), or after launch:
 
-If Ruphish was not running at that time, it completes the campaign when it starts again.
+1. Open the launched campaign.
+2. Choose **Actions**, then **Set completion deadline**.
+3. Enter the date, time, and time zone, then choose **Save changes**. To keep the campaign open until you complete it, choose **Remove deadline**.
+
+If someone else changed the deadline in the meantime, Ruphish keeps your input and asks you to review the saved version first.
+
+**Setup** shows the deadline and, once the campaign has ended, when it was actually completed. This is normally within a second or two of the deadline. If Ruphish was not running at that time, it completes the campaign when it starts again. The deadline of a completed campaign can no longer be changed.
 
 ## Delete a campaign
 

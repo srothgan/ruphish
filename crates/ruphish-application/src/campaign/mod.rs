@@ -308,6 +308,8 @@ pub struct CampaignHeader {
     pub send_by: String,
     /// Planned completion in UTC seconds. It never means that the campaign has completed.
     pub complete_by: Option<i64>,
+    /// Actual completion, or Go zero time while unfinished.
+    pub completed: String,
     /// Conditional-write revision, advanced only by operator edits after launch.
     pub revision: i64,
     /// Configured public campaign URL.

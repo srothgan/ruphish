@@ -98,6 +98,9 @@ pub struct Header {
     /// Planned completion; null without a deadline. Status and completion time show actual completion.
     #[serde(deserialize_with = "nullable")]
     pub complete_by_date: Option<String>,
+    /// Actual completion; null while unfinished or when unknown.
+    #[serde(deserialize_with = "nullable")]
+    pub completed_date: Option<String>,
     /// Revision required to change the completion deadline.
     pub revision: i64,
     /// Public campaign URL.

@@ -42,7 +42,7 @@ pub struct LocalTime {
 }
 impl LocalTime {
     /// Resolve to UTC seconds, naming the part of `field` that needs correction.
-    fn resolve(&self, field: &str) -> Result<i64, Report> {
+    pub fn resolve(&self, field: &str) -> Result<i64, Report> {
         let (part, code, message) = if self.local.is_empty() {
             ("local", Code::Required, "Choose a date and time")
         } else {

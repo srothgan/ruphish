@@ -662,6 +662,7 @@ fn encode_header(c: &app::CampaignHeader, lookup: &Lookup) -> reads::Header {
         launch_date: date(&c.launch),
         send_by_date: date(&c.send_by),
         complete_by_date: c.complete_by.and_then(seconds_date),
+        completed_date: date(&c.completed),
         revision: c.revision,
         url: c.url.clone(),
         template: resource(&c.template),
