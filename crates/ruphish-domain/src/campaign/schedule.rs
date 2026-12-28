@@ -12,6 +12,8 @@ pub struct Schedule {
     pub launch: Option<i64>,
     /// End of initial distribution, not a retry deadline.
     pub send_by: Option<i64>,
+    /// Planned completion; none keeps the campaign open until an operator completes it.
+    pub complete_by: Option<i64>,
     /// Weekly sending hours; none permits any time.
     pub working_hours: Option<WorkingHours>,
 }
@@ -58,8 +60,23 @@ impl Schedule {
                 "The launch date must be before the \"send emails by\" date",
             );
         }
-        if let Err(invalid) = self.first_eligible(launch) {
-            report.extend(invalid);
+        // Working hours can postpone the last planned email past the distribution end.
+        let last_due = self.send_by.map_or(launch, |end| end.max(launch));
+        match self.first_eligible(last_due) {
+            Ok(eligible) => {
+                let last_email = eligible.unwrap_or(last_due);
+                if self
+                    .complete_by
+                    .is_some_and(|deadline| deadline <= last_email.max(now))
+                {
+                    report.reject(
+                        "complete_by_local.local",
+                        Code::DeadlineTooEarly,
+                        "The completion deadline must be in the future and after the last planned email can be sent",
+                    );
+                }
+            }
+            Err(invalid) => report.extend(invalid),
         }
         report
     }

@@ -5,7 +5,7 @@ mod drafts;
 
 use crate::attribution::Lookup;
 
-use crate::response::stored_date as date;
+use crate::response::{seconds_date, stored_date as date};
 use crate::{
     auth::{AuthState, Context, Rejection, failure},
     resources::{encode, error, response},
@@ -16,12 +16,13 @@ use axum::{
     extract::{DefaultBodyLimit, Path, Query},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use ruphish_application::{
     campaign as app,
     reporting::{Mode, ParticipantReference},
     resources::{Error, Kind},
+    validation::{Code, Report},
 };
 use ruphish_contracts::campaign as wire;
 use ruphish_contracts::campaign::details;
@@ -50,6 +51,10 @@ pub(crate) fn routes() -> Router<AuthState> {
         .route("/api/campaigns/{id}/summary", get(summary))
         .route("/api/campaigns/{id}/context", get(context))
         .route("/api/campaigns/{id}/complete", post(complete))
+        .route(
+            "/api/campaigns/{id}/completion-deadline",
+            put(set_deadline).delete(remove_deadline),
+        )
         .route("/api/campaigns/{id}/delivery", get(deliveries))
         .route(
             "/api/campaigns/{id}/delivery/{participant}/attempts",
@@ -80,7 +85,6 @@ fn encode_participants(
     c: &app::Campaign,
     now: i64,
 ) -> Result<Vec<details::Participant>, Rejection> {
-    use crate::response::seconds_date;
     let progress = c.progress(now);
     c.participants
         .iter()
@@ -117,6 +121,8 @@ fn metadata(c: &app::Campaign, lookup: &Lookup) -> details::Metadata {
         created_date: date(&c.created),
         launch_date: date(&c.launch),
         send_by_date: date(&c.send_by),
+        complete_by_date: c.complete_by.and_then(seconds_date),
+        revision: c.revision,
         completed_date: date(&c.completed),
     }
 }
@@ -199,22 +205,77 @@ fn decode(context: &Context, bytes: &[u8]) -> Result<app::Create, Rejection> {
     command(context, input)
 }
 fn command(context: &Context, input: wire::Create) -> Result<app::Create, Rejection> {
-    use ruphish_application::validation::{Code, Report};
+    let boundaries = [
+        Boundary::new("launch", &input.launch_date, &input.launch_local),
+        Boundary::new("send_by", &input.send_by_date, &input.send_by_local),
+        Boundary::new(
+            "complete_by",
+            &input.complete_by_date,
+            &input.complete_by_local,
+        ),
+    ];
     let mut report = Report::default();
-    for (conflict, absolute, local) in [
-        (
-            input.launch_date.is_some() && input.launch_local.is_some(),
-            "launch_date",
-            "launch_local.local",
-        ),
-        (
-            input.send_by_date.is_some() && input.send_by_local.is_some(),
-            "send_by_date",
-            "send_by_local.local",
-        ),
-    ] {
-        if conflict {
-            for field in [absolute, local] {
+    for boundary in &boundaries {
+        boundary.check(&mut report);
+    }
+    report.finish().map_err(|r| error(Error::Validation(r)))?;
+    let idempotency = creation_key(context, &input)?;
+    let select = |s: wire::ReviewedResource| app::Selection {
+        id: s.id,
+        revision: s.revision,
+    };
+    let working_hours = input
+        .working_hours
+        .as_ref()
+        .map(|hours| hours.policy())
+        .transpose()
+        .map_err(|report| error(Error::Validation(report)))?;
+    let [launch, send_by, complete_by] = boundaries;
+    let schedule = app::Schedule {
+        launch: launch.resolve(context)?,
+        send_by: send_by.resolve(context)?,
+        complete_by: complete_by.resolve(context)?,
+        working_hours,
+    };
+    let p = input.policy.unwrap_or_default();
+    Ok(app::Create {
+        learning_revision: input.learning_revision,
+        name: input.name,
+        groups: input.selection.groups.into_iter().map(select).collect(),
+        template: select(input.selection.template),
+        page: select(input.selection.page),
+        profile: select(input.selection.smtp),
+        url: input.url,
+        schedule,
+        policy: app::Overrides {
+            track_opens: p.track_opens,
+            redirect_url: p.redirect_url,
+            learning_page_id: p.learning_page_id,
+        },
+        idempotency,
+        reporting: input.reporting_mode,
+    })
+}
+/// One schedule time, given either as an instant or as a local time.
+struct Boundary {
+    name: &'static str,
+    date: Option<Timestamp>,
+    local: Option<wire::LocalTime>,
+}
+impl Boundary {
+    fn new(name: &'static str, date: &Option<Timestamp>, local: &Option<wire::LocalTime>) -> Self {
+        Self {
+            name,
+            date: date.clone(),
+            local: local.clone(),
+        }
+    }
+    fn local_field(&self) -> String {
+        format!("{}_local.local", self.name)
+    }
+    fn check(&self, report: &mut Report) {
+        if self.date.is_some() && self.local.is_some() {
+            for field in [format!("{}_date", self.name), self.local_field()] {
                 report.reject(
                     field,
                     Code::Invalid,
@@ -223,63 +284,16 @@ fn command(context: &Context, input: wire::Create) -> Result<app::Create, Reject
             }
         }
     }
-    report.finish().map_err(|r| error(Error::Validation(r)))?;
-    let idempotency = creation_key(context, &input)?;
-    let select = |s: wire::ReviewedResource| app::Selection {
-        id: s.id,
-        revision: s.revision,
-    };
-    let timestamp = |t: Option<Timestamp>| t.map(|t| t.0.as_second());
-    let working_hours = input
-        .working_hours
-        .as_ref()
-        .map(|hours| hours.policy())
-        .transpose()
-        .map_err(|report| error(Error::Validation(report)))?;
-    let p = input.policy.unwrap_or_default();
-    let mut result = app::Create {
-        learning_revision: input.learning_revision,
-        name: input.name,
-        groups: input.selection.groups.into_iter().map(select).collect(),
-        template: select(input.selection.template),
-        page: select(input.selection.page),
-        profile: select(input.selection.smtp),
-        url: input.url,
-        schedule: app::Schedule {
-            launch: timestamp(input.launch_date),
-            send_by: timestamp(input.send_by_date),
-            working_hours,
-        },
-        policy: app::Overrides {
-            track_opens: p.track_opens,
-            redirect_url: p.redirect_url,
-            learning_page_id: p.learning_page_id,
-        },
-        idempotency,
-        reporting: input.reporting_mode,
-    };
-    for (local, target, field) in [
-        (
-            input.launch_local,
-            &mut result.schedule.launch,
-            "launch_local.local",
-        ),
-        (
-            input.send_by_local,
-            &mut result.schedule.send_by,
-            "send_by_local.local",
-        ),
-    ] {
-        if let Some(local) = local {
-            *target = Some(
-                context
-                    .campaigns()
-                    .resolve_time(&local.local, &local.time_zone)
-                    .map_err(|e| error(e.at(field)))?,
-            );
-        }
+    fn resolve(self, context: &Context) -> Result<Option<i64>, Rejection> {
+        let Some(local) = &self.local else {
+            return Ok(self.date.map(|date| date.0.as_second()));
+        };
+        context
+            .campaigns()
+            .resolve_time(&local.local, &local.time_zone)
+            .map(Some)
+            .map_err(|e| error(e.at(self.local_field())))
     }
-    Ok(result)
 }
 fn launch_error(e: Error) -> Rejection {
     match e {
@@ -397,6 +411,7 @@ async fn prepare_inner(context: Context, body: Bytes, draft: bool) -> Result<Res
             duplicate_count: total - count,
             launch_date,
             send_by_date: input.schedule.send_by,
+            complete_by_date: input.schedule.complete_by,
             selection,
             policy,
             working_hours: input.schedule.working_hours.as_ref().map(Into::into),
@@ -499,7 +514,11 @@ async fn context(context: Context, Path(id): Path<i64>) -> Result<Response, Reje
         .await
         .map_err(error)?;
     let lookup = Lookup::load(&context, [&campaign.attribution]).await?;
-    response(StatusCode::OK, &encode_header(&campaign, &lookup), None)
+    response(
+        StatusCode::OK,
+        &encode_header(&campaign, &lookup),
+        Some(&campaign.revision.to_string()),
+    )
 }
 async fn summary(context: Context, Path(id): Path<i64>) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
@@ -549,6 +568,61 @@ async fn complete(context: Context, Path(id): Path<i64>) -> Result<Response, Rej
         None,
     )
 }
+async fn set_deadline(
+    context: Context,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Response, Rejection> {
+    let user = context.api(None).await?;
+    let input: wire::CompletionDeadline =
+        ruphish_contracts::common::decode_request(&body, MAX_REQUEST_BYTES).map_err(|_| {
+            failure(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::RequestInvalid,
+                "Invalid JSON structure",
+            )
+        })?;
+    let deadline = Boundary::new(
+        "complete_by",
+        &input.complete_by_date,
+        &input.complete_by_local,
+    );
+    let mut report = Report::default();
+    deadline.check(&mut report);
+    if deadline.date.is_none() && deadline.local.is_none() {
+        report.reject(
+            deadline.local_field(),
+            Code::Required,
+            "Choose a completion deadline",
+        );
+    }
+    report.finish().map_err(|r| error(Error::Validation(r)))?;
+    let deadline = deadline.resolve(&context)?;
+    save_deadline(&context, user.identity, id, deadline).await
+}
+async fn remove_deadline(context: Context, Path(id): Path<i64>) -> Result<Response, Rejection> {
+    let user = context.api(None).await?;
+    save_deadline(&context, user.identity, id, None).await
+}
+async fn save_deadline(
+    context: &Context,
+    caller: ruphish_application::auth::Identity,
+    id: i64,
+    deadline: Option<i64>,
+) -> Result<Response, Rejection> {
+    let revision = crate::revision::optional(&context.headers)?;
+    let saved = context
+        .campaigns()
+        .set_completion_deadline(caller, id, revision, deadline, now())
+        .await
+        .map_err(error)?;
+    let lookup = Lookup::from_identities(saved.identities);
+    response(
+        StatusCode::OK,
+        &encode_header(&saved.record, &lookup),
+        Some(&saved.record.revision.to_string()),
+    )
+}
 async fn delete(context: Context, Path(id): Path<i64>) -> Result<Response, Rejection> {
     let user = context.api(None).await?;
     context
@@ -587,6 +661,8 @@ fn encode_header(c: &app::CampaignHeader, lookup: &Lookup) -> reads::Header {
         status: c.status,
         launch_date: date(&c.launch),
         send_by_date: date(&c.send_by),
+        complete_by_date: c.complete_by.and_then(seconds_date),
+        revision: c.revision,
         url: c.url.clone(),
         template: resource(&c.template),
         page: resource(&c.page),

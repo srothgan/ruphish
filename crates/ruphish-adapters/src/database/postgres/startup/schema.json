@@ -21,6 +21,8 @@
     ["campaigns", "send_by_date", "character varying", "YES", 40, "NO", null, "C"],
     ["campaigns", "frozen_content", "text", "YES", null, "NO", null, "C"],
     ["campaigns", "learning_public_id", "character varying", "YES", 64, "NO", null, "C"],
+    ["campaigns", "complete_by", "bigint", "YES", null, "NO", null, null],
+    ["campaigns", "revision", "bigint", "NO", null, "NO", "1", null],
     ["email_requests", "id", "bigint", "NO", null, "YES", null, null],
     ["email_requests", "user_id", "bigint", "YES", null, "NO", null, null],
     ["email_requests", "template_id", "bigint", "YES", null, "NO", null, null],

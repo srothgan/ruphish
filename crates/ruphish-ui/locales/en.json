@@ -1188,6 +1188,7 @@
   },
   "errors": {
     "profile_test_busy": "A profile test is already running. Wait for its result.",
+    "campaign_completed": "This campaign is completed. Its deadline can no longer be changed.",
     "sending_profile_test_required": "Test this sending profile successfully before launching the campaign.",
     "internal_error": "The operation could not be completed. Try again.",
     "auth_invalid_credentials": "Invalid username or password.",
@@ -1278,6 +1279,7 @@
     "password_mismatch": "The passwords do not match.",
     "schedule_past": "Choose a future launch time or launch immediately.",
     "schedule_order": "The distribution end cannot be before launch.",
+    "deadline_too_early": "Choose a future deadline after the last planned email can be sent, including working hours.",
     "unavailable": "This selection is unavailable. Refresh or choose another.",
     "conflict": "This value cannot be used. Choose a different value.",
     "redirect_conflict": "Choose a learning page or a custom redirect, not both.",

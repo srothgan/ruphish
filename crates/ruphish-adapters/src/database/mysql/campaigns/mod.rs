@@ -237,6 +237,8 @@ async fn load_aggregate(
         created: text(&row, "created_date")?,
         launch: text(&row, "launch_date")?,
         send_by: text(&row, "send_by_date")?,
+        complete_by: row.try_get("complete_by").map_err(storage)?,
+        revision: row.try_get("revision").map_err(storage)?,
         completed: text(&row, "completed_date")?,
         url: text(&row, "url")?,
         resources,
@@ -248,7 +250,7 @@ async fn load_aggregate(
     })
 }
 async fn header(c: &mut MySqlConnection, id: i64) -> Result<CampaignHeader, Error> {
-    let row=sqlx::query("SELECT c.created_date,c.user_id,c.edited_by,c.edited_at,c.id,c.name,c.status,c.launch_date,c.send_by_date,c.url,c.template_id,c.page_id,c.smtp_id,json_unquote(json_extract(c.frozen_content,'$.template.name')) AS template_name,json_unquote(json_extract(c.frozen_content,'$.template.content.subject')) AS subject,json_unquote(json_extract(c.frozen_content,'$.template.content.envelope_sender')) AS envelope_sender,json_unquote(json_extract(c.frozen_content,'$.sender.name')) AS profile_name,json_unquote(json_extract(c.frozen_content,'$.sender.content.from_address')) AS from_address,json_unquote(json_extract(c.frozen_content,'$.page.name')) AS page_name,(SELECT count(*) FROM results r WHERE r.campaign_id=c.id) AS total,p.campaign_id AS policy_id,p.redirect_url,p.learning_page_id,p.track_opens,p.reporting_mode,p.working_hours FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=? ").bind(id).fetch_optional(&mut *c).await.map_err(storage)?.ok_or(Error::NotFound("Campaign"))?;
+    let row=sqlx::query("SELECT c.created_date,c.user_id,c.edited_by,c.edited_at,c.id,c.name,c.status,c.launch_date,c.send_by_date,c.complete_by,c.revision,c.url,c.template_id,c.page_id,c.smtp_id,json_unquote(json_extract(c.frozen_content,'$.template.name')) AS template_name,json_unquote(json_extract(c.frozen_content,'$.template.content.subject')) AS subject,json_unquote(json_extract(c.frozen_content,'$.template.content.envelope_sender')) AS envelope_sender,json_unquote(json_extract(c.frozen_content,'$.sender.name')) AS profile_name,json_unquote(json_extract(c.frozen_content,'$.sender.content.from_address')) AS from_address,json_unquote(json_extract(c.frozen_content,'$.page.name')) AS page_name,(SELECT count(*) FROM results r WHERE r.campaign_id=c.id) AS total,p.campaign_id AS policy_id,p.redirect_url,p.learning_page_id,p.track_opens,p.reporting_mode,p.working_hours FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=? ").bind(id).fetch_optional(&mut *c).await.map_err(storage)?.ok_or(Error::NotFound("Campaign"))?;
     let policy_id: Option<i64> = row.try_get("policy_id").map_err(storage)?;
     let domain: Option<(i64,bool,i64)> = sqlx::query_as("SELECT d.id,d.enabled,(SELECT eligible_until FROM ruphish_domain_policy WHERE id=d.id) FROM ruphish_campaign_domains cd JOIN ruphish_domains d ON d.id=cd.domain_id  WHERE cd.campaign_id=?").bind(id).fetch_optional(&mut *c).await.map_err(storage)?;
     let domain_id = domain.map(|d| d.0);
@@ -276,6 +278,8 @@ async fn header(c: &mut MySqlConnection, id: i64) -> Result<CampaignHeader, Erro
         status: CampaignStatus::from_stored(&text(&row, "status")?).ok_or(Error::Internal)?,
         launch: text(&row, "launch_date")?,
         send_by: text(&row, "send_by_date")?,
+        complete_by: row.try_get("complete_by").map_err(storage)?,
+        revision: row.try_get("revision").map_err(storage)?,
         url: text(&row, "url")?,
         template: CampaignResource {
             id: row
@@ -451,6 +455,47 @@ impl Repository for Campaigns {
             .await
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
         Ok(())
+    }
+    async fn set_completion_deadline(
+        &self,
+        caller: Identity,
+        id: i64,
+        revision: Option<i64>,
+        complete_by: Option<i64>,
+        now: i64,
+    ) -> Result<ruphish_application::attribution::Saved<CampaignHeader>, Error> {
+        let mut tx = crate::database::mysql::locks::write(&self.pool)
+            .await
+            .map_err(storage)?;
+        crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
+        if !crate::database::mysql::locks::campaign(&mut tx, id, true)
+            .await
+            .map_err(storage)?
+        {
+            return Err(Error::NotFound("Campaign"));
+        }
+        let current = header(&mut tx, id).await?;
+        ruphish_application::campaign::deadline::validate(&current, revision, complete_by, now)?;
+        sqlx::query("UPDATE campaigns SET complete_by=?,revision=revision+1 WHERE id=?")
+            .bind(complete_by)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+        crate::database::mysql::attribution::edit(
+            &mut tx,
+            "campaigns",
+            id,
+            caller.id,
+            &stamp(now)?,
+        )
+        .await?;
+        let saved = header(&mut tx, id).await?;
+        let saved = crate::database::mysql::attribution::saved(&mut tx, saved).await?;
+        tx.commit()
+            .await
+            .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
+        Ok(saved)
     }
     async fn delete(&self, caller: Identity, id: i64) -> Result<(), Error> {
         let mut tx = crate::database::mysql::locks::write(&self.pool)
@@ -683,7 +728,7 @@ impl Campaigns {
         } else {
             "Queued"
         };
-        let id=sqlx::query("INSERT INTO campaigns(user_id,name,created_date,launch_date,send_by_date,completed_date,template_id,page_id,status,smtp_id,url) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(caller.id).bind(&input.name).bind(&created).bind(&launch).bind(end).bind(ZERO).bind(p.template.id).bind(p.page.id).bind(status).bind(p.profile.id).bind(&input.url).execute(&mut *tx).await.map_err(storage)?.insert_id().map_err(storage)?;
+        let id=sqlx::query("INSERT INTO campaigns(user_id,name,created_date,launch_date,send_by_date,completed_date,template_id,page_id,status,smtp_id,url,complete_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(caller.id).bind(&input.name).bind(&created).bind(&launch).bind(end).bind(ZERO).bind(p.template.id).bind(p.page.id).bind(status).bind(p.profile.id).bind(&input.url).bind(input.schedule.complete_by).execute(&mut *tx).await.map_err(storage)?.insert_id().map_err(storage)?;
         crate::database::mysql::attribution::edit(&mut tx, "campaigns", id, caller.id, &created)
             .await?;
         let frozen = crate::campaigns::snapshot::Snapshot::capture(

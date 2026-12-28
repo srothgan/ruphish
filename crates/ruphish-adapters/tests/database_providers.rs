@@ -426,6 +426,8 @@ mod open_tracking;
 mod campaign_drafts;
 #[path = "support/company_settings.rs"]
 mod company_settings;
+#[path = "support/completion_deadline.rs"]
+mod completion_deadline;
 #[path = "support/health.rs"]
 mod health;
 #[path = "support/learning_pages.rs"]
@@ -1520,6 +1522,7 @@ async fn workflows_with_commit_fault(
     open_tracking::exercise(db, actor, input.clone(), now).await;
     campaign_freezing::exercise(db, actor, input.clone(), now).await;
     working_hours::exercise(db, inspect, actor, input.clone(), now).await;
+    completion_deadline::exercise(db, actor, input.clone(), now).await;
     client_observations::exercise(db, actor, input.clone(), now).await;
     learning_pages::exercise(db, actor, normal.identity, input.clone(), now).await;
     campaign_drafts::exercise(db, actor, normal.identity, input.clone(), now, fault).await;
@@ -3337,6 +3340,11 @@ async fn mysql_interrupted_participant_migration_resumes_and_backfills_once() {
             2,
         ),
         (
+            "existing campaigns gain no deadline and start at the first revision",
+            "SELECT count(*) FROM campaigns WHERE complete_by IS NULL AND revision=1",
+            2,
+        ),
+        (
             "the recipient's event references its participant",
             "SELECT count(*) FROM events e JOIN ruphish_participant_recipients l ON l.participant_id=e.participant_id WHERE e.id=101 AND l.result_id=11",
             1,
@@ -3546,6 +3554,11 @@ async fn postgres_participant_migration_backfills_campaign_scoped_identity() {
         (
             "existing campaigns stay unrestricted",
             "SELECT count(*) FROM ruphish_campaign_policy WHERE working_hours IS NULL",
+            2,
+        ),
+        (
+            "existing campaigns gain no deadline and start at the first revision",
+            "SELECT count(*) FROM campaigns WHERE complete_by IS NULL AND revision=1",
             2,
         ),
         (

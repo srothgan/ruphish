@@ -98,6 +98,8 @@ pub struct Configuration {
     pub launch_local: Option<LocalTime>,
     /// Optional end of initial distribution.
     pub send_by_local: Option<LocalTime>,
+    /// Optional completion deadline.
+    pub complete_by_local: Option<LocalTime>,
     /// Optional weekly sending hours, possibly unfinished; None permits any time.
     pub working_hours: Option<Definition>,
     /// How results will refer to participants.
@@ -129,10 +131,14 @@ impl Configuration {
                         .learning_page_id
                         .is_none_or(|id| id >= 0 && policy.redirect_url.as_deref() == Some(""))
             })
-            && [&self.launch_local, &self.send_by_local]
-                .into_iter()
-                .flatten()
-                .all(|time| text(&time.local, 100) && text(&time.time_zone, 100))
+            && [
+                &self.launch_local,
+                &self.send_by_local,
+                &self.complete_by_local,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|time| text(&time.local, 100) && text(&time.time_zone, 100))
             && self.working_hours.as_ref().is_none_or(|hours| {
                 hours.weekdays.len() <= 7
                     && [&hours.opens, &hours.closes, &hours.time_zone]
@@ -236,6 +242,7 @@ impl Configuration {
         let schedule = Schedule {
             launch: resolve(&self.launch_local, "launch_local"),
             send_by: resolve(&self.send_by_local, "send_by_local"),
+            complete_by: resolve(&self.complete_by_local, "complete_by_local"),
             working_hours: None,
         };
         report.finish()?;
@@ -247,9 +254,14 @@ impl Configuration {
 pub fn field_step(field: &str) -> usize {
     if field == "name" || field.starts_with("selection.groups") {
         0
-    } else if ["launch_local", "send_by_local", "working_hours"]
-        .iter()
-        .any(|schedule| field.starts_with(schedule))
+    } else if [
+        "launch_local",
+        "send_by_local",
+        "complete_by_local",
+        "working_hours",
+    ]
+    .iter()
+    .any(|schedule| field.starts_with(schedule))
     {
         2
     } else {

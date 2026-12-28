@@ -28,6 +28,11 @@ pub struct Metadata {
     /// Distribution end, or no deadline.
     #[serde(deserialize_with = "nullable")]
     pub send_by_date: Option<String>,
+    /// Planned completion; null without a deadline. Status and completion time show actual completion.
+    #[serde(deserialize_with = "nullable")]
+    pub complete_by_date: Option<String>,
+    /// Revision required to change the completion deadline.
+    pub revision: i64,
     /// Completion timestamp, or not completed.
     #[serde(deserialize_with = "nullable")]
     pub completed_date: Option<String>,

@@ -21,6 +21,9 @@ pub struct Configuration {
     /// Explicit null means no distribution deadline.
     #[serde(deserialize_with = "crate::nullable")]
     pub send_by_local: Option<LocalTime>,
+    /// Explicit null means that only an operator completes the campaign.
+    #[serde(deserialize_with = "crate::nullable")]
+    pub complete_by_local: Option<LocalTime>,
     /// Explicit null means no weekly sending hours; the values may still be unfinished.
     #[serde(deserialize_with = "crate::nullable")]
     pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
@@ -102,6 +105,7 @@ impl From<&input::Configuration> for Configuration {
             }),
             launch_local: value.launch_local.as_ref().map(LocalTime::from),
             send_by_local: value.send_by_local.as_ref().map(LocalTime::from),
+            complete_by_local: value.complete_by_local.as_ref().map(LocalTime::from),
             working_hours: value.working_hours.clone(),
             reporting_mode: value.reporting_mode,
         }

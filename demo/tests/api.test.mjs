@@ -1468,6 +1468,7 @@ test('incomplete drafts can be saved and deleted; rejected writes leave the conf
     policy: null,
     launch_local: null,
     send_by_local: null,
+    complete_by_local: null,
     working_hours: null,
     reporting_mode: 'identified',
   });

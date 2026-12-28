@@ -88,7 +88,7 @@ mod tests {
     fn delivery(hours: Value, launch: &str, counts: Value) -> Delivery {
         serde_json::from_value(json!({
             "campaign":{"id":1,"name":"Training","reporting_mode":"identified","status":"In progress",
-                "launch_date":launch,"send_by_date":null,"url":"https://example.test",
+                "launch_date":launch,"send_by_date":null,"complete_by_date":null,"revision":1,"url":"https://example.test",
                 "template":{"id":1,"name":"T"},"page":{"id":1,"name":"P"},"smtp":{"id":1,"name":"S"},
                 "subject":null,"profile_sender":null,"template_sender":null,"total":3,"policy":null,
                 "working_hours":hours,"domain_id":null,"domain_block":null,

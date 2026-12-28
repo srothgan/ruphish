@@ -86,12 +86,28 @@ pub struct Create {
     pub launch_local: Option<LocalTime>,
     /// Named-zone distribution end; exclusive with send_by_date.
     pub send_by_local: Option<LocalTime>,
+    /// UTC or offset completion deadline; exclusive with complete_by_local.
+    #[serde(default)]
+    pub complete_by_date: Option<Timestamp>,
+    /// Named-zone completion deadline; exclusive with complete_by_date.
+    #[serde(default)]
+    pub complete_by_local: Option<LocalTime>,
     /// Optional weekly sending hours, fixed after launch; omitted or null permits any time.
     #[serde(default)]
     pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
     /// How results refer to participants; identified when omitted, fixed after launch.
     #[serde(default)]
     pub reporting_mode: ruphish_domain::reporting::Mode,
+}
+
+/// Move the completion deadline of an unfinished campaign; exactly one form is required.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CompletionDeadline {
+    /// UTC or offset instant.
+    pub complete_by_date: Option<Timestamp>,
+    /// Named-zone local time.
+    pub complete_by_local: Option<LocalTime>,
 }
 
 /// Launch an unchanged saved draft using the same campaign input as preparation.
