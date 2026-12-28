@@ -42,6 +42,13 @@ pub fn input_seconds(
     datetime::resolve_local(value, datetime::zone_name(zone)).map(|value| Some(value.as_second()))
 }
 
+/// The instant of a local time that reads differently on the display zone's clock, because it was
+/// entered for another zone or because the clock skips it. Otherwise the input already says it.
+pub fn differs_in_zone(local: &str, time_zone: &str, display: &TimeZone) -> Option<Timestamp> {
+    let instant = datetime::resolve_local(local, time_zone).ok()?;
+    (datetime::local_input(instant, display) != local).then_some(instant)
+}
+
 /// Selectable zones with their UTC offset at an instant.
 pub fn zone_choices(at: Timestamp) -> Vec<(String, String)> {
     datetime::available_zones()
@@ -160,6 +167,27 @@ mod tests {
         );
         assert_eq!(input_seconds("", Some(original), &zone).unwrap(), None);
         assert!(input_seconds("invalid", Some(original), &zone).is_err());
+    }
+
+    #[test]
+    fn entered_times_name_their_instant_only_when_the_display_clock_reads_differently() {
+        let berlin = datetime::named_zone("Europe/Berlin").unwrap();
+        let instant = |time| datetime::parse(time).ok();
+        let differs = |local, zone| differs_in_zone(local, zone, &berlin);
+        assert_eq!(differs("2030-01-07T10:00", "Europe/Berlin"), None);
+        assert_eq!(differs("2030-01-07T10:00", "Europe/Paris"), None);
+        assert_eq!(
+            differs("2030-01-07T10:00", "America/New_York"),
+            instant("2030-01-07T15:00:00Z")
+        );
+        // Berlin's clocks skip 02:30 on this day.
+        assert_eq!(
+            differs("2030-03-31T02:30", "Europe/Berlin"),
+            instant("2030-03-31T01:30:00Z")
+        );
+        for unfinished in [("", "Europe/Berlin"), ("2030-01-07T10:00", "Nowhere")] {
+            assert_eq!(differs(unfinished.0, unfinished.1), None);
+        }
     }
 
     #[test]

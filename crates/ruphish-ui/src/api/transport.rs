@@ -20,17 +20,17 @@ extern "C" {
     #[wasm_bindgen(js_name = cancelRequest)]
     fn cancel_request(request: &JsValue);
     #[cfg(feature = "demo")]
-    #[wasm_bindgen(js_name = provideWorkingHours)]
-    fn provide_working_hours(rule: &js_sys::Function);
+    #[wasm_bindgen(js_name = provideSchedule)]
+    fn provide_schedule(rule: &js_sys::Function);
 }
 
-/// Give the simulated backend the shared calendar rule before its first request.
+/// Give the simulated backend the shared schedule rules before its first request.
 #[cfg(feature = "demo")]
 pub(crate) fn provide_demo_rules() {
-    let rule = Closure::<dyn Fn(String, f64) -> Option<String>>::new(|hours: String, launch| {
-        crate::campaigns::working_hours::demo_review(&hours, launch as i64)
+    let rule = Closure::<dyn Fn(String, f64) -> Option<String>>::new(|times: String, now| {
+        crate::campaigns::demo_schedule::review(&times, now as i64)
     });
-    provide_working_hours(rule.into_js_value().unchecked_ref());
+    provide_schedule(rule.into_js_value().unchecked_ref());
 }
 
 struct Pending(JsValue);

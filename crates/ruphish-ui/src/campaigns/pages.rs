@@ -1,7 +1,9 @@
 //! Campaign preparation and operational delivery views within the shared shell.
 use crate::account::access::can_modify;
 use crate::api::client::Api;
+use crate::campaigns::completion::{self, Editor};
 use crate::campaigns::draft_state::Draft;
+use crate::campaigns::local_time::LocalTimeFields;
 use crate::campaigns::queries::CampaignQueries;
 use crate::campaigns::working_hours::view::{self as working_hours, WorkingHoursDetails};
 use crate::shared::components::*;
@@ -12,7 +14,7 @@ use leptos::{prelude::*, task::spawn_local_scoped_with_cancellation as spawn_loc
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use ruphish_contracts::campaign::reads;
 use ruphish_domain::{
-    campaign::{CampaignStatus, DeliveryState},
+    campaign::{CampaignStatus, DeliveryState, draft::LocalTime},
     reporting::{Mode, ParticipantReference, SortDirection},
 };
 use serde_json::{Value, json};
@@ -724,65 +726,45 @@ fn schedule(
     draft: RwSignal<Draft>,
     key: &'static str,
     label: Signal<String>,
+    help: Signal<String>,
     zone: StoredValue<String>,
 ) -> impl IntoView {
+    let value = Memo::new(move |_| {
+        draft.with(|d| {
+            <Option<LocalTime> as serde::Deserialize>::deserialize(&d.value[key])
+                .unwrap_or_default()
+        })
+    });
     view! {
         <section class="resource-section">
             <h2>{move || label.get()}</h2>
-            <p>
-                {move || {
-                    if key == "launch_local" {
-                        tr!(validation.scheduled_help).into_any()
-                    } else {
-                        tr!(
-                            ui.leave_blank_for_no_explicit_time_daylight_saving_changes_are_handled_automatical
-                        )
-                            .into_any()
-                    }
-                }}
-            </p>
-            <div class="resource-columns">
-                <Field label=trs!(ui.local_date_and_time)>
-                    <TextInput
-                        validation_field=format!("{key}.local")
-                        input_type="datetime-local"
-                        value=Signal::derive(move || text(&draft.get().value[key], "local"))
-                        on_input=move |e| {
-                            let local = event_target_value(&e);
-                            draft
-                                .update(|d| {
-                                    d.edit(|v| {
-                                        if local.is_empty() && key != "launch_local" {
-                                            if let Some(v) = v.as_object_mut() {
-                                                v.remove(key);
-                                            }
-                                        } else {
-                                            let selected_zone = v[key]["time_zone"]
-                                                .as_str()
-                                                .unwrap_or(&zone.get_value())
-                                                .to_owned();
-                                            v[key] = json!({"local":local,"time_zone":selected_zone});
-                                        }
-                                    })
-                                });
-                        }
-                    />
-                </Field>
-                <Field label=trs!(ui.time_zone)>
-                    <TextInput
-                        validation_field=format!("{key}.time_zone")
-                        disabled=Signal::derive(move || draft.get().value[key].is_null())
-                        placeholder=zone.get_value()
-                        value=Signal::derive(move || text(&draft.get().value[key], "time_zone"))
-                        on_input=move |e| {
-                            draft
-                                .update(|d| {
-                                    d.edit(|v| v[key]["time_zone"] = json!(event_target_value(&e)))
-                                })
-                        }
-                    />
-                </Field>
-            </div>
+            <p>{move || help.get()}</p>
+            <LocalTimeFields
+                field=key
+                value=value
+                default_zone=zone
+                on_local=move |local: String| {
+                    draft
+                        .update(|d| {
+                            d.edit(|v| {
+                                if local.is_empty() && key != "launch_local" {
+                                    if let Some(v) = v.as_object_mut() {
+                                        v.remove(key);
+                                    }
+                                } else {
+                                    let selected_zone = v[key]["time_zone"]
+                                        .as_str()
+                                        .unwrap_or(&zone.get_value())
+                                        .to_owned();
+                                    v[key] = json!({"local":local,"time_zone":selected_zone});
+                                }
+                            })
+                        });
+                }
+                on_zone=move |selected: String| {
+                    draft.update(|d| d.edit(|v| v[key]["time_zone"] = json!(selected)))
+                }
+            />
         </section>
     }
 }
@@ -1606,11 +1588,22 @@ pub(crate) fn CreateCampaign(
                         </Select>
                         <Show when=move || {
                             !draft.get().value["launch_local"].is_null()
-                        }>{schedule(draft, "launch_local", trs!(ui.launch_time), zone)}</Show>
+                        }>
+                            {schedule(
+                                draft,
+                                "launch_local",
+                                trs!(ui.launch_time),
+                                trs!(validation.scheduled_help),
+                                zone,
+                            )}
+                        </Show>
                         {schedule(
                             draft,
                             "send_by_local",
                             trs!(ui.initial_distribution_end_optional),
+                            trs!(
+                                ui.leave_blank_for_no_explicit_time_daylight_saving_changes_are_handled_automatical
+                            ),
                             zone,
                         )}
                         <p>
@@ -1619,6 +1612,13 @@ pub(crate) fn CreateCampaign(
                             )}
                         </p>
                         {working_hours::editor(draft, validation)}
+                        {schedule(
+                            draft,
+                            completion::FIELD,
+                            trs!(completion.optional),
+                            trs!(completion.help),
+                            zone,
+                        )}
                     </section>
                     <section
                         class="detail-section"
@@ -1798,6 +1798,15 @@ pub(crate) fn CreateCampaign(
                                                     <WorkingHoursDetails hours=Signal::stored(
                                                         r.working_hours.clone(),
                                                     ) />
+                                                    <DetailText
+                                                        label=trs!(completion.title)
+                                                        value=Signal::derive(move || {
+                                                            r.complete_by_date
+                                                                .map(|deadline| instant(&json!(deadline)))
+                                                                .unwrap_or_default()
+                                                        })
+                                                        fallback=trs!(completion.none)
+                                                    />
                                                 </dl>
                                                 {r
                                                     .working_hours
@@ -2103,6 +2112,13 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
     let tasks = crate::shared::tasks::ViewTasks::default();
     let message = Message::new(String::new());
     let action = RwSignal::new(None::<(String, Value)>);
+    let deadline = RwSignal::new(None::<Editor>);
+    let completed = Signal::derive(move || {
+        context.data.with(|c| {
+            c.as_ref()
+                .is_some_and(|c| c.status == CampaignStatus::Completed)
+        })
+    });
     let duplicate = Callback::new(move |_| {
         if busy.get_untracked() {
             return;
@@ -2259,13 +2275,29 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                         <ActionButton
                             hidden=!can_edit
                             disabled=Signal::derive(move || {
-                                busy.get() || !confirmed.get()
-                                    || context
-                                        .data
-                                        .with(|c| {
-                                            c.as_ref()
-                                                .is_some_and(|c| c.status == CampaignStatus::Completed)
-                                        })
+                                busy.get() || !confirmed.get() || completed.get()
+                            })
+                            on_click=move |_| {
+                                deadline
+                                    .set(
+                                        context
+                                            .data
+                                            .with_untracked(|c| {
+                                                c.as_ref()
+                                                    .map(|c| Editor::open(
+                                                        c,
+                                                        &crate::shared::datetime::display::zone(),
+                                                    ))
+                                            }),
+                                    )
+                            }
+                        >
+                            {tr!(completion.set)}
+                        </ActionButton>
+                        <ActionButton
+                            hidden=!can_edit
+                            disabled=Signal::derive(move || {
+                                busy.get() || !confirmed.get() || completed.get()
                             })
                             on_click=move |_| {
                                 action.set(Some(("complete".into(), Value::Null)));
@@ -2446,6 +2478,7 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                             .into_any()
                     }
                 }}
+                {completion::view::dialog(api, token, id, context.data, deadline, message)}
                 {move || {
                     action
                         .get()
@@ -2825,6 +2858,7 @@ fn campaign_setup(c: &reads::Header) -> impl IntoView + use<> {
                     <dd>{c.url.clone()}</dd>
                 </div>
                 <WorkingHoursDetails hours=Signal::stored(c.working_hours.clone()) />
+                {completion::view::details(&c)}
             </dl>
             <AttributionInfo value=Signal::stored(c.attribution.clone()) />
         </Card>

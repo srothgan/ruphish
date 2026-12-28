@@ -112,18 +112,25 @@ fn demo_responses_decode_through_the_existing_contracts() {
     let hours = scheduled.working_hours.expect("sample working hours");
     // The demo merges this rule's answer into its review. 2026-10-31 is a Saturday.
     let saturday = ruphish_domain::datetime::parse("2026-10-31T12:00:00Z").expect("instant");
-    let answer = ruphish_ui::campaigns::working_hours::demo_review(
-        &serde_json::to_string(&hours).expect("sample hours"),
-        saturday.as_second(),
-    )
-    .expect("valid sample hours");
+    let review_schedule = |deadline: &str| {
+        let times = serde_json::json!({
+            "working_hours": hours,
+            "complete_by_local": {"local": deadline, "time_zone": "UTC"},
+        });
+        ruphish_ui::campaigns::demo_schedule::review(&times.to_string(), saturday.as_second())
+    };
+    // The only email waits until Monday at 09:00.
+    assert_eq!(review_schedule("2026-11-02T09:00"), None);
+    let answer = review_schedule("2026-11-02T09:01").expect("valid sample schedule");
     let answer: serde_json::Map<String, Value> = serde_json::from_str(&answer).expect("answer");
     let mut review = values["review"].clone();
     review.as_object_mut().expect("review").extend(answer);
     let review: campaign_workflow::Review = serde_json::from_value(review).expect("review");
     assert_eq!(review.working_hours, Some(hours));
+    assert_eq!(review.launch_date, saturday.as_second());
     let monday = ruphish_domain::datetime::parse("2026-11-02T09:00:00Z").expect("instant");
     assert_eq!(review.first_eligible_date, Some(monday.as_second()));
+    assert_eq!(review.complete_by_date, Some(monday.as_second() + 60));
     for state in [
         "created_draft",
         "reopened_draft",

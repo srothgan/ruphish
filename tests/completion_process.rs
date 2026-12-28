@@ -72,6 +72,7 @@ fn a_running_campaign_ends_at_its_latest_deadline_and_keeps_its_results() {
     assert_eq!(context(&base, id)["status"], "In progress");
     assert_eq!(click(&public, &training, &rid), 200, "still running");
     let before = read(&base, &format!("/api/campaigns/{id}"));
+    assert_eq!(context(&base, id)["completed_date"], Value::Null);
     while context(&base, id)["status"] != "Completed" {
         assert!(now() < deadline + 30, "the deadline was not applied");
         std::thread::sleep(Duration::from_millis(50));
@@ -83,6 +84,10 @@ fn a_running_campaign_ends_at_its_latest_deadline_and_keeps_its_results() {
         .unwrap()
         .as_second();
     assert!(completed >= deadline, "{completed} before {deadline}");
+    assert_eq!(
+        context(&base, id)["completed_date"],
+        after["completed_date"]
+    );
     assert_eq!(click(&public, &training, &rid), 404);
     assert_eq!(
         read(&base, &format!("/api/campaigns/{id}"))["timeline"],

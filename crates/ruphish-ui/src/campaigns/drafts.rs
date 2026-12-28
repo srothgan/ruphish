@@ -425,6 +425,10 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
                                             "send_by_local",
                                             trs!(ui.initial_distribution_end_optional),
                                         ),
+                                        (
+                                            crate::campaigns::completion::FIELD,
+                                            trs!(completion.title),
+                                        ),
                                     ]
                                         .into_iter()
                                         .map(move |(key, label)| {

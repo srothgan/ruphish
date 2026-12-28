@@ -1,6 +1,6 @@
 ---
 title: Schedule a campaign
-description: Choose a launch time and spread initial sending across a window.
+description: Choose a launch time, spread initial sending across a window, and plan when the campaign ends.
 sidebar:
   order: 22
 ---
@@ -27,7 +27,7 @@ For example, a launch at 09:00 with a window ending at 11:00 spreads the initial
 
 Without an end time, all initial messages become due at launch and are processed as capacity becomes available.
 
-The end of the window is not a delivery deadline. Provider limits, retries, domain checks, or an outage can delay sending beyond it. It also does not complete the campaign.
+The end of the window is not a delivery deadline. Provider limits, retries, domain checks, or an outage can delay sending beyond it. It also does not complete the campaign; a [completion deadline](#end-the-campaign-automatically) does.
 
 ## Limit sending to working hours
 
@@ -48,9 +48,23 @@ Working hours do not move or redistribute the schedule. Emails that become due w
 
 Completing a campaign cancels emails that are still waiting for the next opening.
 
+## End the campaign automatically
+
+Without a completion deadline, a campaign stays open until you complete it. To end it at a planned time:
+
+1. Open the campaign draft's schedule step.
+2. Enter a date, time, and time zone under **Completion deadline**.
+3. In review, check the resolved **Completion deadline**.
+
+The deadline must be after the last planned email can be sent. That is the launch or, if later, the end of the initial sending window. If that time is outside the working hours, it is the next opening. Leave enough time after it for recipients to react.
+
+At the deadline, Ruphish completes the campaign as described in [Complete a campaign](complete-or-delete-a-campaign.md#complete-a-campaign). Emails still waiting, including retries, are not sent.
+
+You can [change or remove the deadline](complete-or-delete-a-campaign.md#complete-at-a-planned-time) after launch. Copying a campaign does not copy it.
+
 ## Check time zones
 
-Schedule input follows your account's selected time zone or the browser's detected zone. The review shows the resolved time and offset; use these to confirm the intended instant.
+Schedule input follows your account's selected time zone or the browser's detected zone. If you enter a time for another zone, the **Resolved time** below it shows the same moment in your own zone. The review shows the resolved time and offset; use these to confirm the intended instant.
 
 Near a daylight-saving change, a repeated local time uses its first occurrence. A local time that does not exist because the clock moves forward is shifted forward. Review such schedules carefully.
 

@@ -94,6 +94,10 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
           value.campaign.working_hours,
           dataset(1793016000).campaigns[3].header.working_hours,
         );
+        assert.equal(
+          Date.parse(value.campaign.complete_by_date),
+          Date.parse(dataset(1793016000).campaigns[3].header.complete_by_date),
+        );
       }
       if (path === '/api/campaigns/3') {
         assert.deepEqual(value.created_by, {
@@ -286,20 +290,23 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       );
       assert.equal(count('users'), 7);
       assert.equal(count('campaigns'), 6);
-      assert.deepEqual(
-        db
-          .prepare('SELECT completed_date FROM campaigns ORDER BY id')
-          .all()
-          .map((r) => r.completed_date),
-        [
-          '2026-09-11T17:00:00.000Z',
-          '2026-10-12T17:00:00.000Z',
-          '',
-          '',
-          '2026-09-25T17:00:00.000Z',
-          '',
-        ],
-      );
+      const ended = db
+        .prepare('SELECT completed_date FROM campaigns ORDER BY id')
+        .all()
+        .map((r) => r.completed_date);
+      // The server started long after the sample deadlines, so it completed those campaigns.
+      for (const { header } of complete().campaigns.filter((c) => c.header.complete_by_date)) {
+        const [time] = ended.splice(header.id - 1, 1, 'at its deadline');
+        assert.ok(Date.parse(time) >= Date.parse(header.complete_by_date), header.name);
+      }
+      assert.deepEqual(ended, [
+        '2026-09-11T17:00:00.000Z',
+        '2026-10-12T17:00:00.000Z',
+        'at its deadline',
+        'at its deadline',
+        '2026-09-25T17:00:00.000Z',
+        '',
+      ]);
       const observed = (kind) =>
         db
           .prepare(

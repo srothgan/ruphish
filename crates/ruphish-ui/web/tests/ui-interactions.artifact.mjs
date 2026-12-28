@@ -96,6 +96,7 @@ for (const scenario of [
   'form-campaign',
   'campaign-wizard',
   'campaign-wizard-empty-uncertain',
+  'campaign-deadline',
   'form-draft',
   'form-session',
   'results-chart',

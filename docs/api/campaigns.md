@@ -793,6 +793,7 @@ Example response:
   "launch_date": "2030-01-01T00:00:00Z",
   "send_by_date": null,
   "complete_by_date": null,
+  "completed_date": null,
   "revision": 1,
   "url": "http://127.0.0.1:8081",
   "template": {
@@ -832,6 +833,7 @@ Example response:
 | `launch_date` | `string or null` | Preserved timestamp. |
 | `send_by_date` | `string or null` | Distribution end; null when absent. |
 | `complete_by_date` | `string or null` | [Completion deadline](#completion-deadline); null when none is planned. |
+| `completed_date` | `string or null` | Actual completion; null while unfinished or when unknown. |
 | `revision` | `integer` | Required to change the completion deadline. Raised by each such change, not by delivery or completion. |
 | `url` | `string` | Public campaign URL. |
 | `template` | `Resource` | Selected email template. |
@@ -884,6 +886,7 @@ Example response:
       "launch_date": "2030-01-01T00:00:00Z",
       "send_by_date": null,
       "complete_by_date": null,
+      "completed_date": null,
       "revision": 1,
       "url": "http://127.0.0.1:8081",
       "template": {

@@ -458,7 +458,9 @@ function delivery(campaign, query, owner) {
   };
 }
 
-function review(data, input, workingHours) {
+const scheduleFields = ['launch_local', 'send_by_local', 'complete_by_local', 'working_hours'];
+
+function review(data, input, schedule) {
   const select = (family, ref) => {
     const r = data[family].find((r) => r.id === ref?.id);
     if (!r) {
@@ -480,11 +482,20 @@ function review(data, input, workingHours) {
   if (!total) {
     throw new Error('empty_audience');
   }
-  const hours = input.working_hours
-    ? workingHours(input.working_hours, data.now)
-    : { working_hours: null, first_eligible_date: null };
-  if (!hours) {
-    throw new Error('invalid_working_hours');
+  const times = Object.fromEntries(
+    scheduleFields.filter((key) => input[key] != null).map((key) => [key, input[key]]),
+  );
+  const planned = Object.keys(times).length
+    ? schedule(times, data.now)
+    : {
+        launch_date: data.now,
+        send_by_date: null,
+        complete_by_date: null,
+        working_hours: null,
+        first_eligible_date: null,
+      };
+  if (!planned) {
+    throw new Error('invalid_schedule');
   }
   const template = data.templates.find((r) => r.id === selection.template.id);
   const smtp = data.smtp.find((r) => r.id === selection.smtp.id);
@@ -496,12 +507,9 @@ function review(data, input, workingHours) {
     warnings: [],
     total,
     duplicate_count: targets.length - total,
-    launch_date: data.now,
-    send_by_date: null,
-    complete_by_date: null,
     selection,
     policy: { ...policy, ...(input.policy ?? {}) },
-    ...hours,
+    ...planned,
     reporting_mode: draftConfiguration({ reporting_mode: input.reporting_mode }).reporting_mode,
     mailer_enabled: false,
     conflict_count: 0,
@@ -639,7 +647,7 @@ export function createDemoApi({
   now = Math.floor(Date.now() / 1000),
   storage,
   data = dataset(now),
-  workingHours,
+  schedule,
 } = {}) {
   const key = 'ruphish-demo-session-v1';
   const profileAttempts = copy(data.profile_tests).sort((a, b) => a.started_at - b.started_at);
@@ -961,7 +969,7 @@ export function createDemoApi({
         return failure(400, 'SENDING_PROFILE_TEST_REQUIRED');
       }
       try {
-        return json(review(data, body, workingHours));
+        return json(review(data, body, schedule));
       } catch {
         return failure(400);
       }
@@ -1036,7 +1044,7 @@ export function createDemoApi({
         }
         let reviewed;
         try {
-          reviewed = review(data, body.campaign, workingHours);
+          reviewed = review(data, body.campaign, schedule);
         } catch {
           return failure(400);
         }
@@ -1146,6 +1154,35 @@ export function createDemoApi({
         return failure(404);
       }
       if (method === 'GET' && operation === 'context') {
+        return json(attributed(data, c.header));
+      }
+      if (operation === 'completion-deadline' && ['PUT', 'DELETE'].includes(method)) {
+        if (c.header.status === 'Completed') {
+          return failure(409, 'CAMPAIGN_COMPLETED');
+        }
+        const revision = request.headers.get('if-match');
+        if (!revision) {
+          return failure(428, 'REVISION_REQUIRED');
+        }
+        if (revision !== `"${c.header.revision}"`) {
+          return failure(412, 'RESOURCE_CHANGED');
+        }
+        let deadline = null;
+        if (method === 'PUT') {
+          const planned = body.complete_by_local
+            ? schedule({ complete_by_local: body.complete_by_local }, now)
+            : null;
+          if (!planned || iso(planned.complete_by_date) <= c.header.send_by_date) {
+            return failure(400);
+          }
+          deadline = iso(planned.complete_by_date);
+        }
+        Object.assign(c.header, {
+          complete_by_date: deadline,
+          revision: c.header.revision + 1,
+          edited_by: current.id,
+          edited_at: iso(now),
+        });
         return json(attributed(data, c.header));
       }
       if (method === 'GET' && operation === 'delivery') {

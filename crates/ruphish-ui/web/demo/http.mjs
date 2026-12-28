@@ -3,11 +3,11 @@ import { createDemoApi } from './api.mjs';
 export { requestPromise, cancelRequest, saveDownload } from '../http.mjs';
 
 let api;
-let workingHours;
+let schedule;
 
-/** The application supplies its own calendar rule; this backend never evaluates hours itself. */
-export function provideWorkingHours(rule) {
-  workingHours = (hours, launch) => JSON.parse(rule(JSON.stringify(hours), launch) ?? 'null');
+/** The application supplies its own schedule rules; this backend never evaluates times itself. */
+export function provideSchedule(rule) {
+  schedule = (times, now) => JSON.parse(rule(JSON.stringify(times), now) ?? 'null');
 }
 
 export function startRequest(request, milliseconds, onHeaders, download) {
@@ -30,7 +30,7 @@ export function startRequest(request, milliseconds, onHeaders, download) {
     } catch {
       /* Login reports unavailable storage. */
     }
-    api = createDemoApi({ storage, now, workingHours });
+    api = createDemoApi({ storage, now, schedule });
   }
   return startRequestWith(api.execute, request, milliseconds, onHeaders, download);
 }
