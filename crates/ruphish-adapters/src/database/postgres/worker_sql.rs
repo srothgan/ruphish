@@ -16,3 +16,7 @@ pub(crate) const CANDIDATE: &str = "SELECT d.*,c.user_id,c.template_id,c.page_id
 
 pub(crate) const MAILBOX_HISTORY: &str =
     "SELECT * FROM ruphish_mailbox_runs WHERE mailbox_id=$1 ORDER BY id DESC LIMIT 30";
+
+// The row lock and the deadline are taken together, so a moved deadline is never applied, and a
+// campaign that an operator or the delivery queue is changing does not hold up the others.
+pub(crate) const DUE_COMPLETION: &str = "SELECT id FROM campaigns WHERE complete_by<=$1 AND (status IS NULL OR status!='Completed') ORDER BY complete_by LIMIT 1 FOR UPDATE SKIP LOCKED";

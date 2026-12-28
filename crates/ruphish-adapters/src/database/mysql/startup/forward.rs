@@ -86,11 +86,12 @@ fn tables(
 }
 
 /// Forward migrations in version order.
-pub(super) const FORWARD: [Forward; 4] = [
+pub(super) const FORWARD: [Forward; 5] = [
     REPORTING_PARTICIPANTS,
     ADD_VIEWER_ROLE,
     WORKING_HOURS,
     COMPLETION_DEADLINE,
+    COMPLETION_DEADLINE_INDEX,
 ];
 
 const REPORTING_PARTICIPANTS: Forward = Forward {
@@ -261,6 +262,18 @@ const COMPLETION_DEADLINE: Forward = Forward {
             Object::Column("campaigns", "complete_by"),
             Object::Column("campaigns", "revision"),
         ]),
+    }],
+    data: "",
+    removal: &[],
+};
+
+/// Finds campaigns whose completion is due without reading the others.
+const COMPLETION_DEADLINE_INDEX: Forward = Forward {
+    version: 6,
+    description: "completion deadline index",
+    schema: &[Step {
+        sql: "CREATE INDEX ruphish_campaign_deadline ON campaigns (complete_by, status)",
+        effect: Effect::Create(&[Object::Index("campaigns", "ruphish_campaign_deadline")]),
     }],
     data: "",
     removal: &[],

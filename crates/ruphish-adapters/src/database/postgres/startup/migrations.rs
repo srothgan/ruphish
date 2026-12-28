@@ -15,6 +15,8 @@ const STABLE_CHECK_CONSTRAINTS: &str =
 const WORKING_HOURS: &str = include_str!("../../../../migrations/postgres/5_working_hours.sql");
 const COMPLETION_DEADLINE: &str =
     include_str!("../../../../migrations/postgres/6_completion_deadline.sql");
+const COMPLETION_DEADLINE_INDEX: &str =
+    include_str!("../../../../migrations/postgres/7_completion_deadline_index.sql");
 
 fn migrator() -> Migrator {
     Migrator {
@@ -59,6 +61,13 @@ fn migrator() -> Migrator {
                 Cow::Borrowed("completion deadline"),
                 MigrationType::Simple,
                 COMPLETION_DEADLINE.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                7,
+                Cow::Borrowed("completion deadline index"),
+                MigrationType::Simple,
+                COMPLETION_DEADLINE_INDEX.into_sql_str(),
                 false,
             ),
         ]),

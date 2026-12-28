@@ -1,9 +1,18 @@
-//! Changing the completion deadline of a launched campaign.
+//! Changing and applying the completion deadline of a launched campaign.
 use super::{CampaignHeader, CampaignStatus, Schedule};
 use crate::{
     datetime,
     resources::{Error, require_revision},
 };
+
+/// Completion of campaigns by the server once their deadline has passed.
+#[async_trait::async_trait]
+pub trait Completion: Send + Sync {
+    /// Complete at most one unfinished campaign whose stored deadline is at or before `now`, with
+    /// the same effects as an operator's completion. Returns its identity, or none when nothing is
+    /// due. A campaign that another transaction is changing is left for a later call.
+    async fn complete_due(&self, now: i64) -> Result<Option<i64>, Error>;
+}
 
 /// Decide a change inside the transaction that applies it. Removal needs no valid schedule.
 pub fn validate(

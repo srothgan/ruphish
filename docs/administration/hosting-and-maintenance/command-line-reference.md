@@ -27,7 +27,7 @@ Replace the path with your own. Relative paths inside an explicitly selected con
 | `--mode all` | `all` | Run the browser/API and campaign listeners. |
 | `--mode admin` | — | Run the browser/API listener without the campaign listener. |
 | `--mode phish` | — | Run the campaign listener without the browser/API listener. |
-| `--disable-mailer` | Off | Disable campaign queue execution in this process. Reporting-mailbox polling is independent. |
+| `--disable-mailer` | Off | Disable campaign queue execution in this process. Reporting-mailbox polling and completion deadlines are independent. |
 | `-h`, `--help` | — | Print help to stderr and exit. |
 | `--help-long` | — | Print extended help to stdout and exit. |
 | `--help-man` | — | Print manual-page text to stdout and exit. |
@@ -35,7 +35,7 @@ Replace the path with your own. Relative paths inside an explicitly selected con
 
 The compatibility flag `--no-disable-mailer` enables the mailer and cannot be combined with `--disable-mailer`. These are flags, not assignments such as `--disable-mailer=false`.
 
-Only modes that include the administration listener run the campaign worker. Inactive listeners do not need usable addresses or TLS files. Use the default `all` mode for a single-process installation.
+Only modes that include the administration listener run the campaign worker. Every mode completes campaigns at their deadline. Inactive listeners do not need usable addresses or TLS files. Use the default `all` mode for a single-process installation.
 
 ## Pass options through Docker Compose
 

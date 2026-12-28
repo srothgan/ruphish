@@ -19,3 +19,7 @@ pub(crate) const CANDIDATE: &str = "SELECT d.*,c.user_id,c.template_id,c.page_id
 // Prefer the mailbox/order index: with skewed history MySQL may otherwise scan
 // newer runs for unrelated mailboxes backwards through the primary key.
 pub(crate) const MAILBOX_HISTORY: &str = "SELECT * FROM ruphish_mailbox_runs FORCE INDEX (ruphish_mailbox_history) WHERE mailbox_id=? ORDER BY id DESC LIMIT 30";
+
+// The row lock and the deadline are taken together, so a moved deadline is never applied, and a
+// campaign that an operator or the delivery queue is changing does not hold up the others.
+pub(crate) const DUE_COMPLETION: &str = "SELECT id FROM campaigns WHERE complete_by<=? AND (status IS NULL OR status!='Completed') ORDER BY complete_by LIMIT 1 FOR UPDATE SKIP LOCKED";

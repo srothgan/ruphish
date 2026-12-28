@@ -506,5 +506,5 @@ pub trait Repository: drafts::Repository + crate::event_edit::Repository + Send 
 }
 
 /// Campaign persistence capabilities supplied together by a database provider.
-pub trait Store: Repository + Queue {}
-impl<T: Repository + Queue> Store for T {}
+pub trait Store: Repository + Queue + deadline::Completion {}
+impl<T: Repository + Queue + deadline::Completion> Store for T {}

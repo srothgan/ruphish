@@ -81,7 +81,9 @@ Messages, retries, and manual recovery are submitted only during these hours. Du
 
 ### Completion deadline
 
-`complete_by_date` in responses is the time by which the campaign is planned to end, or null when none is planned. It does not show that a campaign has ended: only `status` and `completed_date` do. Reaching the deadline does not complete the campaign; [complete it](#post-apicampaignsidcomplete) when it should end.
+`complete_by_date` in responses is the time at which the campaign is planned to end, or null when none is planned. The server then completes the campaign with the same effects as [completing it yourself](#post-apicampaignsidcomplete), which remains possible before the deadline.
+
+Only `status` and `completed_date` show that a campaign has ended. `completed_date` is the time of the actual completion, normally within a second or two of the deadline. Until then the campaign still sends emails and records interactions and reports, even if the deadline has just passed. Afterwards it does neither, apart from an email that was already being submitted. If the server was not running at the deadline, it completes the campaign at the next start, before it answers requests. After a database outage, completion can follow up to about half a minute after the database is available again.
 
 The deadline must be in the future and later than the last planned email can be sent. That is the launch time or, if later, the distribution end, moved to the next opening when it falls outside the working hours. Preparation, creation, and later changes reject an earlier deadline with the validation code `deadline_too_early` for `complete_by_local.local`.
 
@@ -1240,7 +1242,7 @@ The response has the [context fields](#context-fields), here with `"complete_by_
 
 ## DELETE `/api/campaigns/{id}/completion-deadline`
 
-Remove the completion deadline, so that the campaign stays open until it is completed.
+Remove the completion deadline, so that the campaign stays open until you complete it.
 
 **Request:** No body. **Response:** `200 OK`, `campaign::reads::Header` as `application/json`, with the new revision as `ETag`.
 
