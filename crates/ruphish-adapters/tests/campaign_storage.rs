@@ -1313,3 +1313,64 @@ async fn damaged_campaign_snapshot_never_falls_back_to_live_resources_or_exposes
     assert!(store.claim(1_900_000_000).await.unwrap().is_some());
     db.close().await;
 }
+
+#[tokio::test]
+async fn abandoned_work_waits_for_working_hours_after_restart_and_completion_ends_it() {
+    use ruphish_application::campaign::working_hours::{Day, Definition};
+    let (fixture, path) = fixture().await;
+    let db = prepared_database(&path, &fixture).await;
+    let store = db.campaigns();
+    // 2030-03-17T17:46:40Z is a Sunday; the only window is Sunday until 17:50.
+    let now = 1_900_000_000;
+    let hours = Definition {
+        weekdays: vec![Day::Sunday],
+        opens: "17:00".into(),
+        closes: "17:50".into(),
+        time_zone: "UTC".into(),
+    };
+    let mut input = input(&fixture);
+    input.working_hours = Some(hours.policy().unwrap());
+    let campaign = store.create(caller(), input, now).await.unwrap();
+    // The worker disappears while preparing, and its lease ends after the window has closed.
+    let lost = store.claim(now).await.unwrap().unwrap();
+    db.close().await;
+
+    let db = prepared_database(&path, &fixture).await;
+    let store = db.campaigns();
+    assert!(store.claim(now + 901).await.unwrap().is_none());
+    assert!(!store.arm(&lost, now + 901).await.unwrap());
+    let view = store
+        .deliveries(caller(), campaign.id, 0, 10)
+        .await
+        .unwrap();
+    assert!(
+        view.items
+            .iter()
+            .all(|row| row.state == DeliveryState::Ready && row.retries == 0 && row.due == now)
+    );
+    // Sunday 24 March 2030, 17:00 UTC.
+    let reopens = 1_900_602_000;
+    verify_domain(&db, &fixture, reopens - 1).await;
+    assert!(store.claim(reopens - 1).await.unwrap().is_none());
+    let recovered = store.claim(reopens).await.unwrap().unwrap();
+    assert!(store.arm(&recovered, reopens).await.unwrap());
+    // Submission authorized before closing may finish afterwards.
+    store
+        .finish(&recovered, Ok(()), reopens + 3600)
+        .await
+        .unwrap();
+    store
+        .complete(caller(), campaign.id, reopens + 3601)
+        .await
+        .unwrap();
+    let view = store
+        .deliveries(caller(), campaign.id, 0, 10)
+        .await
+        .unwrap();
+    let mut states: Vec<_> = view.items.iter().map(|row| row.state.as_str()).collect();
+    states.sort_unstable();
+    assert_eq!(states[0], "accepted");
+    assert!(states.len() > 1 && states[1..].iter().all(|state| *state == "cancelled"));
+    assert!(store.claim(reopens + 7 * 86_400).await.unwrap().is_none());
+    db.close().await;
+}

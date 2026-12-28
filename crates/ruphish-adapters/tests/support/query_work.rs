@@ -516,10 +516,10 @@ async fn postgres_fairness_query_work() {
 }
 
 async fn fairness(inspect: &mut Inspector) {
-    let statement = match inspect {
-        Inspector::Sqlite(_) => sqlite_worker::CANDIDATE,
-        Inspector::Mysql(_) => mysql_worker::CANDIDATE,
-        Inspector::Postgres(_) => postgres_worker::CANDIDATE,
+    let (statement, working_hours) = match inspect {
+        Inspector::Sqlite(_) => (sqlite_worker::CANDIDATE, sqlite_worker::WORKING_HOURS),
+        Inspector::Mysql(_) => (mysql_worker::CANDIDATE, mysql_worker::WORKING_HOURS),
+        Inspector::Postgres(_) => (postgres_worker::CANDIDATE, postgres_worker::WORKING_HOURS),
     };
     inspect.seed_numbers(100_000).await;
     inspect.execute("INSERT INTO campaigns(id,user_id,name,status,smtp_id) VALUES(10,1,'first','In progress',10),(11,1,'second','In progress',11),(12,1,'future','Queued',12),(20,2,'unrelated','Completed',20),(21,1,'busy','In progress',11);
@@ -527,7 +527,8 @@ async fn fairness(inspect: &mut Inspector) {
         INSERT INTO results(id,campaign_id,user_id,email) VALUES(10,10,1,'first@example.test'),(11,11,1,'second@example.test'),(12,10,1,'accepted1@example.test'),(13,11,1,'accepted2@example.test'),(14,12,1,'future@example.test');
         INSERT INTO ruphish_delivery(result_id,campaign_id,state,due,last_claim) VALUES(10,10,'ready',100,1),(11,11,'retry',100,5),(12,10,'accepted',100,900),(13,11,'accepted',100,500),(14,12,'ready',10000,0);
         INSERT INTO ruphish_domains(id,owner_id,name,origin,hostname,enabled,challenge,challenge_expires,verified_until,checked_at) VALUES(10,1,'first','https://first.example.test','first.example.test',TRUE,'proof',100000,100000,1000),(11,1,'second','https://second.example.test','second.example.test',TRUE,'proof',100000,100000,1000);
-        INSERT INTO ruphish_campaign_domains VALUES(10,10),(11,11),(12,10);").await;
+        INSERT INTO ruphish_campaign_domains VALUES(10,10),(11,11),(12,10);
+        INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,working_hours) VALUES(10,'','{}'),(11,'',NULL),(12,'','{}'),(20,'','{}');").await;
     inspect.attribute_audience().await;
     let mut samples = Vec::new();
     for size in [0, 10_000, 100_000] {
@@ -540,8 +541,16 @@ async fn fairness(inspect: &mut Inspector) {
             .analyze(&["ruphish_delivery", "campaigns", "results"])
             .await;
         let mut sample = Vec::new();
-        for case in 0..8 {
-            if case >= 6 && matches!(inspect, Inspector::Sqlite(_)) {
+        // Only campaigns with due work are evaluated, never future or completed ones.
+        let sql = bound(working_hours, &[1000]);
+        assert_eq!(inspect.ids(&sql).await, [10]);
+        sample.push(
+            inspect
+                .measure(&sql, &format!("working hours, unrelated={size}"))
+                .await,
+        );
+        for case in 0..9 {
+            if case >= 7 && matches!(inspect, Inspector::Sqlite(_)) {
                 continue;
             }
             inspect.execute("BEGIN").await;
@@ -553,18 +562,28 @@ async fn fairness(inspect: &mut Inspector) {
                 _ => (),
             }
             let now = if case == 0 { 0 } else { 1000 };
-            let sql = if matches!(inspect, Inspector::Sqlite(_)) {
-                bound(statement, &[now, now, now])
-            } else {
-                let id = match case {
-                    6 => 10,
-                    7 => 999,
-                    _ => -999,
-                };
-                bound(statement, &[id, id, now, now, now]).replace("-999", "NULL")
+            // Case 6 holds the campaign that is otherwise next.
+            let closed = if case == 6 { "11" } else { "" };
+            let id = match case {
+                7 => 10,
+                8 => 999,
+                _ => -999,
             };
+            let sql = match inspect {
+                Inspector::Sqlite(_) => bound(statement, &[now, -998, now, now]),
+                Inspector::Mysql(_) => bound(statement, &[id, id, now, -998, now, now]),
+                Inspector::Postgres(_) => bound(statement, &[id, id, now, now, now, -998]),
+            }
+            .replace("-999", "NULL")
+            .replace(
+                "-998",
+                &match inspect {
+                    Inspector::Postgres(_) => format!("'{{{closed}}}'"),
+                    _ => format!("'[{closed}]'"),
+                },
+            );
             let expected = match case {
-                0 | 5 | 7 => vec![],
+                0 | 5 | 8 => vec![],
                 1 => vec![11],
                 _ => vec![10],
             };

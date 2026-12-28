@@ -53,15 +53,17 @@ Participant requests resolve a registered origin and campaign before rendering a
 
 ### Working hours
 
-`campaign::working_hours` in the domain crate defines when a campaign with working hours may send. Drafts may hold unfinished hours. Preparation, launch, and every read of a launched campaign convert them through the same validator, and launch stores the reviewed policy with the campaign. Delivery does not enforce it yet; see [working-hour schedules](https://github.com/srothgan/ruphish/issues/109).
+`campaign::working_hours` in the domain crate defines when a campaign with working hours may send. Drafts may hold unfinished hours. Preparation, launch, and every read of a launched campaign convert them through the same validator, and launch stores the reviewed policy with the campaign.
 
 A policy has one or more weekdays, one daily window set to the minute, and one named IANA time zone. The start is included and the end excluded. A window that ends earlier than it starts continues into the next day and belongs to the weekday on which it opens. Policies without weekdays, with equal start and end times, or with an unknown zone are invalid. Several windows per day, holidays, and recipient-local zones are not supported.
+
+The queue applies the policy twice, each time from the stored hours and the current time, so no opening times are stored. A claim skips campaigns that are closed, and the submission check repeats the test because hours may close while a message is prepared. A message stopped there returns to the queue with its due time and retry count unchanged. Damaged stored hours hold only their own campaign and are logged.
 
 Sending is eligible only while the local clock shows a time inside the window. Schedule input instead moves a skipped local time forward, but doing that here would permit sending outside the configured hours. When clocks move forward, skipped times are lost, which can remove a short window for that day. When clocks move back, a repeated time inside the window is eligible both times.
 
 Working hours combine with the other sending rules as follows:
 
-- **Initial sending window and retries:** A message may be sent once it is due and working hours are open. Working hours do not change due times or redistribute recipients, so messages that become due while closed all become eligible at the next opening. Waiting does not consume a retry.
+- **Initial sending window and retries:** A message may be sent once it is due and working hours are open. Working hours do not change due times or redistribute recipients, so messages that become due while closed all become eligible at the next opening. Waiting does not consume a retry, and an operator's retry waits as well.
 - **Completion deadline:** Completion takes precedence. A message with no eligible instant before the deadline is not sent.
 
 ## HTTP surfaces

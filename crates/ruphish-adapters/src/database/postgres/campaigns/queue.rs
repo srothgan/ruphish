@@ -43,7 +43,13 @@ impl Queue for Campaigns {
                 .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;
             return Ok(None);
         }
-        let row = candidate(&mut tx, now, None).await?;
+        let hours = sqlx::query_as(crate::database::postgres::worker_sql::WORKING_HOURS)
+            .bind(now)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let closed = working_hours::closed(hours, now)?;
+        let row = candidate(&mut tx, now, &closed, None).await?;
         let Some(row) = row else {
             tx.commit()
                 .await
@@ -58,7 +64,7 @@ impl Queue for Campaigns {
         {
             return Ok(None);
         }
-        let Some(row) = candidate(&mut tx, now, Some(candidate_id)).await? else {
+        let Some(row) = candidate(&mut tx, now, &closed, Some(candidate_id)).await? else {
             return Ok(None);
         };
         let id: i64 = row.try_get("result_id").map_err(storage)?;
@@ -146,13 +152,16 @@ impl Queue for Campaigns {
         {
             return Ok(false);
         }
-        let active: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM campaigns WHERE id=$1 AND status!='Completed'")
-                .bind(claim.campaign_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?;
-        let Some(_) = active else { return Ok(false) };
+        // Working hours may have closed since the claim; the outer value is absent once completed.
+        let hours: Option<Option<String>> = sqlx::query_scalar("SELECT p.working_hours FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=$1 AND c.status!='Completed'")
+            .bind(claim.campaign_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let Some(hours) = hours else { return Ok(false) };
+        if !working_hours::permits(claim.campaign_id, hours, now)? {
+            return Ok(false);
+        }
         let domain_ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ruphish_campaign_domains cd JOIN ruphish_domains d ON d.id=cd.domain_id WHERE cd.campaign_id=$1  AND d.enabled=TRUE AND (SELECT eligible_until FROM ruphish_domain_policy WHERE id=d.id)>$2)").bind(claim.campaign_id).bind(now).fetch_one(&mut *tx).await.map_err(storage)?;
         if !domain_ready {
             return Ok(false);
@@ -302,6 +311,7 @@ async fn recover(pool: &PgPool, now: i64) -> Result<(), Error> {
 async fn candidate(
     c: &mut PgConnection,
     now: i64,
+    closed: &[i64],
     id: Option<i64>,
 ) -> Result<Option<PgRow>, Error> {
     sqlx::query(crate::database::postgres::worker_sql::CANDIDATE)
@@ -310,6 +320,7 @@ async fn candidate(
         .bind(now)
         .bind(now)
         .bind(now)
+        .bind(closed)
         .fetch_optional(c)
         .await
         .map_err(storage)

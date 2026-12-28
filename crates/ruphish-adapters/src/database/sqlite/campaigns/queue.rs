@@ -61,8 +61,15 @@ impl Queue for Campaigns {
             tx.commit().await.map_err(storage)?;
             return Ok(None);
         }
+        let hours = sqlx::query_as(crate::database::sqlite::worker_sql::WORKING_HOURS)
+            .bind(now)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let closed = working_hours::closed(hours, now)?;
         let row = sqlx::query(crate::database::sqlite::worker_sql::CANDIDATE)
             .bind(now)
+            .bind(serde_json::to_string(&closed).map_err(|_| Error::Internal)?)
             .bind(now)
             .bind(now)
             .fetch_optional(&mut *tx)
@@ -149,13 +156,16 @@ impl Queue for Campaigns {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(storage)?;
-        let active: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM campaigns WHERE id=? AND status!='Completed'")
-                .bind(claim.campaign_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(storage)?;
-        let Some(_) = active else { return Ok(false) };
+        // Working hours may have closed since the claim; the outer value is absent once completed.
+        let hours: Option<Option<String>> = sqlx::query_scalar("SELECT p.working_hours FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=? AND c.status!='Completed'")
+            .bind(claim.campaign_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let Some(hours) = hours else { return Ok(false) };
+        if !working_hours::permits(claim.campaign_id, hours, now)? {
+            return Ok(false);
+        }
         let domain_ready:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ruphish_campaign_domains cd JOIN ruphish_domains d ON d.id=cd.domain_id WHERE cd.campaign_id=?  AND d.enabled=1 AND (SELECT eligible_until FROM ruphish_domain_policy WHERE id=d.id)>?)").bind(claim.campaign_id).bind(now).fetch_one(&mut *tx).await.map_err(storage)?;
         if !domain_ready {
             return Ok(false);
