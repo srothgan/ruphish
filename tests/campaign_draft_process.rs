@@ -967,3 +967,57 @@ fn working_hours_are_reviewed_launched_and_copied_as_one_policy_across_restart()
     );
     restarted.stop();
 }
+
+#[test]
+fn closed_campaigns_submit_nothing_until_working_hours_open_across_restart() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    let smtp = probe_many(2);
+    let mut body = resources(&base, &smtp.address);
+    // Half a day from now, so the window cannot open while the test runs.
+    let opens = ruphish_application::datetime::now().as_second() / 60 + 12 * 60;
+    let time = |minute: i64| format!("{:02}:{:02}", minute / 60 % 24, minute % 60);
+    let every_day = json!([
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday"
+    ]);
+    body["name"] = json!("Closed");
+    body["working_hours"] = json!({"weekdays":every_day,"opens":time(opens),"closes":time(opens + 60),"time_zone":"UTC"});
+    let closed = post(&base, "/api/campaigns/", &body);
+    body["name"] = json!("Open");
+    body["working_hours"] = Value::Null;
+    let open = post(&base, "/api/campaigns/", &body);
+
+    // Both share one sending profile; the closed campaign was due first.
+    smtp.received.recv().unwrap();
+    smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
+    wait_state(&base, open["id"].as_i64().unwrap(), "accepted");
+    process.stop();
+    let (mut restarted, base) = start(&directory, &[]);
+    // Several polling intervals of the delivery worker.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let id = closed["id"].as_i64().unwrap();
+    let delivery = read(&base, &format!("/api/campaigns/{id}/delivery"));
+    assert_eq!(delivery["counts"]["ready"], 1);
+    assert_eq!(delivery["items"][0]["attempts"], json!([]));
+    assert!(smtp.received.try_recv().is_err());
+
+    // Launched hours are fixed, so move the stored window to stand in for the time passing.
+    let around_now = json!({"weekdays":every_day,"opens":time(opens - 13 * 60),"closes":time(opens - 11 * 60),"time_zone":"UTC"});
+    sql(
+        directory.path(),
+        &format!(
+            "UPDATE ruphish_campaign_policy SET working_hours='{around_now}' WHERE campaign_id={id}"
+        ),
+    );
+    smtp.received.recv().unwrap();
+    smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
+    wait_state(&base, id, "accepted");
+    smtp.thread.join().unwrap();
+    restarted.stop();
+}

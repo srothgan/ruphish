@@ -105,6 +105,7 @@ pub(super) async fn exercise(
             Err(Error::Changed)
         ));
     }
+    let restricted = input.clone();
     input.working_hours = Some(entered.policy().unwrap());
     let launched = store
         .launch_draft(actor, draft.id, saved.revision, input, now)
@@ -133,6 +134,138 @@ pub(super) async fn exercise(
     assert!(store.header(actor, id).await.is_err());
     assert!(store.get(actor, id).await.is_err());
     for id in [unrestricted.id, launched.id] {
+        store.delete(actor, id).await.unwrap();
+    }
+    enforce(&*store, inspect, actor, restricted, now).await;
+}
+
+/// Every day from `opens`, for `minutes`, in UTC.
+fn daily(opens: i64, minutes: i64) -> Option<campaign::working_hours::WorkingHours> {
+    let time = |instant: i64| {
+        let minute = instant.div_euclid(60).rem_euclid(24 * 60);
+        format!("{:02}:{:02}", minute / 60, minute % 60)
+    };
+    let hours = Definition {
+        weekdays: vec![
+            Day::Monday,
+            Day::Tuesday,
+            Day::Wednesday,
+            Day::Thursday,
+            Day::Friday,
+            Day::Saturday,
+            Day::Sunday,
+        ],
+        opens: time(opens),
+        closes: time(opens + minutes * 60),
+        time_zone: "UTC".into(),
+    };
+    Some(hours.policy().unwrap())
+}
+
+/// Hours hold claims and submissions without spending retries or stopping other campaigns.
+async fn enforce(
+    store: &dyn campaign::Store,
+    inspect: &mut Inspector,
+    actor: auth::Identity,
+    mut input: campaign::Create,
+    now: i64,
+) {
+    input.launch = None;
+    let opens = (now.div_euclid(60) + 10) * 60;
+    let closes = opens + 5 * 60;
+    input.working_hours = daily(opens, 5);
+    let restricted = store.create(actor, input.clone(), now).await.unwrap();
+    // The restricted campaign is due first and shares its profile with this one.
+    input.working_hours = None;
+    let open = store.create(actor, input.clone(), now + 1).await.unwrap();
+    let other = store.claim(now + 1).await.unwrap().unwrap();
+    assert_eq!(
+        other.campaign_id, open.id,
+        "a closed campaign blocks nobody"
+    );
+    assert!(store.arm(&other, now + 1).await.unwrap());
+    store.finish(&other, Ok(()), now + 1).await.unwrap();
+    assert!(store.claim(opens - 1).await.unwrap().is_none());
+
+    // A temporary failure while open: the retry comes due inside the window.
+    let first = store.claim(opens).await.unwrap().unwrap();
+    assert_eq!(first.campaign_id, restricted.id);
+    assert!(store.arm(&first, opens).await.unwrap());
+    let temporary = campaign::DeliveryFailure::new(
+        campaign::FailureKind::Retryable,
+        campaign::Stage::Envelope,
+        Some(451),
+    );
+    store.finish(&first, Err(temporary), opens).await.unwrap();
+    let delivery = async || {
+        let view = store.deliveries(actor, restricted.id, 0, 10).await.unwrap();
+        view.items.into_iter().next().unwrap()
+    };
+    let due = delivery().await.due;
+    assert!((opens..closes).contains(&due));
+
+    // Hours close between the claim and the submission.
+    let late = store.claim(closes - 1).await.unwrap().unwrap();
+    assert!(!store.arm(&late, closes).await.unwrap());
+    assert!(store.release(&late, closes).await.unwrap());
+    assert!(store.claim(closes).await.unwrap().is_none());
+    let waiting = delivery().await;
+    assert_eq!(
+        (waiting.state.as_str(), waiting.due, waiting.retries),
+        ("ready", due, 1)
+    );
+    let attempts: Vec<_> = waiting.attempts.iter().map(|a| a.state.as_str()).collect();
+    assert_eq!(attempts, ["cancelled", "retry"]);
+
+    // An operator's retry of a rejected recipient does not bypass the hours either. The domain is
+    // checked again so that only the hours decide on the following day.
+    let tomorrow = opens + 24 * 60 * 60;
+    inspect
+        .execute(&format!(
+            "UPDATE ruphish_domains SET checked_at={0}; UPDATE ruphish_delivery SET state='failed' WHERE campaign_id={1}",
+            closes,
+            restricted.id
+        ))
+        .await;
+    let failed = delivery().await;
+    store
+        .resolve(
+            actor,
+            restricted.id,
+            failed.participant.reference.as_ref().unwrap(),
+            failed.generation,
+            "retry",
+            closes + 1,
+        )
+        .await
+        .unwrap();
+    assert!(store.claim(closes + 1).await.unwrap().is_none());
+    assert!(store.claim(tomorrow - 1).await.unwrap().is_none());
+    let next = store.claim(tomorrow).await.unwrap().unwrap();
+    assert_eq!(next.campaign_id, restricted.id);
+
+    // Damage found after the claim holds the message, and only this campaign.
+    inspect
+        .execute(&format!(
+            "UPDATE ruphish_campaign_policy SET working_hours='{{}}' WHERE campaign_id={}",
+            restricted.id
+        ))
+        .await;
+    assert!(!store.arm(&next, tomorrow).await.unwrap());
+    assert!(store.release(&next, tomorrow).await.unwrap());
+    let healthy = store.create(actor, input, tomorrow).await.unwrap();
+    let claim = store.claim(tomorrow).await.unwrap().unwrap();
+    assert_eq!(claim.campaign_id, healthy.id);
+    store
+        .complete(actor, restricted.id, tomorrow)
+        .await
+        .unwrap();
+    let pending = format!(
+        "SELECT count(*) FROM ruphish_delivery WHERE campaign_id={} AND state<>'cancelled'",
+        restricted.id
+    );
+    assert_eq!(inspect.scalar(&pending).await, 0);
+    for id in [restricted.id, open.id, healthy.id] {
         store.delete(actor, id).await.unwrap();
     }
 }

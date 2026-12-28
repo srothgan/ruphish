@@ -75,6 +75,8 @@ Absolute schedule fields accept RFC 3339 strings with an offset. Local schedule 
 
 Preparation and creation reject unfinished or invalid hours and name the field, for example `working_hours.closes`. Responses return the hours in the form the campaign keeps: weekdays once each from Monday, and the canonical zone name. They cannot be changed after launch.
 
+Messages, retries, and manual recovery are submitted only during these hours. Due times do not change: a message that becomes due outside the hours stays `ready` or `retry` and becomes eligible at the next opening, without using a retry. A submission that started before closing may still finish.
+
 ## POST `/api/campaigns/prepare`
 
 Resolve selections, deduplicate the audience, validate the destination, and render a sample without creating an execution.

@@ -15,7 +15,7 @@ The default order brings recipients needing attention to the top. The progress c
 
 | State | Meaning and next step |
 | --- | --- |
-| Scheduled or queued | Waiting for the due time, capacity, domain readiness, or sending-profile recovery. Check the schedule and any displayed reason. |
+| Scheduled or queued | Waiting for the due time, [working hours](schedule-a-campaign.md#limit-sending-to-working-hours), capacity, domain readiness, or sending-profile recovery. Check the schedule and any displayed reason. |
 | Preparing email | Ruphish is preparing an attempt. |
 | Sending email | Submission is in progress; acceptance is not yet confirmed. |
 | Email sent | The mail server accepted the email. Investigate with the provider if it is missing from the inbox. |
@@ -52,6 +52,8 @@ Retryable failures allow up to eight retries after the initial attempt, with inc
 A blocked sending profile holds other queued recipients using that profile, including recipients in other campaigns. Other profiles can continue. Saving corrected profile settings allows ordinary queued work to resume automatically; the recipient already marked **Action required** still needs **Retry**. Restarting the server does not clear the block.
 
 Expired domain verification can pause sending without using SMTP retries. Correct the [domain problem](../resources/domains.md), then check whether work resumes.
+
+Retries also wait for the campaign's working hours. Waiting does not use up a retry or count as a failure. If the hours end while an email is being prepared, that attempt is shown as cancelled and the email returns to the queue.
 
 For failed or blocked deliveries, fix the cause before choosing the available retry action. Repeated retries cannot correct invalid account settings or a provider's rejection policy.
 

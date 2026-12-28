@@ -13,6 +13,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Describe each person with one `participant` in campaign, delivery, and result responses, webhooks, and exports, in place of separate recipient fields. Update API clients, webhook receivers, and export scripts; see [Upgrade to 0.2.0](https://ruphish.com/docs/migration/releases/0-2-0/) (#135) (by [@srothgan](https://github.com/srothgan) in #162).
 - Create pseudonymous campaigns, which show pseudonyms instead of names and addresses in Sending, Results, exports, and webhooks (#136, #137) (by [@srothgan](https://github.com/srothgan)).
 - Download a saved recipient group as CSV from its page, including with read-only access (#113) (by [@pankaj-basnet](https://github.com/pankaj-basnet) in #169).
+- Limit a campaign's sending, including retries, to chosen weekdays and hours in a named time zone; available through the HTTP API (#124, #125) (by [@srothgan](https://github.com/srothgan)).
 - Protect HTTPS, mail, mailbox, webhook, and database connections with post-quantum key exchange when the other side supports it (by [@srothgan](https://github.com/srothgan)).
 
 ### Fixes
