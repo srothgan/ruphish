@@ -51,6 +51,19 @@ Delivery workers claim persisted work, compose personalized messages, use the cu
 
 Participant requests resolve a registered origin and campaign before rendering a page or accepting an observation. Event persistence and publication of related work must stay atomic. Webhook and mailbox workers similarly use durable claims/checkpoints so restart and competing processes do not erase ownership decisions.
 
+### Working hours
+
+`campaign::working_hours` in the domain crate defines when a campaign with working hours may send. This is an accepted design for [working-hour schedules](https://github.com/srothgan/ruphish/issues/109). Campaigns cannot store a policy yet, and delivery does not enforce one.
+
+A policy has one or more weekdays, one daily window set to the minute, and one named IANA time zone. The start is included and the end excluded. A window that ends earlier than it starts continues into the next day and belongs to the weekday on which it opens. Policies without weekdays, with equal start and end times, or with an unknown zone are invalid. Several windows per day, holidays, and recipient-local zones are not supported.
+
+Sending is eligible only while the local clock shows a time inside the window. Schedule input instead moves a skipped local time forward, but doing that here would permit sending outside the configured hours. When clocks move forward, skipped times are lost, which can remove a short window for that day. When clocks move back, a repeated time inside the window is eligible both times.
+
+Working hours combine with the other sending rules as follows:
+
+- **Initial sending window and retries:** A message may be sent once it is due and working hours are open. Working hours do not change due times or redistribute recipients, so messages that become due while closed all become eligible at the next opening. Waiting does not consume a retry.
+- **Completion deadline:** Completion takes precedence. A message with no eligible instant before the deadline is not sent.
+
 ## HTTP surfaces
 
 | Surface | Purpose |

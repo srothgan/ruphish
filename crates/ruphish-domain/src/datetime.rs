@@ -1,7 +1,11 @@
 //! Shared instant parsing, UTC persistence and IANA-zone conversion.
 //!
 //! Presentation chooses a locale separately; time-zone rules have one owner here.
-pub use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
+pub use jiff::{
+    SignedDuration, Timestamp, ZonedDateTime,
+    civil::{Time, Weekday},
+    tz::TimeZone,
+};
 
 /// Go's absent-date sentinel, retained at legacy API/storage boundaries.
 pub const ZERO: &str = "0001-01-01T00:00:00Z";
@@ -76,7 +80,7 @@ pub fn next_revision(previous: Option<&str>, current: Timestamp) -> Result<Strin
     let previous = previous.map(parse_stored).transpose()?;
     if let Some(previous) = previous.filter(|previous| *previous >= current) {
         return previous
-            .checked_add(jiff::SignedDuration::from_nanos(1))
+            .checked_add(SignedDuration::from_nanos(1))
             .map(utc)
             .map_err(|_| Error::OutOfRange);
     }

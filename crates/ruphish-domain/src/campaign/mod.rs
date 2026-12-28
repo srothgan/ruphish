@@ -2,6 +2,7 @@
 
 pub mod draft;
 mod state;
+pub mod working_hours;
 
 pub use state::{AttemptState, CampaignStatus, DeliveryState, DirectoryState};
 
