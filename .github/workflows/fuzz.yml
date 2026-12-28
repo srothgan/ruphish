@@ -19,6 +19,8 @@ concurrency:
 env:
   NO_COLOR: 'true'
   CARGO_TERM_COLOR: never
+  # Release LTO would reprocess every dependency for each of the nine fuzz binaries.
+  CARGO_PROFILE_RELEASE_LTO: 'off'
   FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '30' || '300' }}
 
 jobs:
@@ -72,7 +74,8 @@ jobs:
         with:
           workspaces: . -> target
           prefix-key: fuzz-dependencies-v2
-          key: ${{ hashFiles('fuzz/rust-toolchain.toml') }}
+          # Shared by fuzz-read and fuzz-write; the default key contains the job name.
+          shared-key: ${{ hashFiles('fuzz/rust-toolchain.toml') }}
           save-if: ${{ steps.cache.outputs.save == 'true' }}
       - name: Install cargo-fuzz
         run: cargo +1.100.1 install cargo-fuzz --version 0.13.2 --locked --profile dev
