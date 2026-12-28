@@ -458,7 +458,7 @@ function delivery(campaign, query, owner) {
   };
 }
 
-function review(data, input) {
+function review(data, input, workingHours) {
   const select = (family, ref) => {
     const r = data[family].find((r) => r.id === ref?.id);
     if (!r) {
@@ -480,6 +480,12 @@ function review(data, input) {
   if (!total) {
     throw new Error('empty_audience');
   }
+  const hours = input.working_hours
+    ? workingHours(input.working_hours, data.now)
+    : { working_hours: null, first_eligible_date: null };
+  if (!hours) {
+    throw new Error('invalid_working_hours');
+  }
   const template = data.templates.find((r) => r.id === selection.template.id);
   const smtp = data.smtp.find((r) => r.id === selection.smtp.id);
   return {
@@ -494,8 +500,7 @@ function review(data, input) {
     send_by_date: null,
     selection,
     policy: { ...policy, ...(input.policy ?? {}) },
-    working_hours: null,
-    first_eligible_date: null,
+    ...hours,
     reporting_mode: draftConfiguration({ reporting_mode: input.reporting_mode }).reporting_mode,
     mailer_enabled: false,
     conflict_count: 0,
@@ -509,6 +514,8 @@ function review(data, input) {
     },
   };
 }
+
+const weekdays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 // Draft writes allow omitted fields; reads require the complete saved structure.
 // Match the input defaults without substituting any sample configuration.
@@ -550,7 +557,20 @@ function draftConfiguration(input) {
     throw new Error('invalid_draft_reporting_mode');
   }
   if (config.working_hours !== null) {
-    throw new Error('unsupported_draft_working_hours');
+    const hours = record(config.working_hours, {
+      weekdays: null,
+      opens: null,
+      closes: null,
+      time_zone: null,
+    });
+    if (
+      !Array.isArray(hours.weekdays) ||
+      hours.weekdays.length > 7 ||
+      !hours.weekdays.every((day) => weekdays.includes(day)) ||
+      ![hours.opens, hours.closes, hours.time_zone].every(text)
+    ) {
+      throw new Error('invalid_draft_working_hours');
+    }
   }
   if (!text(config.name) || !text(config.url)) {
     throw new Error('invalid_draft_text');
@@ -617,6 +637,7 @@ export function createDemoApi({
   now = Math.floor(Date.now() / 1000),
   storage,
   data = dataset(now),
+  workingHours,
 } = {}) {
   const key = 'ruphish-demo-session-v1';
   const profileAttempts = copy(data.profile_tests).sort((a, b) => a.started_at - b.started_at);
@@ -938,7 +959,7 @@ export function createDemoApi({
         return failure(400, 'SENDING_PROFILE_TEST_REQUIRED');
       }
       try {
-        return json(review(data, body));
+        return json(review(data, body, workingHours));
       } catch {
         return failure(400);
       }
@@ -1013,7 +1034,7 @@ export function createDemoApi({
         }
         let reviewed;
         try {
-          reviewed = review(data, body.campaign);
+          reviewed = review(data, body.campaign, workingHours);
         } catch {
           return failure(400);
         }

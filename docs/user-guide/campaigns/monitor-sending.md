@@ -53,7 +53,7 @@ A blocked sending profile holds other queued recipients using that profile, incl
 
 Expired domain verification can pause sending without using SMTP retries. Correct the [domain problem](../resources/domains.md), then check whether work resumes.
 
-Retries also wait for the campaign's working hours. Waiting does not use up a retry or count as a failure. If the hours end while an email is being prepared, that attempt is shown as cancelled and the email returns to the queue.
+Retries also wait for the campaign's working hours. The page shows the next opening while emails are waiting outside them. Waiting does not use up a retry or count as a failure. If the hours end while an email is being prepared, that attempt is shown as cancelled and the email returns to the queue.
 
 For failed or blocked deliveries, fix the cause before choosing the available retry action. Repeated retries cannot correct invalid account settings or a provider's rejection policy.
 

@@ -10,9 +10,10 @@ pub(crate) fn SearchSelect(
     id: &'static str,
     #[prop(into)] label: Signal<String>,
     #[prop(into)] search_label: Signal<String>,
-    value: RwSignal<String>,
+    #[prop(into)] value: Signal<String>,
+    on_change: Callback<String>,
     #[prop(into)] options: Signal<Vec<(String, String)>>,
-    #[prop(into)] disabled: Signal<bool>,
+    #[prop(into, optional)] disabled: Signal<bool>,
 ) -> impl IntoView {
     let (trigger, panel) = anchored_nodes();
     let binding = ValidationBinding::new(validation_field);
@@ -98,7 +99,7 @@ pub(crate) fn SearchSelect(
                                         on:change=move |_| {
                                             binding.edited();
                                             binding.touched();
-                                            value.set(key.get_value());
+                                            on_change.run(key.get_value());
                                         }
                                     />
                                     <span>{text}</span>

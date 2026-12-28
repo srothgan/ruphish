@@ -42,7 +42,7 @@ export function campaigns(now, { recipients, templates, pages, smtp, domains }) 
       template_sender: '',
       total: c.size + c.failed,
       policy,
-      working_hours: null,
+      working_hours: c.working_hours ?? null,
       domain_id: 1,
       domain_block: null,
     };

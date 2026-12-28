@@ -1244,6 +1244,27 @@
     "draft_invalid": "Check the draft fields and supported input limits. Your changes have been kept.",
     "draft_schedule_past": "The saved launch time is in the past. Choose a future time or clear it to launch now."
   },
+  "working_hours": {
+    "title": "Working hours",
+    "limit": "Limit sending to working hours",
+    "help": "Emails, including retries, are sent only during these hours. The initial sending window does not change: emails that become due while sending is closed wait for the next opening, so sending can continue after the window ends.",
+    "days": "Sending days",
+    "opens": "Start",
+    "closes": "End",
+    "ends_next_day": "Ends on the following day. Each period belongs to the day on which it starts.",
+    "any_time": "Any time",
+    "next_day": "{{ hours }} (next day)",
+    "unfinished": "{{ hours }} (unfinished)",
+    "first_eligible": "Earliest sending time",
+    "closed": "It is currently outside this campaign's working hours. Emails that are due wait until {{ time }}.",
+    "monday": "Monday",
+    "tuesday": "Tuesday",
+    "wednesday": "Wednesday",
+    "thursday": "Thursday",
+    "friday": "Friday",
+    "saturday": "Saturday",
+    "sunday": "Sunday"
+  },
   "validation": {
     "credential_reentry_required": "Connection settings changed. Re-enter the password.",
     "scheduled_help": "Choose a local date, time and time zone. Daylight saving changes are handled automatically.",

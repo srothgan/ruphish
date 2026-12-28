@@ -1,5 +1,6 @@
 //! Review and launch state prevents stale responses and accidental duplicate launches.
 use ruphish_contracts::campaign::workflow::Review;
+use ruphish_domain::campaign::working_hours::Definition;
 use serde_json::{Value, json};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -80,6 +81,21 @@ impl Draft {
             }
             v["policy"]["track_opens"] = json!(enabled);
         });
+    }
+    /// Entered working hours, finished or not; none permits sending at any time.
+    pub fn working_hours(&self) -> Option<Definition> {
+        super::working_hours::entered(&self.value)
+    }
+    /// Switch working hours on with starting values, or off.
+    pub fn set_working_hours(&mut self, hours: Option<Definition>) {
+        self.edit(|v| v["working_hours"] = json!(hours));
+    }
+    /// Change entered working hours; an edit that arrives after switching off is dropped.
+    pub fn edit_working_hours(&mut self, update: impl FnOnce(&mut Definition)) {
+        if let Some(mut hours) = self.working_hours() {
+            update(&mut hours);
+            self.set_working_hours(Some(hours));
+        }
     }
     /// Select a page and replace the prior page's policy once its defaults arrive.
     pub fn select_page(&mut self, id: i64) -> Option<(i64, u64)> {
@@ -181,6 +197,8 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::campaigns::working_hours::{set_day, starting_values};
+    use ruphish_domain::campaign::working_hours::Day;
     use serde_json::json;
     fn review(patch: Value) -> Review {
         fn merge(base: &mut Value, patch: Value) {
@@ -453,6 +471,100 @@ mod tests {
         assert_eq!(d.value["name"], "Reviewed");
         d.rejected();
         assert!(d.launch("retry".into()).is_none());
+    }
+    /// Every other step is complete, so only the schedule can be reported.
+    fn ready_draft() -> Value {
+        json!({"name":"Training","url":"https://example.test","selection":{"groups":[{"id":1}],"template":{"id":1},"page":{"id":2},"smtp":{"id":3}},"policy":{"track_opens":true,"redirect_url":""}})
+    }
+    fn schedule_errors(value: &Value) -> Vec<String> {
+        crate::shared::forms::validation::campaign(value, 2, 0)
+            .issues()
+            .iter()
+            .map(|issue| {
+                assert_eq!(ruphish_domain::campaign::draft::field_step(&issue.field), 2);
+                issue.field.clone()
+            })
+            .collect()
+    }
+    #[test]
+    fn unfinished_working_hours_survive_a_save_but_block_review_until_corrected_or_switched_off() {
+        let mut d = Draft {
+            value: ready_draft(),
+            ..Default::default()
+        };
+        assert_eq!(d.working_hours(), None);
+        d.set_working_hours(Some(starting_values("Europe/Berlin".into())));
+        assert!(schedule_errors(&d.value).is_empty());
+        d.edit_working_hours(|hours| {
+            for day in Day::ALL {
+                set_day(hours, day, false);
+            }
+        });
+        assert_eq!(schedule_errors(&d.value), ["working_hours.weekdays"]);
+        d.edit_working_hours(|hours| hours.opens.clear());
+
+        let saved: ruphish_domain::campaign::draft::Configuration =
+            serde_json::from_value(d.value.clone()).unwrap();
+        assert!(saved.validate(), "unfinished hours are a valid saved draft");
+        let mut reopened = Draft {
+            value: serde_json::to_value(saved).unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(reopened.working_hours(), d.working_hours());
+        assert_eq!(schedule_errors(&reopened.value), ["working_hours.opens"]);
+
+        let mut corrected = reopened.clone();
+        corrected.edit_working_hours(|hours| {
+            hours.opens = "22:00".into();
+            set_day(hours, Day::Sunday, true);
+            set_day(hours, Day::Tuesday, true);
+        });
+        assert!(schedule_errors(&corrected.value).is_empty());
+        assert_eq!(
+            corrected.value["working_hours"],
+            json!({"weekdays":["tuesday","sunday"],"opens":"22:00","closes":"17:00","time_zone":"Europe/Berlin"})
+        );
+
+        reopened.set_working_hours(None);
+        reopened.edit_working_hours(|hours| hours.opens = "10:00".into());
+        assert!(reopened.value["working_hours"].is_null());
+        assert!(schedule_errors(&reopened.value).is_empty());
+    }
+    #[test]
+    fn late_reviews_never_replace_newer_working_hours_and_uncertain_launches_freeze_them() {
+        let mut d = Draft {
+            value: ready_draft(),
+            ..Default::default()
+        };
+        d.set_working_hours(Some(starting_values("UTC".into())));
+        let older = json!(d.working_hours());
+        let (late, _) = d.begin_review().unwrap();
+        d.edit_working_hours(|hours| hours.closes = "12:00".into());
+        let hours = json!(d.working_hours());
+        assert!(!d.reviewed(
+            late,
+            Ok(review(
+                json!({"working_hours":older,"first_eligible_date":123})
+            ))
+        ));
+        assert!(d.review.is_none());
+
+        let (current, sent) = d.begin_review().unwrap();
+        assert_eq!(sent["working_hours"], hours);
+        assert!(d.reviewed(
+            current,
+            Ok(review(
+                json!({"working_hours":hours,"first_eligible_date":123})
+            ))
+        ));
+        let pending = d.launch("one-operation".into()).unwrap();
+        assert_eq!(pending.1["working_hours"], hours);
+        d.set_working_hours(None);
+        d.edit_working_hours(|hours| hours.closes = "13:00".into());
+        assert_eq!(json!(d.working_hours()), hours);
+        assert_eq!(d.launch("another".into()).unwrap(), pending);
+        d.rejected();
+        assert_eq!(json!(d.working_hours()), hours);
     }
     #[test]
     fn changing_page_defaults_preserves_disabled_open_tracking() {

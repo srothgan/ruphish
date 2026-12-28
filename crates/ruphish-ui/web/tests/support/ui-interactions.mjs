@@ -457,7 +457,13 @@ if (scenario === 'viewer-campaign') {
   assert.equal(active.results.length, 2);
   active.results[1].state = 'unknown';
 }
-const api = createDemoApi({ now, data, storage: { getItem: () => '1' } });
+const api = createDemoApi({
+  now,
+  data,
+  storage: { getItem: () => '1' },
+  // Stands in for the server's review; a demo build brings the application's own rule.
+  workingHours: (hours, launch) => ({ working_hours: hours, first_eligible_date: launch }),
+});
 const isSample = (row) => row.participant.reference === participant(20003);
 const requests = [];
 const changes = [];
@@ -2159,10 +2165,34 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.equal(field('Email template').value, '1');
   document.querySelectorAll('.step-navigation button')[2].click();
   await until(() => step() === 2 && !button('Continue').disabled);
+  const checkbox = (text) =>
+    [...document.querySelectorAll('label.checkbox-label')]
+      .find((label) => label.textContent.trim() === text)
+      ?.querySelector('input');
+  const limitHours = () => checkbox('Limit sending to working hours');
+  assert.equal(limitHours().checked, false, 'sending is unrestricted by default');
+  assert.equal(checkbox('Monday'), undefined);
+  limitHours().click();
+  await until(() => checkbox('Monday')?.checked && !checkbox('Sunday').checked);
+  assert.equal(field('Start').value, '09:00');
+  assert.equal(field('End').value, '17:00');
+  for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+    checkbox(day).click();
+  }
+  await until(() => document.querySelector('.option-group .field-error'));
+  button('Continue').click();
+  await nextTurn();
+  assert.equal(step(), 2, 'working hours without a weekday cannot be reviewed');
+  checkbox('Sunday').click();
+  await until(() => !document.querySelector('.option-group .field-error'));
+  set(field('Start'), '22:00');
+  set(field('End'), '06:00');
+  await until(() => document.body.textContent.includes('Ends on the following day.'));
   button('Save changes').click();
   const detailPath = editPath.replace(/\/edit$/, '');
   await until(() => win.location.pathname === detailPath && settled());
   assert.ok(document.body.textContent.includes('Temporary wizard campaign'));
+  assert.match(document.body.textContent, /\(next day\)\s*Sending days\s*Sunday/);
   if (demo) {
     assert.match(document.querySelector('.demo-toast').textContent, /Draft kept temporarily/);
     const dismiss = document.querySelector(
@@ -2185,6 +2215,12 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.equal(field('Campaign name').value, 'Temporary wizard campaign');
   assert.equal(field('Email template').value, '1');
   assert.equal(pseudonymize().checked, true, 'the saved draft keeps pseudonymization on');
+  assert.equal(limitHours().checked, true);
+  assert.deepEqual(
+    [checkbox('Monday').checked, checkbox('Sunday').checked, field('Start').value],
+    [false, true, '22:00'],
+    'the saved draft keeps its working hours',
+  );
   await advance(3);
   const launchLabel = demo ? 'Simulate launch' : 'Launch campaign';
   await until(() => button(launchLabel) && !button(launchLabel).disabled);
@@ -2193,6 +2229,10 @@ if (scenario.startsWith('campaign-wizard')) {
   assert.equal(reviewCard.querySelectorAll('.card').length, 0);
   assert.ok(reviewCard.contains(document.querySelector('iframe.saved-content-preview')));
   assert.match(reviewCard.textContent, /Pseudonymize results\s*Enabled/);
+  assert.match(
+    reviewCard.textContent,
+    /Earliest sending time.*\(next day\)\s*Sending days\s*Sunday/s,
+  );
   assert.ok(!reviewCard.contains(button(launchLabel)));
   assert.ok(!reviewCard.contains(button('Send test email')));
   assert.ok(reviewCard.querySelector('section[aria-label="Record information"]'));

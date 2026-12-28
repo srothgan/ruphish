@@ -3,6 +3,7 @@ use crate::api::client::Api;
 use crate::campaigns::pages::array;
 use crate::campaigns::pages::text;
 use crate::campaigns::queries::CampaignQueries;
+use crate::campaigns::working_hours::{entered, view::WorkingHoursDetails};
 use crate::shared::components::*;
 use crate::shared::feedback::Message;
 use crate::shared::tasks::ViewTasks;
@@ -455,6 +456,9 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
                                             }
                                         })
                                         .collect_view()}
+                                    <WorkingHoursDetails hours=Signal::derive(move || {
+                                        config.with(entered)
+                                    }) />
                                 </DetailGrid>
                             </DetailSection>
                             <AttributionInfo value=Signal::derive(move || {

@@ -8,6 +8,13 @@ import { readFileSync } from 'node:fs';
 
 const now = 1793016000;
 
+const officeHours = {
+  weekdays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+  opens: '09:00',
+  closes: '17:00',
+  time_zone: 'UTC',
+};
+
 /** The demo's stable synthetic participant reference of a recipient. */
 const participant = (recipient) => recipient.toString(16).padStart(32, '0');
 
@@ -610,13 +617,13 @@ async function workbookEntries(response) {
   return entries;
 }
 
-function setup(storage = new Map(), data) {
+function setup(storage = new Map(), data, workingHours) {
   const store = {
     getItem: (key) => storage.get(key),
     setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key),
   };
-  const api = createDemoApi({ now, storage: store, data });
+  const api = createDemoApi({ now, storage: store, data, workingHours });
   const request = async (path, method = 'GET', body, headers = {}) => {
     const response = await api.execute(
       new Request(`https://demo.example.test${path}`, {
@@ -1320,6 +1327,35 @@ test('the reporting choice is reviewed, launched and kept by a copy', async () =
   );
 });
 
+test('working hours stay with a draft, its review and a copied campaign', async () => {
+  const asked = [];
+  const confirmed = { ...officeHours, weekdays: ['monday'] };
+  const f = setup(new Map(), dataset(now), (hours, launch) => {
+    asked.push([hours, launch]);
+    return hours.opens ? { working_hours: confirmed, first_eligible_date: launch + 60 } : null;
+  });
+  await f.login();
+  const path = '/api/campaign-drafts/1';
+  const { configuration } = (await f.request(path)).value;
+  const unfinished = { ...configuration, working_hours: { ...officeHours, opens: '' } };
+  assert.equal(
+    (await f.request(path, 'PUT', { revision: 1, step: 2, configuration: unfinished })).status,
+    200,
+  );
+  assert.deepEqual((await f.request(path)).value.configuration, unfinished);
+  const prepare = '/api/campaign-drafts/prepare';
+  assert.equal((await f.request(prepare, 'POST', unfinished)).status, 400);
+
+  const copied = (await f.request('/api/campaigns/4/draft')).value;
+  assert.deepEqual(copied.working_hours, officeHours);
+  asked.length = 0;
+  const reviewed = await f.request(prepare, 'POST', copied);
+  assert.equal(reviewed.status, 200);
+  assert.deepEqual(asked, [[officeHours, reviewed.value.launch_date]]);
+  assert.deepEqual(reviewed.value.working_hours, confirmed);
+  assert.equal(reviewed.value.first_eligible_date, reviewed.value.launch_date + 60);
+});
+
 test('analysis navigation lists campaign executions and opens their populated results', async () => {
   const f = setup();
   await f.login();
@@ -1447,11 +1483,9 @@ test('incomplete drafts can be saved and deleted; rejected writes leave the conf
     { configuration: { policy: { track_opens: 'true' } } },
     { configuration: { launch_local: { local: 42 } } },
     { configuration: { unknown: true } },
-    {
-      configuration: {
-        working_hours: { weekdays: ['monday'], opens: '09:00', closes: '17:00', time_zone: 'UTC' },
-      },
-    },
+    { configuration: { working_hours: { ...officeHours, weekdays: ['someday'] } } },
+    { configuration: { working_hours: { ...officeHours, time_zone: undefined } } },
+    { configuration: { working_hours: { ...officeHours, holidays: [] } } },
     { revision: '2' },
   ]) {
     assert.equal(

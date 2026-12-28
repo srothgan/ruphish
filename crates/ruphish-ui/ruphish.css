@@ -377,6 +377,12 @@
   .info-popover-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); }
   .info-popover p { margin: var(--s3) 0 0; line-height: 1.5; }
 
+  /* Checkboxes that form one answer. */
+  .option-group { min-width: 0; margin: var(--s5) 0; padding: 0; border: 0; }
+  .option-group legend { margin-bottom: var(--s3); padding: 0; font-size: var(--fs-sm); font-weight: var(--fw-semibold); }
+  .option-group-items { display: flex; flex-wrap: wrap; gap: var(--s3) var(--s5); }
+  .account-app .option-group .checkbox-label { margin: 0; }
+
   /* Multi-select. */
   .multi-select { position: relative; min-width: 0; }
   .multi-select-label { display: block; font-size: var(--fs-sm); font-weight: var(--fw-semibold); margin-bottom: var(--s2); }
