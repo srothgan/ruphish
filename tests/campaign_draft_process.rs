@@ -1021,3 +1021,116 @@ fn closed_campaigns_submit_nothing_until_working_hours_open_across_restart() {
     smtp.thread.join().unwrap();
     restarted.stop();
 }
+
+/// Stands before the mail server, so a test sees each connection before any email passes.
+struct Gate(std::net::TcpListener);
+impl Gate {
+    fn new() -> (Self, String) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        (Self(listener), address)
+    }
+    fn arrival(&self, seconds: u64) -> Option<std::net::TcpStream> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+        while std::time::Instant::now() < deadline {
+            if let Ok((stream, _)) = self.0.accept() {
+                stream.set_nonblocking(false).unwrap();
+                return Some(stream);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        None
+    }
+}
+fn pass(client: std::net::TcpStream, server: &str) {
+    let server = std::net::TcpStream::connect(server).unwrap();
+    for (mut from, mut to) in [
+        (client.try_clone().unwrap(), server.try_clone().unwrap()),
+        (server, client),
+    ] {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut from, &mut to);
+            let _ = to.shutdown(std::net::Shutdown::Write);
+        });
+    }
+}
+
+#[test]
+fn hours_closing_during_a_campaign_hold_the_rest_until_reopening_and_send_each_email_once() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    // Spare connections, so an unexpected email would be received instead of refused.
+    let smtp = probe_many(20);
+    let (gate, address) = Gate::new();
+    let mut body = resources(&base, &address);
+    let audience: Vec<String> = (1..=5).map(|n| format!("person{n}@example.test")).collect();
+    let targets: Vec<Value> = audience
+        .iter()
+        .map(|email| json!({"email":email}))
+        .collect();
+    let group = post(
+        &base,
+        "/api/groups/",
+        &json!({"name":"Shift","targets":targets}),
+    );
+    body["selection"]["groups"] = json!([{"id":group["id"]}]);
+    let now = ruphish_application::datetime::now().as_second() / 60;
+    let daily = |opens: i64, closes: i64| {
+        let time = |minute: i64| format!("{:02}:{:02}", minute / 60 % 24, minute % 60);
+        json!({"weekdays":["monday","tuesday","wednesday","thursday","friday","saturday","sunday"],"opens":time(opens),"closes":time(closes),"time_zone":"UTC"})
+    };
+    let open = daily(now + 24 * 60 - 60, now + 60);
+    let closed = daily(now + 12 * 60, now + 13 * 60);
+    body["working_hours"] = open.clone();
+    let campaign = post(&base, "/api/campaigns/", &body);
+    let id = campaign["id"].as_i64().unwrap();
+    // Launched hours are fixed, so move the stored window to stand in for the time passing.
+    let set_hours = |hours: &Value| {
+        sql(
+            directory.path(),
+            &format!(
+                "UPDATE ruphish_campaign_policy SET working_hours='{hours}' WHERE campaign_id={id}"
+            ),
+        );
+    };
+    let counts = || read(&base, &format!("/api/campaigns/{id}/delivery"))["counts"].clone();
+    let mut delivered = Vec::new();
+    let mut accept = |message: String| {
+        let recipient = message.lines().find_map(|line| line.strip_prefix("To: "));
+        delivered.push(recipient.unwrap().trim_matches(['<', '>']).to_owned());
+        smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
+    };
+
+    // The hours close while the first email is being submitted: it finishes, and no other starts.
+    pass(gate.arrival(30).unwrap(), &smtp.address);
+    let first = smtp.received.recv_timeout(Duration::from_secs(30)).unwrap();
+    set_hours(&closed);
+    accept(first);
+    assert!(gate.arrival(3).is_none(), "nothing starts while closed");
+    assert_eq!(counts(), json!({"accepted":1,"ready":4}));
+
+    // They close again while the second email is prepared: it must stop before submission.
+    set_hours(&open);
+    let prepared = gate.arrival(30).unwrap();
+    set_hours(&closed);
+    pass(prepared, &smtp.address);
+    assert!(
+        smtp.received.recv_timeout(Duration::from_secs(3)).is_err(),
+        "a prepared email is not submitted after closing"
+    );
+    assert!(gate.arrival(1).is_none());
+    assert_eq!(counts(), json!({"accepted":1,"ready":4}));
+
+    // The next opening sends exactly the rest.
+    set_hours(&open);
+    for _ in 1..5 {
+        pass(gate.arrival(30).unwrap(), &smtp.address);
+        accept(smtp.received.recv_timeout(Duration::from_secs(30)).unwrap());
+    }
+    assert!(gate.arrival(3).is_none(), "nothing is sent again");
+    assert_eq!(counts(), json!({"accepted":5}));
+    delivered.sort_unstable();
+    assert_eq!(delivered, audience);
+    process.stop();
+}
