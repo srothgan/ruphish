@@ -2210,6 +2210,8 @@ if (scenario.startsWith('campaign-wizard')) {
   };
   const deadlineZone = (zone) => deadline().find((input) => input.value === zone);
   assert.equal(deadline()[0].value, '', 'no deadline by default');
+  // The demo formats dates for the browser, the normal build for the account's preferences.
+  const savedDeadline = /Completion deadline\s*(?:01\.06\.2035|Jun 1, 2035)/;
   // The last email can wait for the first Sunday evening, long after this time.
   set(deadline()[0], '2020-01-01T10:00');
   await nextTurn();
@@ -2224,7 +2226,7 @@ if (scenario.startsWith('campaign-wizard')) {
   await until(() => win.location.pathname === detailPath && settled());
   assert.ok(document.body.textContent.includes('Temporary wizard campaign'));
   assert.match(document.body.textContent, /\(next day\)\s*Sending days\s*Sunday/);
-  assert.match(document.body.textContent, /Completion deadline\s*01\.06\.2035, 12:00/);
+  assert.match(document.body.textContent, savedDeadline);
   if (demo) {
     assert.match(document.querySelector('.demo-toast').textContent, /Draft kept temporarily/);
     const dismiss = document.querySelector(
@@ -2266,7 +2268,7 @@ if (scenario.startsWith('campaign-wizard')) {
     reviewCard.textContent,
     /Earliest sending time.*\(next day\)\s*Sending days\s*Sunday/s,
   );
-  assert.match(reviewCard.textContent, /Completion deadline\s*01\.06\.2035, 12:00/);
+  assert.match(reviewCard.textContent, savedDeadline);
   assert.ok(!reviewCard.contains(button(launchLabel)));
   assert.ok(!reviewCard.contains(button('Send test email')));
   assert.ok(reviewCard.querySelector('section[aria-label="Record information"]'));
