@@ -31,6 +31,10 @@ pub(crate) fn instant(value: &Value) -> String {
         Err(_) => leptos_i18n::t_string!(i18n, ui.time_not_recorded).into(),
     }
 }
+/// A daily `HH:MM` time in the account's format; other text is absent.
+pub(crate) fn clock(value: &str) -> Option<String> {
+    value.parse().ok().map(|time| render(Label::clock(time)))
+}
 pub(crate) fn tick(seconds: i64, step: i64, first: i64, last: i64) -> String {
     let i18n = crate::localization::use_i18n();
 

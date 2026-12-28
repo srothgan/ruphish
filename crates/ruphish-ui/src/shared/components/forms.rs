@@ -1,4 +1,4 @@
-use super::TextInput;
+use super::{TextInput, ValidationBinding};
 use leptos::prelude::*;
 
 #[component]
@@ -25,6 +25,38 @@ pub(crate) fn Field(
             {move || label.get()}
             {children()}
         </label>
+    }
+}
+
+/// Checkboxes that form one answer, with a shared label and validation message.
+#[component]
+pub(crate) fn OptionGroup(
+    #[prop(into)] label: Signal<String>,
+    #[prop(into)] validation_field: String,
+    children: Children,
+) -> impl IntoView {
+    let binding = ValidationBinding::new(validation_field);
+    let node = NodeRef::<leptos::html::Fieldset>::new();
+    binding.register(Callback::new(move |()| {
+        if let Some(node) = node.get() {
+            let _ = node.focus();
+        }
+    }));
+    view! {
+        <fieldset
+            node_ref=node
+            class="option-group"
+            tabindex="-1"
+            aria-describedby=move || binding.described_by()
+            on:change=move |_| {
+                binding.edited();
+                binding.touched();
+            }
+        >
+            <legend>{move || label.get()}</legend>
+            <div class="option-group-items">{children()}</div>
+            {binding.view()}
+        </fieldset>
     }
 }
 

@@ -11,3 +11,4 @@ pub mod persistence_state;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod queries;
 pub mod results;
+pub mod working_hours;

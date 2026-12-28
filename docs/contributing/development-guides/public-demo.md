@@ -28,7 +28,7 @@ CSV import review runs locally, and exports use the synthetic dataset. ZIP bundl
 
 The only mode flag is the opt-in Cargo feature `demo` on `ruphish-ui`. No flag means the normal application; no separate `production` flag is needed. Hostname, query parameters, and Vercel environment names cannot switch an already built artifact into demo mode.
 
-`browser_http.rs` selects either the normal Fetch transport or the generated demo bundle at compile time. Both use the existing request lifecycle, including cancellation, deadlines, response decoding, and downloads. The demo dispatcher returns standard `Response` objects and has no network fallback. No server handlers, persistence rules, or production authentication behavior change.
+`browser_http.rs` selects either the normal Fetch transport or the generated demo bundle at compile time. Both use the existing request lifecycle, including cancellation, deadlines, response decoding, and downloads. The demo dispatcher returns standard `Response` objects and has no network fallback. No server handlers, persistence rules, or production authentication behavior change. Reviews with working hours call the shared domain rule, which the application passes to the bundle at startup, so the demo has no calendar logic of its own.
 
 The installation-capability flags in the session remain separate from the build mode. The browser demo and recorder seed both take these flags from `features` in `demo/dataset/integrations.json`, enabling the same navigation. The recorder applies them after inserting the sample resources because its initial migrations ran on an empty database. Individual recorder domains, webhooks, and mailboxes remain inactive; the browser demo simulates their behavior without workers.
 
@@ -55,7 +55,7 @@ The shared inventory is:
 | Recipients and groups | 617 reusable identities, four department groups, overlapping new-starter group, empty group, twelve failed-delivery recipients |
 | Content | Four email templates, two landing pages, three learning pages |
 | Delivery configuration | Two sending profiles and three domains illustrating verified, pending, and disabled states |
-| Campaigns | Three completed campaigns, two active campaigns with delivery failures, one scheduled campaign, two editable sample drafts. One completed and one active campaign are pseudonymous |
+| Campaigns | Three completed campaigns, two active campaigns with delivery failures, one scheduled campaign, two editable sample drafts. One completed and one active campaign are pseudonymous. The scheduled campaign has working hours |
 | Integrations | Three webhooks and two reporting mailboxes with synthetic success/failure histories |
 | Reporting | Consistent campaign/recipient references, delivery attempts, presence-only events, dashboard totals, analysis, and downloads |
 

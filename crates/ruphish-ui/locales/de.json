@@ -1244,6 +1244,27 @@
     "draft_invalid": "Prüfen Sie die Entwurfsfelder und Eingabegrenzen. Ihre Änderungen bleiben erhalten.",
     "draft_schedule_past": "Die gespeicherte Startzeit liegt in der Vergangenheit. Wählen Sie eine zukünftige Zeit oder entfernen Sie sie für einen sofortigen Start."
   },
+  "working_hours": {
+    "title": "Arbeitszeiten",
+    "limit": "Versand auf Arbeitszeiten beschränken",
+    "help": "E-Mails und erneute Versuche werden nur während dieser Zeiten versendet. Der geplante Versandzeitraum ändert sich nicht: E-Mails, die außerhalb der Arbeitszeiten fällig werden, warten bis zur nächsten Öffnung. Der Versand kann daher nach dem Ende des Zeitraums weitergehen.",
+    "days": "Versandtage",
+    "opens": "Beginn",
+    "closes": "Ende",
+    "ends_next_day": "Endet am folgenden Tag. Jeder Zeitraum gehört zu dem Tag, an dem er beginnt.",
+    "any_time": "Jederzeit",
+    "next_day": "{{ hours }} (Folgetag)",
+    "unfinished": "{{ hours }} (unvollständig)",
+    "first_eligible": "Frühester Versand",
+    "closed": "Derzeit ist außerhalb der Arbeitszeiten dieser Kampagne. Fällige E-Mails warten bis {{ time }}.",
+    "monday": "Montag",
+    "tuesday": "Dienstag",
+    "wednesday": "Mittwoch",
+    "thursday": "Donnerstag",
+    "friday": "Freitag",
+    "saturday": "Samstag",
+    "sunday": "Sonntag"
+  },
   "validation": {
     "credential_reentry_required": "Die Verbindungseinstellungen wurden geändert. Gib das Passwort erneut ein.",
     "scheduled_help": "Wähle ein lokales Datum, eine Uhrzeit und eine Zeitzone. Zeitumstellungen werden automatisch berücksichtigt.",

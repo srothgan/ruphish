@@ -38,6 +38,18 @@ pub enum Day {
     Saturday,
     Sunday,
 }
+impl Day {
+    /// Every weekday in calendar order.
+    pub const ALL: [Self; 7] = [
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+        Self::Sunday,
+    ];
+}
 impl From<Day> for Weekday {
     fn from(day: Day) -> Self {
         match day {
@@ -185,12 +197,17 @@ impl WorkingHours {
         })
     }
 
+    /// Whether each window continues into the day after the one on which it opens.
+    pub fn ends_next_day(&self) -> bool {
+        self.closes < self.opens
+    }
+
     /// Whether this policy permits delivery at an instant.
     pub fn contains(&self, instant: Timestamp) -> bool {
         let local = self.zone.to_datetime(instant);
         let (date, time) = (local.date(), local.time());
         let opened_today = time >= self.opens && self.weekdays.contains(&date.weekday());
-        if self.opens < self.closes {
+        if !self.ends_next_day() {
             return opened_today && time < self.closes;
         }
         opened_today

@@ -3,6 +3,7 @@ use crate::account::access::can_modify;
 use crate::api::client::Api;
 use crate::campaigns::draft_state::Draft;
 use crate::campaigns::queries::CampaignQueries;
+use crate::campaigns::working_hours::view::{self as working_hours, WorkingHoursDetails};
 use crate::shared::components::*;
 use crate::shared::feedback::Message;
 use crate::tr;
@@ -1617,6 +1618,7 @@ pub(crate) fn CreateCampaign(
                                 ui.with_no_launch_time_delivery_starts_after_launch_the_distribution_end_spaces_ini
                             )}
                         </p>
+                        {working_hours::editor(draft, validation)}
                     </section>
                     <section
                         class="detail-section"
@@ -1784,7 +1786,23 @@ pub(crate) fn CreateCampaign(
                                                             {instant(&json!(r.send_by_date))}
                                                         </dd>
                                                     </div>
+                                                    {r
+                                                        .first_eligible_date
+                                                        .map(|first| {
+                                                            view! {
+                                                                <DetailField label=trs!(
+                                                                    working_hours.first_eligible
+                                                                )>{move || instant(&json!(first))}</DetailField>
+                                                            }
+                                                        })}
+                                                    <WorkingHoursDetails hours=Signal::stored(
+                                                        r.working_hours.clone(),
+                                                    ) />
                                                 </dl>
+                                                {r
+                                                    .working_hours
+                                                    .is_some()
+                                                    .then(|| view! { <p>{tr!(working_hours.help)}</p> })}
                                             </DetailSection>
                                             <DetailSection title=trs!(ui.submission_tracking)>
                                                 <dl class="resource-facts">
@@ -2326,6 +2344,7 @@ fn show(api: Api, token: String, id: String, section: Section) -> impl IntoView 
                                                 id.get_value(),
                                             )>{tr!(ui.recipients)}</BackLink>
                                         </Show>
+                                        {working_hours::closed_notice(data)}
                                         {delivery_progress(data)}
                                         <DataTable
                                             empty=Signal::derive(move || {
@@ -2805,6 +2824,7 @@ fn campaign_setup(c: &reads::Header) -> impl IntoView + use<> {
                     <dt>{tr!(ui.public_campaign_url)}</dt>
                     <dd>{c.url.clone()}</dd>
                 </div>
+                <WorkingHoursDetails hours=Signal::stored(c.working_hours.clone()) />
             </dl>
             <AttributionInfo value=Signal::stored(c.attribution.clone()) />
         </Card>

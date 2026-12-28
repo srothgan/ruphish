@@ -6,7 +6,7 @@ pub mod browser;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod display;
 
-use ruphish_domain::datetime::{self, Error, TimeZone, Timestamp};
+use ruphish_domain::datetime::{self, Error, Time, TimeZone, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -40,6 +40,19 @@ pub fn input_seconds(
         return Ok(Some(original.as_second()));
     }
     datetime::resolve_local(value, datetime::zone_name(zone)).map(|value| Some(value.as_second()))
+}
+
+/// Selectable zones with their UTC offset at an instant.
+pub fn zone_choices(at: Timestamp) -> Vec<(String, String)> {
+    datetime::available_zones()
+        .into_iter()
+        .filter_map(|name| {
+            let zone = datetime::named_zone(&name).ok()?;
+            let offset = at.to_zoned_datetime(zone).strftime("UTC%:z").to_string();
+            let label = format!("{} ({offset})", name.replace('_', " "));
+            Some((name, label))
+        })
+        .collect()
 }
 
 /// Already converted fields. The browser must format them in synthetic UTC,
@@ -84,6 +97,20 @@ impl Label {
             style: "full",
             include_year: true,
             offset: date.strftime("UTC%:z").to_string(),
+        }
+    }
+
+    /// A daily clock time that belongs to no particular date.
+    pub fn clock(time: Time) -> Self {
+        Self {
+            year: 2000,
+            month: 1,
+            day: 1,
+            hour: time.hour(),
+            minute: time.minute(),
+            style: "clock",
+            include_year: false,
+            offset: String::new(),
         }
     }
 

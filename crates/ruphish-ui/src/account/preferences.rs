@@ -55,22 +55,9 @@ pub(crate) fn DisplayPreferencesForm(api: Api, token: String) -> impl IntoView {
         )
         .unwrap_or_else(|_| browser_format.get_value())
     });
-    let zone_choices = StoredValue::new(
-        datetime::available_zones()
-            .into_iter()
-            .filter_map(|name| {
-                datetime::named_zone(&name).ok().map(|zone| {
-                    let offset = preview_instant
-                        .get_value()
-                        .to_zoned_datetime(zone)
-                        .strftime("UTC%:z")
-                        .to_string();
-                    let label = format!("{} ({offset})", name.replace('_', " "));
-                    (name, label)
-                })
-            })
-            .collect::<Vec<_>>(),
-    );
+    let zone_choices = StoredValue::new(crate::shared::datetime::zone_choices(
+        preview_instant.get_value(),
+    ));
     let format_options = Memo::new(move |_| {
         let mut choices = vec![(
             String::new(),
@@ -239,6 +226,7 @@ pub(crate) fn DisplayPreferencesForm(api: Api, token: String) -> impl IntoView {
                             label=trs!(preferences.format_label)
                             search_label=trs!(preferences.search_formats)
                             value=format
+                            on_change=Callback::new(move |value| format.set(value))
                             options=format_options
                             disabled=busy
                         />
@@ -266,6 +254,7 @@ pub(crate) fn DisplayPreferencesForm(api: Api, token: String) -> impl IntoView {
                             label=trs!(preferences.zone_label)
                             search_label=trs!(preferences.search_zones)
                             value=zone
+                            on_change=Callback::new(move |value| zone.set(value))
                             options=zone_options
                             disabled=busy
                         />

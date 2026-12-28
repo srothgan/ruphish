@@ -31,7 +31,16 @@ The end of the window is not a delivery deadline. Provider limits, retries, doma
 
 ## Limit sending to working hours
 
-A campaign can have working hours: weekdays and a daily time window in a chosen time zone. Set them through the [HTTP API](../../api/campaigns.md#working-hours). They are fixed at launch, and copying a campaign copies them.
+Without this setting, a campaign can send at any time. To limit it:
+
+1. Open the campaign draft's schedule step.
+2. Turn on **Limit sending to working hours**. It starts with Monday to Friday, 09:00 to 17:00, in your account's time zone.
+3. Choose the sending days, start, end, and time zone.
+4. In review, check the hours and the **Earliest sending time**.
+
+You can save a draft with unfinished hours, but you must complete them before review. Turning the setting off removes the hours. They are fixed at launch, and copying a campaign copies them. After launch, **Setup** shows the hours. API clients can set them as [`working_hours`](../../api/campaigns.md#working-hours).
+
+If the end is earlier than the start, sending continues into the next day. For example, Friday 22:00 to 06:00 stays open until Saturday 06:00, even if Saturday is not a sending day.
 
 Ruphish starts sending an email only during these hours, including retries and emails you retry yourself. An email already being submitted when the hours end may still finish.
 
@@ -45,11 +54,15 @@ Schedule input follows your account's selected time zone or the browser's detect
 
 Near a daylight-saving change, a repeated local time uses its first occurrence. A local time that does not exist because the clock moves forward is shifted forward. Review such schedules carefully.
 
+Working hours follow the clock of their own time zone, including when you or your recipients are elsewhere. When clocks move forward, the skipped time is lost, so a short window can disappear for that day. When clocks move back, a repeated time inside the hours allows sending both times.
+
 You can change display preferences in [Your account](../your-account.md).
 
 ## When scheduled sending does not start
 
 Check **Sending** for the affected recipients. Work may be waiting for working hours, capacity, a usable domain, or the installation's sending service.
+
+While a started campaign has waiting emails outside its working hours, **Sending** shows when they can next be sent.
 
 Schedules survive a restart. If sending is disabled for the installation process, ask the person hosting Ruphish to restore it. Recreating the campaign is not the first recovery step.
 

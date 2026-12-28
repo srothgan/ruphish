@@ -66,6 +66,7 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       '/api/campaigns/3',
       '/api/campaigns/3/delivery',
       '/api/campaigns/3/results',
+      '/api/campaigns/4/delivery',
       '/api/webhooks/',
       '/api/reporting-mailboxes/',
       '/api/learning-pages/1',
@@ -87,6 +88,12 @@ test('the sole dataset seeds installed SQLite schema, survives reopen, and disab
       }
       if (path === '/api/campaigns/3/delivery') {
         assert.equal(value.campaign.send_by_date, '2026-10-23T13:00:00Z');
+      }
+      if (path === '/api/campaigns/4/delivery') {
+        assert.deepEqual(
+          value.campaign.working_hours,
+          dataset(1793016000).campaigns[3].header.working_hours,
+        );
       }
       if (path === '/api/campaigns/3') {
         assert.deepEqual(value.created_by, {

@@ -47,6 +47,8 @@ mod editor_workflow;
 pub fn mount() {
     use leptos::prelude::*;
     use leptos_router::components::Router;
+    #[cfg(feature = "demo")]
+    api::transport::provide_demo_rules();
     leptos::mount::mount_to_body(|| {
         use leptos_i18n::Locale as _;
         let context = crate::localization::provide(crate::localization::browser_locale());

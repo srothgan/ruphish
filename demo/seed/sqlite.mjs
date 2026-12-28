@@ -265,10 +265,11 @@ export function seed(db, data, { administrator = 'demo', participantOrigin } = {
         JSON.stringify(snapshot),
       );
       run(
-        'INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,reporting_mode) VALUES(?,?,?)',
+        'INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,reporting_mode,working_hours) VALUES(?,?,?,?)',
         c.id,
         c.policy.redirect_url,
         c.reporting_mode,
+        c.working_hours && JSON.stringify(c.working_hours),
       );
       run(
         'INSERT INTO ruphish_campaign_domains(campaign_id,domain_id) VALUES(?,?)',
