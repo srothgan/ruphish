@@ -31,3 +31,5 @@ pub(crate) const CANDIDATE: &str = "SELECT d.*,c.user_id,c.template_id,c.page_id
 
 pub(crate) const MAILBOX_HISTORY: &str =
     "SELECT * FROM ruphish_mailbox_runs WHERE mailbox_id=? ORDER BY id DESC LIMIT 30";
+
+pub(crate) const DUE_COMPLETION: &str = "SELECT id FROM campaigns WHERE complete_by<=? AND (status IS NULL OR status!='Completed') ORDER BY complete_by LIMIT 1";

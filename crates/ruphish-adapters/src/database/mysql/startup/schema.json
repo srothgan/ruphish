@@ -387,6 +387,8 @@
   ["index", "attachments", "attachments_0", 1, "template_id", 1, null, "BTREE", "YES", null],
   ["index", "campaigns", "PRIMARY", 1, "id", 0, null, "BTREE", "YES", null],
   ["index", "campaigns", "campaigns_learning_public_id", 1, "learning_public_id", 0, null, "BTREE", "YES", null],
+  ["index", "campaigns", "ruphish_campaign_deadline", 1, "complete_by", 1, null, "BTREE", "YES", null],
+  ["index", "campaigns", "ruphish_campaign_deadline", 2, "status", 1, null, "BTREE", "YES", null],
   ["index", "campaigns", "ruphish_campaign_page", 1, "page_id", 1, null, "BTREE", "YES", null],
   ["index", "campaigns", "ruphish_campaign_page", 2, "status", 1, null, "BTREE", "YES", null],
   ["index", "campaigns", "ruphish_campaign_profile", 1, "smtp_id", 1, null, "BTREE", "YES", null],

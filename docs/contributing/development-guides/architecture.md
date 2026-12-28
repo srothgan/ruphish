@@ -70,7 +70,11 @@ Working hours combine with the other sending rules as follows:
 
 `campaign::schedule` in the domain crate holds the launch, distribution end, completion deadline, and working hours in UTC seconds, together with the rules between them. Saved drafts, preparation, launch, and changes after launch all use it, so a deadline is always judged with the working hours that can postpone the last planned email.
 
-The completion deadline is a plan. `campaigns.status` and `completed_date` remain the only record that a campaign ended, and sending and participant requests do not consult the deadline. `campaigns.revision` protects the settings an operator can change after launch. Delivery progress and completion do not raise it, so a running campaign does not invalidate an operator's open form.
+The completion deadline is a plan. `campaigns.status` and `completed_date` remain the only record that a campaign ended, and sending and participant requests do not consult the deadline. The boundary is therefore the transaction that completes the campaign: whatever is recorded or submitted before it counts, and nothing new is afterwards.
+
+The campaign schedule worker checks once a second for due campaigns and completes each in its own transaction, with the same operation as an operator. It reads the deadline and locks the campaign in one statement, so a moved deadline is never applied and several servers cannot complete a campaign twice. It runs in every server mode and without the mailer. Startup completes overdue campaigns before the listeners serve requests. No timers are kept in memory.
+
+`campaigns.revision` protects the settings an operator can change after launch. Delivery progress and completion do not raise it, so a running campaign does not invalidate an operator's open form.
 
 ## HTTP surfaces
 

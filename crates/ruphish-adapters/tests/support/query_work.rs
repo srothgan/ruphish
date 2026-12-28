@@ -610,6 +610,40 @@ async fn fairness(inspect: &mut Inspector) {
             );
         }
     }
+    due_completion(inspect).await;
+}
+
+/// The deadline check runs every second, so campaigns that are not due must cost nothing.
+async fn due_completion(inspect: &mut Inspector) {
+    let statement = match inspect {
+        Inspector::Sqlite(_) => sqlite_worker::DUE_COMPLETION,
+        Inspector::Mysql(_) => mysql_worker::DUE_COMPLETION,
+        Inspector::Postgres(_) => postgres_worker::DUE_COMPLETION,
+    };
+    inspect
+        .execute("UPDATE campaigns SET complete_by=900 WHERE id=10; UPDATE campaigns SET complete_by=800 WHERE id=11; UPDATE campaigns SET complete_by=700 WHERE id=20;")
+        .await;
+    let mut work = Vec::new();
+    for size in [0, 20_000] {
+        if size > 0 {
+            inspect
+                .execute(&format!("INSERT INTO campaigns(id,user_id,name,status,complete_by) SELECT n+1000,1,'open','In progress',CASE WHEN n<={size}/2 THEN 5000 END FROM work_numbers WHERE n<={size}"))
+                .await;
+        }
+        inspect.analyze(&["campaigns"]).await;
+        // The oldest unfinished one; the completed campaign had an earlier deadline.
+        assert_eq!(inspect.ids(&bound(statement, &[1000])).await, [11]);
+        assert!(inspect.ids(&bound(statement, &[799])).await.is_empty());
+        work.push(
+            inspect
+                .measure(
+                    &bound(statement, &[1000]),
+                    &format!("due completion, not due={size}"),
+                )
+                .await,
+        );
+    }
+    assert!(work[1] <= work[0] + 50, "{work:?}");
 }
 
 #[path = "../../src/resources/summaries.rs"]

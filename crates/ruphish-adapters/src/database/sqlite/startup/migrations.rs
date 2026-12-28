@@ -16,6 +16,8 @@ const ADD_VIEWER_ROLE: &str = include_str!("../../../../migrations/sqlite/3_add_
 const WORKING_HOURS: &str = include_str!("../../../../migrations/sqlite/4_working_hours.sql");
 const COMPLETION_DEADLINE: &str =
     include_str!("../../../../migrations/sqlite/5_completion_deadline.sql");
+const COMPLETION_DEADLINE_INDEX: &str =
+    include_str!("../../../../migrations/sqlite/6_completion_deadline_index.sql");
 
 pub(in crate::database::sqlite) fn migrator() -> Migrator {
     Migrator {
@@ -53,6 +55,13 @@ pub(in crate::database::sqlite) fn migrator() -> Migrator {
                 Cow::Borrowed("completion deadline"),
                 MigrationType::Simple,
                 COMPLETION_DEADLINE.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                6,
+                Cow::Borrowed("completion deadline index"),
+                MigrationType::Simple,
+                COMPLETION_DEADLINE_INDEX.into_sql_str(),
                 false,
             ),
         ]),

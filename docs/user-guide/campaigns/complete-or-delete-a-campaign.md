@@ -20,6 +20,12 @@ Emails already submitted cannot be recalled. An attempt already in progress can 
 
 Saved results remain available for analysis, correction, and export. A campaign's saved learning-page link can remain available after completion, provided its domain remains eligible.
 
+### Complete at a planned time
+
+A campaign with a completion deadline completes by itself at that time, with the same effects as **Complete campaign**. You can still complete it earlier. API clients can plan, move, or remove the [completion deadline](../../api/campaigns.md#completion-deadline).
+
+If Ruphish was not running at that time, it completes the campaign when it starts again.
+
 ## Delete a campaign
 
 1. [Export](../results/export-results.md) any records you need to keep.

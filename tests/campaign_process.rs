@@ -2,6 +2,8 @@
 use super::*;
 #[path = "campaign_draft_process.rs"]
 mod campaign_draft_process;
+#[path = "completion_process.rs"]
+mod completion_process;
 #[path = "proxy_process.rs"]
 mod proxy_process;
 #[path = "viewer_process.rs"]

@@ -142,6 +142,6 @@ In a controlled environment with real outbound integrations blocked, check:
 4. Scheduled campaigns and unfinished delivery work are understood before sending is enabled.
 5. Company settings, sending profiles, reporting mailboxes, webhooks, and campaign domains are present as expected.
 
-For browser checks, give the isolated instance a local browser port while retaining the outbound restrictions. `--disable-mailer` stops campaign queue execution only; it does not stop all integrations. Restoring an old backup may make previously sent work appear pending again, so reconcile the backup point with actual delivery before returning it to service.
+For browser checks, give the isolated instance a local browser port while retaining the outbound restrictions. `--disable-mailer` stops campaign queue execution only; it does not stop all integrations. Restoring an old backup may make previously sent work appear pending again, so reconcile the backup point with actual delivery before returning it to service. Campaigns whose completion deadline has passed since the backup are completed as soon as the restored instance starts, also with `--disable-mailer`.
 
 When the restored installation is ready to take over, stop the old instance, select the restored storage and matching configuration, restore the intended network access, and verify readiness and sign-in again. Keep only the intended instance serving campaign traffic and sending mail.

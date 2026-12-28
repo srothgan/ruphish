@@ -394,6 +394,7 @@
     ["attachments", "attachments_pkey", true, true, true, "CREATE UNIQUE INDEX attachments_pkey ON ruphish.attachments USING btree (id)"],
     ["campaigns", "campaigns_learning_public_id", true, false, true, "CREATE UNIQUE INDEX campaigns_learning_public_id ON ruphish.campaigns USING btree (learning_public_id)"],
     ["campaigns", "campaigns_pkey", true, true, true, "CREATE UNIQUE INDEX campaigns_pkey ON ruphish.campaigns USING btree (id)"],
+    ["campaigns", "ruphish_campaign_deadline", false, false, true, "CREATE INDEX ruphish_campaign_deadline ON ruphish.campaigns USING btree (complete_by, status)"],
     ["campaigns", "ruphish_campaign_page", false, false, true, "CREATE INDEX ruphish_campaign_page ON ruphish.campaigns USING btree (page_id, status)"],
     ["campaigns", "ruphish_campaign_profile", false, false, true, "CREATE INDEX ruphish_campaign_profile ON ruphish.campaigns USING btree (smtp_id, status)"],
     ["campaigns", "ruphish_campaign_template", false, false, true, "CREATE INDEX ruphish_campaign_template ON ruphish.campaigns USING btree (template_id, status)"],

@@ -808,7 +808,29 @@ impl Campaigns {
     }
 }
 
-/// Shared completion transition for campaign and installation-wide actions.
+#[async_trait::async_trait]
+impl ruphish_application::campaign::deadline::Completion for Campaigns {
+    async fn complete_due(&self, now: i64) -> Result<Option<i64>, Error> {
+        let mut tx = crate::database::postgres::locks::write(&self.pool)
+            .await
+            .map_err(storage)?;
+        let due: Option<i64> =
+            sqlx::query_scalar(crate::database::postgres::worker_sql::DUE_COMPLETION)
+                .bind(now)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(storage)?;
+        if let Some(id) = due {
+            complete_transaction(&mut tx, id, now).await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;
+        Ok(due)
+    }
+}
+
+/// Shared completion transition for operators, installation-wide actions and deadlines.
 pub(super) async fn complete_transaction(
     c: &mut PgConnection,
     id: i64,

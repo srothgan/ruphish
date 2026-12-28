@@ -122,6 +122,9 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         let campaigns=database.campaigns();
         let domains=database.domains();
         let domain_worker=crate::workers::domain_verification::Worker { domains:domains.clone(),verifier:std::sync::Arc::new(domain_verifier) };
+        let schedule = crate::workers::campaign_schedule::Worker { campaigns: campaigns.clone() };
+        // Deadlines that passed while the server was down apply before any request is served.
+        schedule.complete_due().await.map_err(|error| context("Complete overdue campaigns", error))?;
         let smtp=std::sync::Arc::new(ruphish_adapters::smtp::Smtp::new(policy.clone(),config.contact_address.clone()));
         let worker=if arguments.mode.admin() && !arguments.disable_mailer {Some(crate::workers::delivery::Worker {queue:campaigns.clone(),smtp:smtp.clone()})} else {None};
         tracing::info!(mailer_requested = worker.is_some(), "campaign_worker_configured");
@@ -143,7 +146,7 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         let probes = ruphish_http::health::router(health.clone());
         let admin_router = admin_router.map(|router| router.merge(probes.clone()));
         let public_router = public_router.merge(probes);
-        supervise(arguments.mode, admin_listener, phish_listener, admin_tls, phish_tls, RuntimeServices {admin:admin_router,public:public_router,mailer:worker,domains:domain_worker,integrations,health}, termination).await.map_err(|error| context("Run listeners and background workers", error))
+        supervise(arguments.mode, admin_listener, phish_listener, admin_tls, phish_tls, RuntimeServices {admin:admin_router,public:public_router,mailer:worker,schedule,domains:domain_worker,integrations,health}, termination).await.map_err(|error| context("Run listeners and background workers", error))
     }.await;
     // Both normal and failing server lifecycles close the pool before returning.
     tokio::time::timeout(DRAIN_TIMEOUT, database.close())
@@ -240,6 +243,7 @@ struct RuntimeServices {
     admin: Option<axum::Router>,
     public: axum::Router,
     mailer: Option<crate::workers::delivery::Worker>,
+    schedule: crate::workers::campaign_schedule::Worker,
     domains: crate::workers::domain_verification::Worker,
     integrations: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
     health: ruphish_application::health::Service,
@@ -289,6 +293,7 @@ async fn supervise(
         // Honor a signal received during preflight at this safe cleanup boundary.
         tokio::select! { biased; signal = termination.wait() => return signal.map_err(Error::from), _ = std::future::ready(()) => {} }
         if let Some(worker)=services.mailer {tasks.spawn(worker.run(cancellation.clone()));}
+        tasks.spawn(services.schedule.run(cancellation.clone()));
         tasks.spawn(services.domains.run(cancellation.clone()));
         if mode.admin() {
             for mailbox in [false, true] {

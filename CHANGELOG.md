@@ -14,7 +14,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Create pseudonymous campaigns, which show pseudonyms instead of names and addresses in Sending, Results, exports, and webhooks (#136, #137) (by [@srothgan](https://github.com/srothgan)).
 - Download a saved recipient group as CSV from its page, including with read-only access (#113) (by [@pankaj-basnet](https://github.com/pankaj-basnet) in #169).
 - Limit a campaign's sending, including retries, to chosen weekdays and hours in a named time zone, and see the hours, the earliest sending time, and the next opening (#124, #125, #126) (by [@srothgan](https://github.com/srothgan)).
-- Plan a completion deadline for a campaign through the API, and move or remove it after launch (#120) (by [@srothgan](https://github.com/srothgan)).
+- Complete a campaign automatically at a planned deadline, which the API can set, move, or remove until then (#120, #121) (by [@srothgan](https://github.com/srothgan)).
 - Protect HTTPS, mail, mailbox, webhook, and database connections with post-quantum key exchange when the other side supports it (by [@srothgan](https://github.com/srothgan)).
 
 ### Fixes
