@@ -15,6 +15,8 @@ pub enum ErrorCode {
     SendingProfileTestRequired,
     /// Wait for the active profile test before starting another.
     ProfileTestBusy,
+    /// A completed campaign accepts no further planning.
+    CampaignCompleted,
     /// Invalid CSV encoding or record.
     CsvRowEncoding,
     /// Column count does not match the header.
@@ -129,6 +131,7 @@ impl ErrorCode {
             Self::DraftSchedulePast => "DRAFT_SCHEDULE_PAST",
             Self::SendingProfileTestRequired => "SENDING_PROFILE_TEST_REQUIRED",
             Self::ProfileTestBusy => "PROFILE_TEST_BUSY",
+            Self::CampaignCompleted => "CAMPAIGN_COMPLETED",
             Self::CsvRowEncoding => "CSV_ROW_ENCODING",
             Self::CsvRowColumns => "CSV_ROW_COLUMNS",
             Self::CsvRowEmail => "CSV_ROW_EMAIL",

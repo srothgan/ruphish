@@ -173,6 +173,121 @@ fn conflicting_schedule_forms_reject_every_command_without_effects_then_draft_la
     process.stop();
 }
 
+/// The saved draft, not the submitted command, decides whether a launch may start.
+#[test]
+fn a_draft_with_an_unusable_schedule_cannot_launch_until_it_is_corrected() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let ready = configuration_for(&base);
+    let mut broken = ready.clone();
+    broken["launch_local"] = json!({"local":"2030-01-07T10:00","time_zone":"Mars/Olympus"});
+    broken["send_by_local"] = json!({"local":"2030-02-30T10:00","time_zone":"UTC"});
+    broken["working_hours"] =
+        json!({"weekdays":["monday"],"opens":"09:00","closes":"","time_zone":"UTC"});
+    let saved = create(&base, "unusable-schedule-01", &broken, 3);
+    let path = format!("/api/campaign-drafts/{}", saved["id"]);
+    let launch_path = format!("{path}/launch");
+    process.stop();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    assert_eq!(read(&base, &path), saved);
+    let before = counts(directory.path());
+
+    // A valid command for the same resources must not stand in for the saved schedule.
+    let body = launch_body(&base, &ready, &saved["revision"]);
+    let response = request(&base, "POST", &launch_path, &body);
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        response.json::<Value>().unwrap()["validation"]["issues"],
+        json!([
+            {"field":"launch_local.time_zone","code":"invalid"},
+            {"field":"send_by_local.local","code":"invalid"},
+            {"field":"working_hours.closes","code":"required"},
+        ])
+    );
+    assert_eq!(counts(directory.path()), before);
+    assert_eq!(read(&base, &path), saved);
+
+    let mut corrected = ready;
+    corrected["launch_local"] = json!({"local":"2030-01-07T10:00","time_zone":"Europe/Berlin"});
+    corrected["send_by_local"] = json!({"local":"2030-01-07T12:00","time_zone":"Europe/Berlin"});
+    corrected["working_hours"] =
+        json!({"weekdays":["monday"],"opens":"09:00","closes":"17:00","time_zone":"UTC"});
+    let saved = save(&base, &path, saved["revision"].clone(), &corrected, 3);
+    // Each part of the schedule belongs to the review; changing any one is another launch.
+    let reviewed = launch_body(&base, &corrected, &saved["revision"]);
+    for (field, value) in [
+        (
+            "launch_local",
+            json!({"local":"2030-01-07T10:01","time_zone":"Europe/Berlin"}),
+        ),
+        (
+            "send_by_local",
+            json!({"local":"2030-01-07T12:00","time_zone":"UTC"}),
+        ),
+        ("working_hours", Value::Null),
+    ] {
+        let mut unreviewed = reviewed.clone();
+        unreviewed["campaign"][field] = value;
+        let response = request(&base, "POST", &launch_path, &unreviewed);
+        assert_eq!(response.status(), 412, "{field}");
+        assert_eq!(counts(directory.path()), before, "{field}");
+    }
+    let launched: Value = request(&base, "POST", &launch_path, &reviewed)
+        .error_for_status()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(launched["launch_date"], "2030-01-07T09:00:00Z");
+    assert_eq!(launched["send_by_date"], "2030-01-07T11:00:00Z");
+    assert_eq!(launched["working_hours"], corrected["working_hours"]);
+    assert_eq!(counts(directory.path())[0], before[0] + 1);
+    process.stop();
+}
+
+/// Time passes between review and launch, so a reviewed launch time can expire unnoticed.
+#[test]
+fn a_launch_time_that_passes_after_review_is_refused_instead_of_sending_immediately() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let mut config = configuration_for(&base);
+    let launch = time::OffsetDateTime::now_utc() + time::Duration::seconds(5);
+    let (year, month, day) = launch.to_calendar_date();
+    let local = format!(
+        "{year}-{:02}-{day:02}T{:02}:{:02}:{:02}",
+        u8::from(month),
+        launch.hour(),
+        launch.minute(),
+        launch.second()
+    );
+    config["launch_local"] = json!({"local":local,"time_zone":"UTC"});
+    let saved = create(&base, "expiring-launch-time-01", &config, 3);
+    let path = format!("/api/campaign-drafts/{}", saved["id"]);
+    let review = request(&base, "POST", "/api/campaign-drafts/prepare", &config);
+    assert_eq!(review.status(), 200, "the launch time must still be ahead");
+    let body = launch_body(&base, &config, &saved["revision"]);
+    let before = counts(directory.path());
+    while time::OffsetDateTime::now_utc().unix_timestamp() <= launch.unix_timestamp() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for (path, body) in [
+        (format!("{path}/launch"), &body),
+        ("/api/campaign-drafts/prepare".to_owned(), &config),
+    ] {
+        let response = request(&base, "POST", &path, body);
+        assert_eq!(response.status(), 400, "{path}");
+        let error: Value = response.json().unwrap();
+        assert_eq!(error["code"], "DRAFT_SCHEDULE_PAST", "{path}");
+        assert_eq!(
+            error["validation"]["issues"],
+            json!([{"field":"launch_local.local","code":"schedule_past"}]),
+            "{path}"
+        );
+    }
+    assert_eq!(counts(directory.path()), before);
+    assert_eq!(read(&base, &path), saved);
+    process.stop();
+}
+
 /// The reporting choice travels from a draft through review and launch to every list and copy,
 /// and launching with another choice than the saved one is refused.
 #[test]
@@ -1132,5 +1247,254 @@ fn hours_closing_during_a_campaign_hold_the_rest_until_reopening_and_send_each_e
     assert_eq!(counts(), json!({"accepted":5}));
     delivered.sort_unstable();
     assert_eq!(delivered, audience);
+    process.stop();
+}
+
+/// The first validation problem as (field, code).
+fn problem(response: reqwest::blocking::Response) -> (String, String) {
+    assert_eq!(response.status(), 400);
+    let error: Value = response.json().unwrap();
+    let issue = &error["validation"]["issues"][0];
+    (
+        issue["field"].as_str().unwrap_or_default().into(),
+        issue["code"].as_str().unwrap_or_default().into(),
+    )
+}
+fn too_early() -> (String, String) {
+    (
+        "complete_by_local.local".into(),
+        "deadline_too_early".into(),
+    )
+}
+fn deadline_request(
+    base: &str,
+    method: &str,
+    id: &Value,
+    revision: Option<i64>,
+    body: &Value,
+) -> reqwest::blocking::Response {
+    let mut request = client()
+        .request(
+            method.parse().unwrap(),
+            format!("{base}/api/campaigns/{id}/completion-deadline"),
+        )
+        .bearer_auth("synthetic-bootstrap-token");
+    if let Some(revision) = revision {
+        request = request.header("If-Match", format!("\"{revision}\""));
+    }
+    if !body.is_null() {
+        request = request.json(body);
+    }
+    request.send().unwrap()
+}
+/// Deadline and revision, which every read of the campaign must agree on.
+fn deadline_of(base: &str, id: &Value) -> (Value, i64) {
+    let path = format!("/api/campaigns/{id}");
+    let response = client()
+        .get(format!("{base}{path}/context"))
+        .bearer_auth("synthetic-bootstrap-token")
+        .send()
+        .unwrap();
+    let tag = response.headers()["etag"].to_str().unwrap().to_owned();
+    let context: Value = response.json().unwrap();
+    let revision = context["revision"].as_i64().unwrap();
+    assert_eq!(tag, format!("\"{revision}\""));
+    let campaign = read(base, &path);
+    assert_eq!(campaign["complete_by_date"], context["complete_by_date"]);
+    assert_eq!(campaign["revision"], context["revision"]);
+    (context["complete_by_date"].clone(), revision)
+}
+
+#[test]
+fn a_draft_deadline_must_follow_the_last_email_that_working_hours_allow() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let mut config = configuration_for(&base);
+    let utc = |local: &str| json!({"local":local,"time_zone":"UTC"});
+    // Friday. Distribution ends after closing time, so its last email can wait until Monday 09:00.
+    config["launch_local"] = utc("2030-01-04T10:00");
+    config["send_by_local"] = utc("2030-01-04T18:00");
+    config["complete_by_local"] = utc("");
+    let saved = create(&base, "deadline-draft-000001", &config, 3);
+    let path = format!("/api/campaign-drafts/{}", saved["id"]);
+    let launch_path = format!("{path}/launch");
+    assert_eq!(
+        read(&base, &path)["configuration"]["complete_by_local"],
+        utc("")
+    );
+    let prepare = |config: &Value| request(&base, "POST", "/api/campaign-drafts/prepare", config);
+    assert_eq!(problem(prepare(&config)).0, "complete_by_local.local");
+
+    // Without working hours, the end of distribution is the limit.
+    config["complete_by_local"] = utc("2030-01-04T18:00");
+    assert_eq!(problem(prepare(&config)), too_early());
+    config["complete_by_local"] = utc("2030-01-04T18:01");
+    assert_eq!(
+        post(&base, "/api/campaign-drafts/prepare", &config)["complete_by_date"],
+        1_893_780_060
+    );
+    config["working_hours"] = json!({"weekdays":["monday","tuesday","wednesday","thursday","friday"],"opens":"09:00","closes":"17:00","time_zone":"UTC"});
+    assert_eq!(problem(prepare(&config)), too_early());
+    config["complete_by_local"] = utc("2030-01-07T09:00");
+    assert_eq!(problem(prepare(&config)), too_early());
+
+    // A valid command cannot stand in for the saved draft, and repeating its deadline is refused.
+    let saved = save(&base, &path, saved["revision"].clone(), &config, 3);
+    let mut valid = config.clone();
+    valid["complete_by_local"] = utc("2030-01-07T09:01");
+    let before = counts(directory.path());
+    let mut body = launch_body(&base, &valid, &saved["revision"]);
+    assert_eq!(request(&base, "POST", &launch_path, &body).status(), 412);
+    body["campaign"]["complete_by_local"] = config["complete_by_local"].clone();
+    assert_eq!(
+        problem(request(&base, "POST", &launch_path, &body)),
+        too_early()
+    );
+    let saved = save(&base, &path, saved["revision"].clone(), &valid, 3);
+    let mut body = launch_body(&base, &valid, &saved["revision"]);
+    // Neither dropping nor moving the reviewed deadline is the launch that was reviewed.
+    for unreviewed in [Value::Null, utc("2030-01-07T09:02")] {
+        body["campaign"]["complete_by_local"] = unreviewed;
+        assert_eq!(request(&base, "POST", &launch_path, &body).status(), 412);
+    }
+    assert_eq!(counts(directory.path()), before, "nothing was launched");
+    body["campaign"]["complete_by_local"] = utc("2030-01-07T09:01");
+    let id = post(&base, &launch_path, &body)["id"].clone();
+    process.stop();
+
+    let (mut restarted, base) = start(&directory, &["--disable-mailer"]);
+    assert_eq!(deadline_of(&base, &id), (json!("2030-01-07T09:01:00Z"), 1));
+    // The launched hours still decide, although this request does not mention them.
+    let set = |date: &str| {
+        deadline_request(
+            &base,
+            "PUT",
+            &id,
+            Some(1),
+            &json!({"complete_by_date":date}),
+        )
+    };
+    assert_eq!(problem(set("2030-01-07T09:00:00Z")), too_early());
+    assert_eq!(set("2030-01-07T09:00:01Z").status(), 200);
+    let copy = read(&base, &format!("/api/campaigns/{id}/draft"));
+    assert!(copy["working_hours"].is_object());
+    assert!(
+        copy["complete_by_local"].is_null() && copy["complete_by_date"].is_null(),
+        "a copy plans its own times: {copy}"
+    );
+    restarted.stop();
+}
+
+#[test]
+fn a_launched_deadline_changes_only_from_the_confirmed_revision_until_completion() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let mut body = resources(&base, "127.0.0.1:9");
+    body["launch_date"] = json!("2030-01-04T10:00:00Z");
+    let mut early = body.clone();
+    early["complete_by_date"] = json!("2030-01-04T10:00:00Z");
+    let before = counts(directory.path());
+    assert_eq!(
+        problem(request(&base, "POST", "/api/campaigns/", &early)),
+        too_early()
+    );
+    assert_eq!(counts(directory.path()), before);
+    let id = post(&base, "/api/campaigns/", &body)["id"].clone();
+    assert_eq!(deadline_of(&base, &id), (Value::Null, 1));
+
+    let valid = json!({"complete_by_date":"2030-02-01T00:00:00Z"});
+    let both = json!({"complete_by_date":"2030-02-01T00:00:00Z","complete_by_local":{"local":"2030-02-01T00:00","time_zone":"UTC"}});
+    let local =
+        |time: &str, zone: &str| json!({"complete_by_local":{"local":time,"time_zone":zone}});
+    let set = |revision, body: &Value| deadline_request(&base, "PUT", &id, revision, body);
+    let remove = |revision| deadline_request(&base, "DELETE", &id, revision, &Value::Null);
+    assert_eq!(set(None, &valid).status(), 428);
+    assert_eq!(set(Some(2), &valid).status(), 412);
+    assert_eq!(remove(None).status(), 428);
+    assert_eq!(remove(Some(2)).status(), 412);
+    for (body, field, code) in [
+        (json!({}), "complete_by_local.local", "required"),
+        (both, "complete_by_date", "invalid"),
+        (
+            json!({"complete_by_date":"2020-01-01T00:00:00Z"}),
+            "complete_by_local.local",
+            "deadline_too_early",
+        ),
+        (
+            json!({"complete_by_date":"2030-01-04T10:00:00Z"}),
+            "complete_by_local.local",
+            "deadline_too_early",
+        ),
+        (
+            local("2030-07-01T12:00", "Mars/Olympus"),
+            "complete_by_local.local",
+            "invalid",
+        ),
+    ] {
+        assert_eq!(
+            problem(set(Some(1), &body)),
+            (field.into(), code.into()),
+            "{body}"
+        );
+    }
+    assert_eq!(deadline_of(&base, &id), (Value::Null, 1));
+
+    // Clocks in Berlin skip this time, so it moves forward to 03:30 as launch times do.
+    let response = set(Some(1), &local("2030-03-31T02:30", "Europe/Berlin"));
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["etag"], "\"2\"");
+    assert_eq!(
+        response.json::<Value>().unwrap()["complete_by_date"],
+        "2030-03-31T01:30:00Z"
+    );
+    assert_eq!(remove(Some(1)).status(), 412, "a stale removal");
+    assert_eq!(deadline_of(&base, &id), (json!("2030-03-31T01:30:00Z"), 2));
+    assert_eq!(remove(Some(2)).status(), 200);
+    assert_eq!(deadline_of(&base, &id), (Value::Null, 3));
+    assert_eq!(set(Some(3), &valid).status(), 200);
+
+    post(&base, &format!("/api/campaigns/{id}/complete"), &json!({}));
+    process.stop();
+    let (mut restarted, base) = start(&directory, &["--disable-mailer"]);
+    let kept = deadline_of(&base, &id);
+    assert_eq!(kept.0, "2030-02-01T00:00:00Z", "still visible");
+    for (method, body) in [("PUT", &valid), ("DELETE", &Value::Null)] {
+        let response = deadline_request(&base, method, &id, Some(kept.1), body);
+        assert_eq!(response.status(), 409, "{method}");
+        let error: Value = response.json().unwrap();
+        assert_eq!(error["code"], "CAMPAIGN_COMPLETED", "{method}");
+    }
+    assert_eq!(deadline_of(&base, &id), kept);
+    let missing = deadline_request(&base, "PUT", &json!(9999), Some(1), &valid);
+    assert_eq!(missing.status(), 404);
+    restarted.stop();
+}
+
+#[test]
+fn delivery_progress_neither_blocks_nor_overwrites_a_deadline_change() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    let smtp = probe_many(1);
+    let body = resources(&base, &smtp.address);
+    let id = post(&base, "/api/campaigns/", &body)["id"].clone();
+    let set = |revision, date: &str| {
+        deadline_request(
+            &base,
+            "PUT",
+            &id,
+            Some(revision),
+            &json!({"complete_by_date":date}),
+        )
+        .status()
+    };
+    // The worker is in the middle of submitting the email when the operator saves.
+    smtp.received.recv().unwrap();
+    assert_eq!(set(1, "2035-01-01T00:00:00Z"), 200);
+    smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
+    wait_state(&base, id.as_i64().unwrap(), "accepted");
+    smtp.thread.join().unwrap();
+    // Sending changed the status and results, not what the operator last confirmed.
+    assert_eq!(deadline_of(&base, &id), (json!("2035-01-01T00:00:00Z"), 2));
+    assert_eq!(set(2, "2036-01-01T00:00:00Z"), 200);
     process.stop();
 }

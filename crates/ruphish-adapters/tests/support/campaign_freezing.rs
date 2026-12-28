@@ -36,7 +36,7 @@ pub(super) async fn exercise(
     input.page = select(&page);
     input.profile = select(&profile);
     input.idempotency = None;
-    input.launch = Some(now + 60);
+    input.schedule.launch = Some(now + 60);
     let launched = campaigns.create(actor, input.clone(), now).await.unwrap();
     assert!(campaigns.claim(now).await.unwrap().is_none());
     let before = campaigns.header(actor, launched.id).await.unwrap();
@@ -232,7 +232,7 @@ pub(super) async fn exercise(
             .await
             .unwrap(),
     );
-    input.launch = Some(now + 3600);
+    input.schedule.launch = Some(now + 3600);
     let reviewed = contender.clone();
     let revision = contender.revision.to_string();
     if let Content::Template(t) = &mut contender.content {

@@ -1188,6 +1188,7 @@
   },
   "errors": {
     "profile_test_busy": "Ein Profiltest läuft bereits. Warten Sie auf das Ergebnis.",
+    "campaign_completed": "Diese Kampagne ist abgeschlossen. Ihr Abschlusstermin kann nicht mehr geändert werden.",
     "sending_profile_test_required": "Testen Sie dieses Versandprofil erfolgreich, bevor Sie die Kampagne starten.",
     "internal_error": "Der Vorgang konnte nicht abgeschlossen werden. Bitte erneut versuchen.",
     "auth_invalid_credentials": "Benutzername oder Passwort ungültig.",
@@ -1278,6 +1279,7 @@
     "password_mismatch": "Die Passwörter stimmen nicht überein.",
     "schedule_past": "Wähle einen zukünftigen Startzeitpunkt oder starte sofort.",
     "schedule_order": "Das Versandende darf nicht vor dem Start liegen.",
+    "deadline_too_early": "Wähle einen zukünftigen Abschlusstermin, nachdem die letzte geplante E-Mail unter Berücksichtigung der Arbeitszeiten gesendet werden kann.",
     "unavailable": "Diese Auswahl ist nicht verfügbar. Aktualisiere die Daten oder wähle eine andere.",
     "conflict": "Dieser Wert kann nicht verwendet werden. Wähle einen anderen Wert.",
     "redirect_conflict": "Wähle entweder eine Lernseite oder eine eigene Weiterleitung.",

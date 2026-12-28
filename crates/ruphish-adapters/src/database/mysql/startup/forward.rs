@@ -86,7 +86,12 @@ fn tables(
 }
 
 /// Forward migrations in version order.
-pub(super) const FORWARD: [Forward; 3] = [REPORTING_PARTICIPANTS, ADD_VIEWER_ROLE, WORKING_HOURS];
+pub(super) const FORWARD: [Forward; 4] = [
+    REPORTING_PARTICIPANTS,
+    ADD_VIEWER_ROLE,
+    WORKING_HOURS,
+    COMPLETION_DEADLINE,
+];
 
 const REPORTING_PARTICIPANTS: Forward = Forward {
     version: 2,
@@ -241,6 +246,21 @@ const WORKING_HOURS: Forward = Forward {
     schema: &[Step {
         sql: "ALTER TABLE ruphish_campaign_policy ADD COLUMN working_hours TEXT",
         effect: Effect::Create(&[Object::Column("ruphish_campaign_policy", "working_hours")]),
+    }],
+    data: "",
+    removal: &[],
+};
+
+/// NULL never completes a campaign by itself; the revision counts operator edits only.
+const COMPLETION_DEADLINE: Forward = Forward {
+    version: 5,
+    description: "completion deadline",
+    schema: &[Step {
+        sql: "ALTER TABLE campaigns ADD COLUMN complete_by BIGINT, ADD COLUMN revision BIGINT NOT NULL DEFAULT 1",
+        effect: Effect::Create(&[
+            Object::Column("campaigns", "complete_by"),
+            Object::Column("campaigns", "revision"),
+        ]),
     }],
     data: "",
     removal: &[],

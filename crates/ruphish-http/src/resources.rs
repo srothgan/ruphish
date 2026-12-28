@@ -403,6 +403,7 @@ pub(crate) fn resource_code(error: &app::Error) -> ErrorCode {
         app::Error::DraftSchedulePast => ErrorCode::DraftSchedulePast,
         app::Error::ProfileTestRequired => ErrorCode::SendingProfileTestRequired,
         app::Error::ProfileTestBusy => ErrorCode::ProfileTestBusy,
+        app::Error::CampaignCompleted => ErrorCode::CampaignCompleted,
         app::Error::FeatureDisabled(_) => ErrorCode::FeatureDisabled,
         app::Error::Delivery(_) => ErrorCode::DeliveryFailed,
         app::Error::Storage(_) | app::Error::Internal => ErrorCode::InternalError,
@@ -415,7 +416,9 @@ fn error_status(error: &app::Error) -> StatusCode {
         app::Error::Conflict(_) | app::Error::InUse => StatusCode::CONFLICT,
         app::Error::Changed => StatusCode::PRECONDITION_FAILED,
         app::Error::RevisionRequired => StatusCode::PRECONDITION_REQUIRED,
-        app::Error::FeatureDisabled(_) | app::Error::ProfileTestBusy => StatusCode::CONFLICT,
+        app::Error::FeatureDisabled(_)
+        | app::Error::ProfileTestBusy
+        | app::Error::CampaignCompleted => StatusCode::CONFLICT,
         app::Error::Internal | app::Error::Storage(_) | app::Error::Delivery(_) => {
             StatusCode::INTERNAL_SERVER_ERROR
         }

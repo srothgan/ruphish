@@ -229,7 +229,10 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
         page: select(&page),
         profile: select(&profile),
         url: "http://127.0.0.1:8081".into(),
-        launch: Some(now + 60),
+        schedule: campaign::Schedule {
+            launch: Some(now + 60),
+            ..Default::default()
+        },
         idempotency: Some(("same-key".into(), "fingerprint".into())),
         ..Default::default()
     };

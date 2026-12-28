@@ -98,6 +98,7 @@ Conditional writes prevent silently replacing a newer version. Read the latest r
 | Groups, templates, pages, learning pages, SMTP | `If-Match: "1"` | `If-Match: "1"` |
 | Domains, webhooks, reporting mailboxes | JSON `"revision": 1` | `If-Match: "1"` |
 | Campaign drafts | JSON `"revision": 1` | Query `?revision=1` |
+| Campaign completion deadline | `If-Match: "1"` | `If-Match: "1"` |
 | Company settings | `If-Match: "1"` | No delete operation |
 | Campaign creation selections | String `"revision": "1"` on each selected resource | Not applicable |
 

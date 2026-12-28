@@ -167,6 +167,20 @@ fn incomplete_campaign_reopened_on_review_requires_correction_but_remains_saveab
         form_validation::campaign(&value, 3, later).issues()[0].code,
         Code::SchedulePast
     );
+    // Every mistake of the step is shown at once, but only those the operator actually made.
+    value["working_hours"] =
+        json!({"weekdays":["monday"],"opens":"09:00","closes":"","time_zone":"UTC"});
+    assert_eq!(
+        fields(&form_validation::campaign(&value, 3, later)),
+        ["launch_local.local", "working_hours.closes"]
+    );
+    value["launch_local"]["time_zone"] = json!("not-a-zone");
+    assert_eq!(
+        fields(&form_validation::campaign(&value, 3, later)),
+        ["launch_local.time_zone", "working_hours.closes"],
+        "an unusable launch must not make the distribution end look wrong"
+    );
+    value["working_hours"] = serde_json::Value::Null;
     value["launch_local"] = serde_json::Value::Null;
     value["send_by_local"] = serde_json::Value::Null;
     assert!(form_validation::campaign(&value, 3, later).is_empty());

@@ -42,6 +42,8 @@ Example response:
     "status": "Queued",
     "launch_date": "2030-01-01T00:00:00Z",
     "send_by_date": null,
+    "complete_by_date": null,
+    "revision": 1,
     "url": "http://127.0.0.1:8081",
     "template": {
       "id": 1,

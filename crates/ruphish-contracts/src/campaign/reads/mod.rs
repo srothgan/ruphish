@@ -95,6 +95,11 @@ pub struct Header {
     /// Distribution end; null when absent.
     #[serde(deserialize_with = "nullable")]
     pub send_by_date: Option<String>,
+    /// Planned completion; null without a deadline. Status and completion time show actual completion.
+    #[serde(deserialize_with = "nullable")]
+    pub complete_by_date: Option<String>,
+    /// Revision required to change the completion deadline.
+    pub revision: i64,
     /// Public campaign URL.
     pub url: String,
     /// Selected email template.

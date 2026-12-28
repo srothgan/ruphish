@@ -44,6 +44,9 @@ pub enum Error {
     /// Another operational test currently owns this profile.
     #[error("A profile test is already running. Wait for its result.")]
     ProfileTestBusy,
+    /// A completed campaign accepts no further planning.
+    #[error("This campaign is completed. Its deadline can no longer be changed.")]
+    CampaignCompleted,
     #[error("{0}")]
     /// A synchronous external delivery failure, including an ambiguous outcome.
     Delivery(String),

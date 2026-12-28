@@ -457,7 +457,7 @@ pub(super) async fn exercise(db: &Database) {
         .await
         .unwrap();
     let mut other_launch = input(db, other, "https://other-policy.example.test").await;
-    other_launch.launch = Some(now + 7200);
+    other_launch.schedule.launch = Some(now + 7200);
     let second = campaigns
         .create(other, other_launch, now + 3608)
         .await

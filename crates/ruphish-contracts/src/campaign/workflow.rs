@@ -89,6 +89,9 @@ pub struct Review {
     #[serde(deserialize_with = "nullable")]
     /// Optional distribution end in UTC seconds.
     pub send_by_date: Option<i64>,
+    #[serde(deserialize_with = "nullable")]
+    /// Optional planned completion in UTC seconds.
+    pub complete_by_date: Option<i64>,
     /// Resolved resource selections.
     pub selection: Selection<ReviewedResource>,
     /// Effective tracking policy confirmed by review.
@@ -137,7 +140,7 @@ mod tests {
 
     #[test]
     fn review_requires_recipient_counts_versions_policy_schedule_and_preview() {
-        let value = json!({"total":1,"duplicate_count":0,"launch_date":123,"send_by_date":null,
+        let value = json!({"total":1,"duplicate_count":0,"launch_date":123,"send_by_date":null,"complete_by_date":null,
             "selection":{"groups":[{"id":1,"name":"Audience","revision":"v1"}],"template":{"id":2,"name":"Email","revision":"v2"},"page":{"id":3,"name":"Page","revision":"v3"},"smtp":{"id":4,"name":"SMTP","revision":"v4"}},
             "policy":{"track_opens":true,"redirect_url":""},"working_hours":null,"first_eligible_date":null,"reporting_mode":"pseudonymous","mailer_enabled":true,"conflict_count":0,"conflicts":[],
             "preview":{"subject":"Subject","html":"<p>Preview</p>","text":"Preview","visible_sender":"Sender <sender@example.test>","transport_sender":"bounce@example.test"}});

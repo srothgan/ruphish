@@ -27,6 +27,8 @@ pub enum Code {
     SchedulePast,
     /// Distribution cannot end before launch.
     ScheduleOrder,
+    /// A completion deadline must follow the present and the last planned email.
+    DeadlineTooEarly,
     /// The selected resource is no longer available.
     Unavailable,
     /// Another record already owns this value.

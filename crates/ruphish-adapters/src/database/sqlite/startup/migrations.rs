@@ -14,6 +14,8 @@ const REPORTING_PARTICIPANTS: &str =
     include_str!("../../../../migrations/sqlite/2_reporting_participants.sql");
 const ADD_VIEWER_ROLE: &str = include_str!("../../../../migrations/sqlite/3_add_viewer_role.sql");
 const WORKING_HOURS: &str = include_str!("../../../../migrations/sqlite/4_working_hours.sql");
+const COMPLETION_DEADLINE: &str =
+    include_str!("../../../../migrations/sqlite/5_completion_deadline.sql");
 
 pub(in crate::database::sqlite) fn migrator() -> Migrator {
     Migrator {
@@ -44,6 +46,13 @@ pub(in crate::database::sqlite) fn migrator() -> Migrator {
                 Cow::Borrowed("working hours"),
                 MigrationType::Simple,
                 WORKING_HOURS.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                5,
+                Cow::Borrowed("completion deadline"),
+                MigrationType::Simple,
+                COMPLETION_DEADLINE.into_sql_str(),
                 false,
             ),
         ]),

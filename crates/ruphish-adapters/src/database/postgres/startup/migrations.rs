@@ -13,6 +13,8 @@ const ADD_VIEWER_ROLE: &str = include_str!("../../../../migrations/postgres/3_ad
 const STABLE_CHECK_CONSTRAINTS: &str =
     include_str!("../../../../migrations/postgres/4_stable_check_constraints.sql");
 const WORKING_HOURS: &str = include_str!("../../../../migrations/postgres/5_working_hours.sql");
+const COMPLETION_DEADLINE: &str =
+    include_str!("../../../../migrations/postgres/6_completion_deadline.sql");
 
 fn migrator() -> Migrator {
     Migrator {
@@ -50,6 +52,13 @@ fn migrator() -> Migrator {
                 Cow::Borrowed("working hours"),
                 MigrationType::Simple,
                 WORKING_HOURS.into_sql_str(),
+                false,
+            ),
+            Migration::new(
+                6,
+                Cow::Borrowed("completion deadline"),
+                MigrationType::Simple,
+                COMPLETION_DEADLINE.into_sql_str(),
                 false,
             ),
         ]),

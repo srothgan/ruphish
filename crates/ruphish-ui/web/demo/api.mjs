@@ -498,6 +498,7 @@ function review(data, input, workingHours) {
     duplicate_count: targets.length - total,
     launch_date: data.now,
     send_by_date: null,
+    complete_by_date: null,
     selection,
     policy: { ...policy, ...(input.policy ?? {}) },
     ...hours,
@@ -550,6 +551,7 @@ function draftConfiguration(input) {
     policy: null,
     launch_local: null,
     send_by_local: null,
+    complete_by_local: null,
     working_hours: null,
     reporting_mode: 'identified',
   });
@@ -599,7 +601,7 @@ function draftConfiguration(input) {
       throw new Error('invalid_draft_policy');
     }
   }
-  for (const key of ['launch_local', 'send_by_local']) {
+  for (const key of ['launch_local', 'send_by_local', 'complete_by_local']) {
     if (config[key] !== null) {
       config[key] = record(config[key], { local: '', time_zone: '' });
       if (!text(config[key].local) || !text(config[key].time_zone)) {

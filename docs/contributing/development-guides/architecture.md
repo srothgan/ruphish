@@ -64,7 +64,13 @@ Sending is eligible only while the local clock shows a time inside the window. S
 Working hours combine with the other sending rules as follows:
 
 - **Initial sending window and retries:** A message may be sent once it is due and working hours are open. Working hours do not change due times or redistribute recipients, so messages that become due while closed all become eligible at the next opening. Waiting does not consume a retry, and an operator's retry waits as well.
-- **Completion deadline:** Completion takes precedence. A message with no eligible instant before the deadline is not sent.
+- **Completion:** Completion takes precedence. Messages and retries still waiting when a campaign completes are not sent.
+
+### Campaign schedule
+
+`campaign::schedule` in the domain crate holds the launch, distribution end, completion deadline, and working hours in UTC seconds, together with the rules between them. Saved drafts, preparation, launch, and changes after launch all use it, so a deadline is always judged with the working hours that can postpone the last planned email.
+
+The completion deadline is a plan. `campaigns.status` and `completed_date` remain the only record that a campaign ended, and sending and participant requests do not consult the deadline. `campaigns.revision` protects the settings an operator can change after launch. Delivery progress and completion do not raise it, so a running campaign does not invalidate an operator's open form.
 
 ## HTTP surfaces
 

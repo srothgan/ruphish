@@ -467,6 +467,18 @@ fn viewer_reads_shared_work_and_cannot_change_or_trigger_anything() {
             Value::Null,
         ),
         operation(
+            "PUT",
+            "/api/campaigns/{id}/completion-deadline",
+            format!("{campaign_path}/completion-deadline"),
+            json!({"complete_by_date":"2035-01-01T00:00:00Z"}),
+        ),
+        operation(
+            "DELETE",
+            "/api/campaigns/{id}/completion-deadline",
+            format!("{campaign_path}/completion-deadline"),
+            Value::Null,
+        ),
+        operation(
             "POST",
             "/api/campaigns/{id}/delivery/{participant}",
             delivery_path,

@@ -1,5 +1,6 @@
 //! Campaign transactions and durable execution interfaces.
 
+pub mod deadline;
 pub mod directory;
 pub mod drafts;
 pub mod idempotency;
@@ -58,12 +59,8 @@ pub struct Create {
     pub profile: Selection,
     /// Public URL template.
     pub url: String,
-    /// UTC launch seconds; omission means transaction creation time.
-    pub launch: Option<i64>,
-    /// UTC end of initial distribution, not a retry deadline.
-    pub send_by: Option<i64>,
-    /// Weekly sending hours; omission permits any time.
-    pub working_hours: Option<working_hours::WorkingHours>,
+    /// Resolved launch, distribution end and sending hours.
+    pub schedule: Schedule,
     /// Optional campaign capture/redirect overrides.
     pub policy: Overrides,
     /// Caller-scoped launch key and canonical request digest.
@@ -174,6 +171,10 @@ pub struct Campaign {
     pub launch: String,
     /// Initial distribution end or Go zero time.
     pub send_by: String,
+    /// Planned completion in UTC seconds. It never means that the campaign has completed.
+    pub complete_by: Option<i64>,
+    /// Conditional-write revision, advanced only by operator edits after launch.
+    pub revision: i64,
     /// Explicit completion timestamp or Go zero time.
     pub completed: String,
     /// Public URL template.
@@ -305,6 +306,10 @@ pub struct CampaignHeader {
     pub launch: String,
     /// Initial distribution end, or Go zero time when unset.
     pub send_by: String,
+    /// Planned completion in UTC seconds. It never means that the campaign has completed.
+    pub complete_by: Option<i64>,
+    /// Conditional-write revision, advanced only by operator edits after launch.
+    pub revision: i64,
     /// Configured public campaign URL.
     pub url: String,
     /// Referenced email template, without content or attachments.
@@ -450,6 +455,15 @@ pub trait Repository: drafts::Repository + crate::event_edit::Repository + Send 
     async fn list(&self, caller: Identity) -> Result<Vec<Campaign>, Error>;
     /// Stop future execution and preserve history and first completion time.
     async fn complete(&self, caller: Identity, id: i64, now: i64) -> Result<(), Error>;
+    /// Move or remove the completion deadline of an unfinished campaign at its expected revision.
+    async fn set_completion_deadline(
+        &self,
+        caller: Identity,
+        id: i64,
+        revision: Option<i64>,
+        complete_by: Option<i64>,
+        now: i64,
+    ) -> Result<crate::attribution::Saved<CampaignHeader>, Error>;
     /// Remove campaign history and fence in-flight writers in the same transaction.
     async fn delete(&self, caller: Identity, id: i64) -> Result<(), Error>;
     /// Read bounded delivery history after current authorization and ownership checks.

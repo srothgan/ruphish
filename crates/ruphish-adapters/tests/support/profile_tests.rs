@@ -43,7 +43,7 @@ async fn exercise(db: &Database) {
     ));
     let mut scheduled = launch.clone();
     scheduled.name = "Scheduled sender policy".into();
-    scheduled.launch = Some(now + 3600);
+    scheduled.schedule.launch = Some(now + 3600);
     assert!(matches!(
         db.campaigns().create(who, scheduled.clone(), now).await,
         Err(Error::ProfileTestRequired)

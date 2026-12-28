@@ -17,6 +17,7 @@ Draft persistence accepts incomplete configuration and does not authorize mail d
 | `policy` | `Policy or null` | None means page defaults have not been resolved yet. |
 | `launch_local` | `LocalTime or null` | None requests immediate delivery at launch. |
 | `send_by_local` | `LocalTime or null` | Optional end of initial distribution. |
+| `complete_by_local` | `LocalTime or null` | Optional [completion deadline](campaigns.md#completion-deadline). |
 | `working_hours` | `WorkingHours or null` | Optional [working hours](campaigns.md#working-hours). Null permits any time. |
 | `reporting_mode` | `string` | `identified` (default) or `pseudonymous`. Fixed once the draft is launched. |
 
@@ -142,6 +143,7 @@ Example response:
       "time_zone": "UTC"
     },
     "send_by_local": null,
+    "complete_by_local": null,
     "working_hours": null,
     "reporting_mode": "identified"
   },
@@ -212,6 +214,7 @@ Example response:
           "time_zone": "UTC"
         },
         "send_by_local": null,
+        "complete_by_local": null,
         "working_hours": null,
         "reporting_mode": "identified"
       },
@@ -285,6 +288,7 @@ Example response:
       "time_zone": "UTC"
     },
     "send_by_local": null,
+    "complete_by_local": null,
     "working_hours": null,
     "reporting_mode": "identified"
   },
@@ -395,6 +399,7 @@ Example response:
       "time_zone": "UTC"
     },
     "send_by_local": null,
+    "complete_by_local": null,
     "working_hours": null,
     "reporting_mode": "identified"
   },
@@ -468,6 +473,7 @@ Example response:
   "duplicate_count": 0,
   "launch_date": 1893456000,
   "send_by_date": null,
+  "complete_by_date": null,
   "selection": {
     "groups": [
       {
@@ -590,6 +596,8 @@ Example response:
   "created_date": "2026-11-03T12:00:00Z",
   "launch_date": "2030-01-01T00:00:00Z",
   "send_by_date": null,
+  "complete_by_date": null,
+  "revision": 1,
   "completed_date": null,
   "url": "http://127.0.0.1:8081",
   "template": {

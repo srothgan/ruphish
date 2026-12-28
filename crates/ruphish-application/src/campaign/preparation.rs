@@ -4,35 +4,19 @@ use crate::{
     resources::{Content, Error, Recipient, Resource},
 };
 use std::collections::HashMap;
-/// Validate required selections and launch ordering.
+/// Validate required selections and the schedule, returning the effective launch.
 pub fn validate(input: &Create, now: i64) -> Result<i64, Error> {
-    let launch = input.launch.unwrap_or(now);
-    ruphish_domain::campaign::Fields {
+    let mut report = ruphish_domain::campaign::Fields {
         name: &input.name,
         groups: !input.groups.is_empty(),
         template: input.template.id > 0,
         page: input.page.id > 0,
         smtp: input.profile.id > 0,
-        launch,
-        send_by: input.send_by,
     }
-    .validation()
-    .finish()?;
-    first_eligible(input, launch)?;
-    Ok(launch)
-}
-/// First instant at or after `from` that the working hours permit, or none without them.
-pub fn first_eligible(input: &Create, from: i64) -> Result<Option<i64>, Error> {
-    input
-        .working_hours
-        .as_ref()
-        .map(|hours| {
-            crate::datetime::from_seconds(from)
-                .and_then(|from| hours.next_eligible(from))
-                .map(|eligible| eligible.as_second())
-                .map_err(|error| Error::Invalid(error.to_string()).at("working_hours"))
-        })
-        .transpose()
+    .validation();
+    report.extend(input.schedule.validation(now));
+    report.finish()?;
+    Ok(input.schedule.launch_at(now))
 }
 /// Deduplicated audience and conflicting attributes from the selected groups.
 #[derive(Default)]

@@ -56,6 +56,11 @@ impl Attributed for crate::integrations::Mailbox {
         vec![&self.attribution]
     }
 }
+impl Attributed for crate::campaign::CampaignHeader {
+    fn attributions(&self) -> Vec<&Attribution> {
+        vec![&self.attribution]
+    }
+}
 impl Attributed for crate::campaign::Campaign {
     fn attributions(&self) -> Vec<&Attribution> {
         std::iter::once(&self.attribution)

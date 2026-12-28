@@ -407,6 +407,10 @@ fn captured_go_campaign_api_cases_run_against_the_new_executable() {
                                 .insert("client".into(), Value::Null);
                         }
                     }
+                    // Go had no completion deadline, so its campaigns stay open.
+                    if o.contains_key("send_by_date") {
+                        o.insert("complete_by_date".into(), Value::Null);
+                    }
                     if o.contains_key("host") {
                         let password = o.remove("password");
                         o.insert(
@@ -1817,7 +1821,8 @@ fn no_campaign_api_of_a_pseudonymous_campaign_identifies_a_person() {
             let mut request = client()
                 .request($method.parse().unwrap(), format!("{base}{path}"))
                 .bearer_auth($token)
-                .header("idempotency-key", format!("identity-{:016}", called.len()));
+                .header("idempotency-key", format!("identity-{:016}", called.len()))
+                .header("if-match", "\"1\"");
             let body: Value = $body;
             if !body.is_null() {
                 request = request.json(&body);
@@ -1993,6 +1998,14 @@ fn no_campaign_api_of_a_pseudonymous_campaign_identifies_a_person() {
             "POST delivery by reference answered {status}: {body}"
         ));
     }
+    let (status, body) = call!(
+        ADMIN,
+        "PUT",
+        "/api/campaigns/{id}/completion-deadline",
+        format!("/api/campaigns/{id}/completion-deadline"),
+        json!({"complete_by_date":"2035-01-01T00:00:00Z"})
+    );
+    assert_eq!(status, 200, "{body}");
     for (method, pattern, path) in [
         (
             "POST",
