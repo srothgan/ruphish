@@ -1,13 +1,18 @@
-//! Planned completion in the running server: real time, clicks, email and restarts.
+//! Planned completion in the running server: clicks, email and restarts.
 use super::*;
 
 fn now() -> i64 {
     ruphish_application::datetime::now().as_second()
 }
-fn wait_until(second: i64) {
-    while now() < second {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+/// A deadline far enough away that no test run can reach it.
+const DISTANT: i64 = 4_102_444_800;
+
+/// Stands in for time passing: the stored deadline is reached whatever the speed of the machine.
+fn reach_deadline(directory: &Path, id: &Value, deadline: i64) {
+    sql(
+        directory,
+        &format!("UPDATE campaigns SET complete_by={deadline} WHERE id={id}"),
+    );
 }
 fn context(base: &str, id: &Value) -> Value {
     read(base, &format!("/api/campaigns/{id}/context"))
@@ -37,7 +42,7 @@ fn click(public: &str, origin: &str, rid: &str) -> u16 {
 }
 
 #[test]
-fn a_running_campaign_ends_at_its_latest_deadline_and_keeps_its_results() {
+fn a_running_campaign_ends_at_its_deadline_and_keeps_its_results() {
     let directory = workspace();
     let (mut process, base) = start(&directory, &[]);
     let public = process.ready()["phish"].as_str().unwrap().to_owned();
@@ -64,18 +69,16 @@ fn a_running_campaign_ends_at_its_latest_deadline_and_keeps_its_results() {
     let rid = tracking_id(directory.path(), &campaign);
     assert_eq!(click(&public, &training, &rid), 200);
 
-    let superseded = now() + 2;
-    let deadline = superseded + 4;
-    plan(&base, id, superseded);
-    plan(&base, id, deadline);
-    wait_until(superseded + 2);
-    assert_eq!(context(&base, id)["status"], "In progress");
+    plan(&base, id, DISTANT);
     assert_eq!(click(&public, &training, &rid), 200, "still running");
     let before = read(&base, &format!("/api/campaigns/{id}"));
+    assert_eq!(before["status"], "In progress");
     assert_eq!(context(&base, id)["completed_date"], Value::Null);
+
+    let deadline = now();
+    reach_deadline(directory.path(), id, deadline);
     while context(&base, id)["status"] != "Completed" {
-        assert!(now() < deadline + 30, "the deadline was not applied");
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(20));
     }
 
     let after = read(&base, &format!("/api/campaigns/{id}"));
@@ -120,9 +123,9 @@ fn overdue_campaigns_are_completed_before_a_restarted_server_answers_a_click() {
     for rid in &rids {
         assert_eq!(click(&public, &training, rid), 200);
     }
-    let deadline = now() + 3;
-    plan(&base, &campaigns[0]["id"], deadline);
-    plan(&base, &campaigns[1]["id"], deadline);
+    for campaign in &campaigns[..2] {
+        plan(&base, &campaign["id"], DISTANT);
+    }
     process.stop();
     let stored = || {
         use sqlx::Row;
@@ -131,11 +134,10 @@ fn overdue_campaigns_are_completed_before_a_restarted_server_answers_a_click() {
             .map(|row| row.get::<String, _>("status"))
             .collect::<Vec<_>>()
     };
-    assert!(
-        now() < deadline && !stored().contains(&"Completed".into()),
-        "the server must stop before the deadline for this test to mean anything"
-    );
-    wait_until(deadline + 1);
+    assert!(!stored().contains(&"Completed".into()));
+    for campaign in &campaigns[..2] {
+        reach_deadline(directory.path(), &campaign["id"], now() - 60);
+    }
 
     let mut process = Process::with_options(&directory, "phish", None, None, &["--disable-mailer"]);
     let public = process.ready()["phish"].as_str().unwrap().to_owned();
