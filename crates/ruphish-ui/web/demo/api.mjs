@@ -494,6 +494,8 @@ function review(data, input) {
     send_by_date: null,
     selection,
     policy: { ...policy, ...(input.policy ?? {}) },
+    working_hours: null,
+    first_eligible_date: null,
     reporting_mode: draftConfiguration({ reporting_mode: input.reporting_mode }).reporting_mode,
     mailer_enabled: false,
     conflict_count: 0,
@@ -541,10 +543,14 @@ function draftConfiguration(input) {
     policy: null,
     launch_local: null,
     send_by_local: null,
+    working_hours: null,
     reporting_mode: 'identified',
   });
   if (!['identified', 'pseudonymous'].includes(config.reporting_mode)) {
     throw new Error('invalid_draft_reporting_mode');
+  }
+  if (config.working_hours !== null) {
+    throw new Error('unsupported_draft_working_hours');
   }
   if (!text(config.name) || !text(config.url)) {
     throw new Error('invalid_draft_text');
@@ -1151,6 +1157,7 @@ export function createDemoApi({
             smtp: { id: 1 },
           },
           policy,
+          working_hours: c.header.working_hours,
           reporting_mode: c.header.reporting_mode,
         });
       }

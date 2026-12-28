@@ -17,6 +17,7 @@ mod audience {
 mod deliveries {
     crate::campaigns::deliveries::repository!(sqlx::PgConnection, "postgres");
 }
+use crate::campaigns::working_hours;
 use ruphish_application::campaign::idempotency::Operation;
 
 use ruphish_application::datetime;
@@ -172,13 +173,15 @@ async fn load_aggregate(
             };
             let mode =
                 ReportingMode::from_stored(&text(&p, "reporting_mode")?).ok_or(Error::Internal)?;
-            Ok::<_, Error>((policy, mode))
+            let hours = working_hours::decode(p.try_get("working_hours").map_err(storage)?)?;
+            Ok::<_, Error>((policy, mode, hours))
         })
         .transpose()?;
     // Campaigns without recorded policy predate reporting modes and are identified.
-    let (policy, reporting) = policy.map_or((None, ReportingMode::Identified), |(policy, mode)| {
-        (Some(policy), mode)
-    });
+    let (policy, reporting, working_hours) = policy.map_or(
+        (None, ReportingMode::Identified, None),
+        |(policy, mode, hours)| (Some(policy), mode, hours),
+    );
     let participants = audience::participants(c, id, reporting).await?;
     let events = audience::events(c, id, reporting).await?;
     let mut groups = Vec::new();
@@ -218,11 +221,12 @@ async fn load_aggregate(
         reporting,
         participants,
         events,
+        working_hours,
         policy,
     })
 }
 async fn header(c: &mut PgConnection, id: i64) -> Result<CampaignHeader, Error> {
-    let row=sqlx::query("SELECT c.created_date,c.user_id,c.edited_by,c.edited_at,c.id,c.name,c.status,c.launch_date,c.send_by_date,c.url,c.template_id,c.page_id,c.smtp_id,c.frozen_content::json->'template'->>'name' AS template_name,c.frozen_content::json->'template'->'content'->>'subject' AS subject,c.frozen_content::json->'template'->'content'->>'envelope_sender' AS envelope_sender,c.frozen_content::json->'sender'->>'name' AS profile_name,c.frozen_content::json->'sender'->'content'->>'from_address' AS from_address,c.frozen_content::json->'page'->>'name' AS page_name,(SELECT count(*) FROM results r WHERE r.campaign_id=c.id) AS total,p.campaign_id AS policy_id,p.redirect_url,p.learning_page_id,p.track_opens,p.reporting_mode FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=$1 ").bind(id).fetch_optional(&mut *c).await.map_err(storage)?.ok_or(Error::NotFound("Campaign"))?;
+    let row=sqlx::query("SELECT c.created_date,c.user_id,c.edited_by,c.edited_at,c.id,c.name,c.status,c.launch_date,c.send_by_date,c.url,c.template_id,c.page_id,c.smtp_id,c.frozen_content::json->'template'->>'name' AS template_name,c.frozen_content::json->'template'->'content'->>'subject' AS subject,c.frozen_content::json->'template'->'content'->>'envelope_sender' AS envelope_sender,c.frozen_content::json->'sender'->>'name' AS profile_name,c.frozen_content::json->'sender'->'content'->>'from_address' AS from_address,c.frozen_content::json->'page'->>'name' AS page_name,(SELECT count(*) FROM results r WHERE r.campaign_id=c.id) AS total,p.campaign_id AS policy_id,p.redirect_url,p.learning_page_id,p.track_opens,p.reporting_mode,p.working_hours FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=$1 ").bind(id).fetch_optional(&mut *c).await.map_err(storage)?.ok_or(Error::NotFound("Campaign"))?;
     let policy_id: Option<i64> = row.try_get("policy_id").map_err(storage)?;
     let domain: Option<(i64,bool,i64)> = sqlx::query_as("SELECT d.id,d.enabled,(SELECT eligible_until FROM ruphish_domain_policy WHERE id=d.id) FROM ruphish_campaign_domains cd JOIN ruphish_domains d ON d.id=cd.domain_id  WHERE cd.campaign_id=$1").bind(id).fetch_optional(&mut *c).await.map_err(storage)?;
     let domain_id = domain.map(|d| d.0);
@@ -276,6 +280,7 @@ async fn header(c: &mut PgConnection, id: i64) -> Result<CampaignHeader, Error> 
         profile_sender: row.try_get("from_address").map_err(storage)?,
         template_sender: row.try_get("envelope_sender").map_err(storage)?,
         total: row.try_get("total").map_err(storage)?,
+        working_hours: working_hours::decode(row.try_get("working_hours").map_err(storage)?)?,
         policy: policy_id
             .map(|_| {
                 Ok::<_, Error>(InteractionPolicy {
@@ -681,12 +686,13 @@ impl Campaigns {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-        sqlx::query("INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,learning_page_id,track_opens,reporting_mode) VALUES($1,$2,$3,$4,$5)")
+        sqlx::query("INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,learning_page_id,track_opens,reporting_mode,working_hours) VALUES($1,$2,$3,$4,$5,$6)")
             .bind(id)
             .bind(&p.policy.redirect_url)
             .bind(p.policy.learning_page_id)
             .bind(p.policy.track_opens)
             .bind(input.reporting.as_str())
+            .bind(working_hours::encode(input.working_hours.as_ref())?)
             .execute(&mut *tx)
             .await
             .map_err(storage)?;

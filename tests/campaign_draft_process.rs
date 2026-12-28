@@ -885,3 +885,85 @@ fn draft_creation_requires_a_key_reconciles_retries_and_does_not_resurrect_delet
 
     process.stop();
 }
+
+#[test]
+fn working_hours_are_reviewed_launched_and_copied_as_one_policy_across_restart() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &["--disable-mailer"]);
+    let mut config = configuration_for(&base);
+    // Friday 23:30 in Berlin is 17:30 in New York, after that day's window.
+    config["launch_local"] = json!({"local":"2030-01-04T23:30","time_zone":"Europe/Berlin"});
+    let review = post(&base, "/api/campaign-drafts/prepare", &config);
+    assert_eq!(review["working_hours"], Value::Null);
+    assert_eq!(review["first_eligible_date"], Value::Null);
+    config["working_hours"] = json!({"weekdays":["friday","monday"],"opens":"09:00","closes":"17:00","time_zone":"america/new_york"});
+    let canonical = json!({"weekdays":["monday","friday"],"opens":"09:00","closes":"17:00","time_zone":"America/New_York"});
+    let saved = create(&base, "working-hours-draft-001", &config, 3);
+    assert_eq!(
+        saved["configuration"]["working_hours"],
+        config["working_hours"]
+    );
+    let review = post(&base, "/api/campaign-drafts/prepare", &config);
+    assert_eq!(review["working_hours"], canonical);
+    assert_eq!(review["launch_date"], 1_893_796_200);
+    // Monday 7 January 2030, 09:00 in New York.
+    assert_eq!(review["first_eligible_date"], 1_894_024_800);
+
+    let launch_path = format!("/api/campaign-drafts/{}/launch", saved["id"]);
+    let mut body = launch_body(&base, &config, &saved["revision"]);
+    let before = counts(directory.path());
+    for (field, value) in [
+        ("weekdays", json!([])),
+        ("opens", json!("9 am")),
+        ("closes", json!("09:00")),
+        ("time_zone", json!("Unknown/Place")),
+    ] {
+        let mut invalid = body["campaign"].clone();
+        invalid["working_hours"][field] = value;
+        for endpoint in [
+            "/api/campaigns/prepare",
+            "/api/campaign-drafts/prepare",
+            "/api/campaigns/",
+            &launch_path,
+        ] {
+            let input = if endpoint == launch_path {
+                json!({"campaign":invalid,"revision":saved["revision"]})
+            } else {
+                invalid.clone()
+            };
+            let response = request(&base, "POST", endpoint, &input);
+            assert_eq!(response.status(), 400, "{endpoint} {field}");
+            let error: Value = response.json().unwrap();
+            assert_eq!(
+                error["validation"]["issues"][0]["field"],
+                format!("working_hours.{field}"),
+                "{endpoint}"
+            );
+        }
+    }
+    let reviewed = body["campaign"]["working_hours"].take();
+    assert_eq!(request(&base, "POST", &launch_path, &body).status(), 412);
+    assert_eq!(counts(directory.path()), before, "nothing was launched");
+    body["campaign"]["working_hours"] = reviewed;
+    let launched = post(&base, &launch_path, &body);
+    assert_eq!(launched["working_hours"], canonical);
+    process.stop();
+
+    let (mut restarted, base) = start(&directory, &["--disable-mailer"]);
+    let campaign = format!("/api/campaigns/{}", launched["id"]);
+    assert_eq!(read(&base, &campaign)["working_hours"], canonical);
+    assert_eq!(
+        read(&base, &format!("{campaign}/context"))["working_hours"],
+        canonical
+    );
+    assert_eq!(
+        read(&base, &format!("{campaign}/draft"))["working_hours"],
+        canonical
+    );
+    let delivery = read(&base, &format!("{campaign}/delivery"));
+    assert_eq!(
+        delivery["items"][0]["due"], 1_893_796_200,
+        "working hours do not move due times"
+    );
+    restarted.stop();
+}

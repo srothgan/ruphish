@@ -53,7 +53,7 @@ Participant requests resolve a registered origin and campaign before rendering a
 
 ### Working hours
 
-`campaign::working_hours` in the domain crate defines when a campaign with working hours may send. This is an accepted design for [working-hour schedules](https://github.com/srothgan/ruphish/issues/109). Campaigns cannot store a policy yet, and delivery does not enforce one.
+`campaign::working_hours` in the domain crate defines when a campaign with working hours may send. Drafts may hold unfinished hours. Preparation, launch, and every read of a launched campaign convert them through the same validator, and launch stores the reviewed policy with the campaign. Delivery does not enforce it yet; see [working-hour schedules](https://github.com/srothgan/ruphish/issues/109).
 
 A policy has one or more weekdays, one daily window set to the minute, and one named IANA time zone. The start is included and the end excluded. A window that ends earlier than it starts continues into the next day and belongs to the weekday on which it opens. Policies without weekdays, with equal start and end times, or with an unknown zone are invalid. Several windows per day, holidays, and recipient-local zones are not supported.
 

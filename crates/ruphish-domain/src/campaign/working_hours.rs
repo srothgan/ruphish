@@ -3,26 +3,147 @@
 //! An instant is eligible only while the local clock shows a time inside the window. Unlike
 //! `datetime::resolve_local`, daylight-saving changes therefore never shift the window: skipped
 //! local times are lost and repeated ones are eligible both times.
-use crate::datetime::{self, SignedDuration, Time, TimeZone, Timestamp, Weekday};
+use crate::{
+    datetime::{self, SignedDuration, Time, TimeZone, Timestamp, Weekday},
+    validation::{Code, Report},
+};
+use serde::{Deserialize, Serialize};
 
 /// Two weeks and today, so a weekly window skipped by one clock change is still found.
 const SEARCH_DAYS: u8 = 15;
 
 /// Reasons a policy cannot be constructed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// A policy without weekdays would never permit delivery.
-    #[error("Choose at least one weekday")]
     NoWeekdays,
     /// Equal bounds could mean either no time or the whole day.
-    #[error("Working hours must start and end at different times")]
     EqualBounds,
     /// Bounds are configured to the minute.
-    #[error("Working hours must start and end on a full minute")]
     PartialMinute,
     /// Unknown or non-IANA time-zone identifier.
-    #[error("Unknown time zone")]
     UnknownZone,
+}
+
+/// Weekday names used in requests, responses and storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[expect(missing_docs, reason = "weekday names are self-explanatory")]
+pub enum Day {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+impl From<Day> for Weekday {
+    fn from(day: Day) -> Self {
+        match day {
+            Day::Monday => Self::Monday,
+            Day::Tuesday => Self::Tuesday,
+            Day::Wednesday => Self::Wednesday,
+            Day::Thursday => Self::Thursday,
+            Day::Friday => Self::Friday,
+            Day::Saturday => Self::Saturday,
+            Day::Sunday => Self::Sunday,
+        }
+    }
+}
+impl From<Weekday> for Day {
+    fn from(day: Weekday) -> Self {
+        match day {
+            Weekday::Monday => Self::Monday,
+            Weekday::Tuesday => Self::Tuesday,
+            Weekday::Wednesday => Self::Wednesday,
+            Weekday::Thursday => Self::Thursday,
+            Weekday::Friday => Self::Friday,
+            Weekday::Saturday => Self::Saturday,
+            Weekday::Sunday => Self::Sunday,
+        }
+    }
+}
+
+/// Working hours as entered, stored and shown.
+///
+/// Every field is present, but a draft may still hold unfinished values. Only
+/// [`Definition::policy`] turns them into rules that delivery can apply.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Definition {
+    /// Weekdays on which a window opens.
+    pub weekdays: Vec<Day>,
+    /// Local start as `HH:MM`, included.
+    pub opens: String,
+    /// Local end as `HH:MM`, excluded; earlier than the start means the following day.
+    pub closes: String,
+    /// IANA zone whose clock the window follows.
+    pub time_zone: String,
+}
+impl Definition {
+    /// Validate a finished definition, naming the fields that prevent its use.
+    pub fn policy(&self) -> Result<WorkingHours, Report> {
+        let mut report = Report::default();
+        let opens = time(&self.opens, "working_hours.opens", &mut report);
+        let closes = time(&self.closes, "working_hours.closes", &mut report);
+        let (Some(opens), Some(closes)) = (opens, closes) else {
+            return Err(report);
+        };
+        let weekdays: Vec<Weekday> = self.weekdays.iter().copied().map(Into::into).collect();
+        WorkingHours::new(&weekdays, opens, closes, &self.time_zone).map_err(|error| {
+            let (field, code, message) = match error {
+                Error::NoWeekdays => (
+                    "working_hours.weekdays",
+                    Code::Required,
+                    "Choose at least one weekday",
+                ),
+                Error::EqualBounds => (
+                    "working_hours.closes",
+                    Code::Invalid,
+                    "Working hours must start and end at different times",
+                ),
+                Error::PartialMinute => (
+                    "working_hours.opens",
+                    Code::Invalid,
+                    "Working hours must start and end on a full minute",
+                ),
+                Error::UnknownZone => (
+                    "working_hours.time_zone",
+                    Code::Invalid,
+                    "Unknown time zone",
+                ),
+            };
+            report.reject(field, code, message);
+            report
+        })
+    }
+}
+impl From<&WorkingHours> for Definition {
+    fn from(policy: &WorkingHours) -> Self {
+        let time = |time: Time| time.strftime("%H:%M").to_string();
+        Self {
+            weekdays: policy.weekdays.iter().copied().map(Into::into).collect(),
+            opens: time(policy.opens),
+            closes: time(policy.closes),
+            time_zone: datetime::zone_name(&policy.zone).to_owned(),
+        }
+    }
+}
+
+/// Accept exactly `HH:MM`; the calendar parser alone would also take seconds and other forms.
+fn time(value: &str, field: &str, report: &mut Report) -> Option<Time> {
+    if value.is_empty() {
+        report.reject(field, Code::Required, "Choose a time");
+        return None;
+    }
+    let parsed = (value.len() == 5 && value.as_bytes()[2] == b':')
+        .then(|| value.parse().ok())
+        .flatten();
+    if parsed.is_none() {
+        report.reject(field, Code::Invalid, "Invalid local time; use HH:MM");
+    }
+    parsed
 }
 
 /// One valid daily window shared by the selected weekdays.

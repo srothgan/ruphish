@@ -461,6 +461,10 @@ fn captured_go_campaign_api_cases_run_against_the_new_executable() {
                 people.insert(label, person);
             }
             campaign.insert("participants".into(), results);
+            // Go had no working hours, so its campaigns are unrestricted. The results view omits them.
+            if campaign.contains_key("launch_date") {
+                campaign.insert("working_hours".into(), Value::Null);
+            }
             for event in campaign
                 .get_mut("timeline")
                 .and_then(Value::as_array_mut)

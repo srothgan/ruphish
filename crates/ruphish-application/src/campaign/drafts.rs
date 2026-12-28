@@ -104,6 +104,11 @@ pub fn validate_launch(
     if launch.is_some_and(|time| time < now) {
         return Err(Error::DraftSchedulePast);
     }
+    let working_hours = c
+        .working_hours
+        .as_ref()
+        .map(|hours| hours.policy())
+        .transpose()?;
     let Some(policy) = &c.policy else {
         return Err(Error::Invalid("Draft policy is incomplete".into()));
     };
@@ -114,6 +119,7 @@ pub fn validate_launch(
         || c.url != input.url
         || launch != input.launch
         || end != input.send_by
+        || working_hours != input.working_hours
         || c.selection.groups.iter().map(|s| s.id).collect::<Vec<_>>()
             != input.groups.iter().map(|s| s.id).collect::<Vec<_>>()
         || c.selection.template.id != input.template.id

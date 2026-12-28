@@ -86,6 +86,9 @@ pub struct Create {
     pub launch_local: Option<LocalTime>,
     /// Named-zone distribution end; exclusive with send_by_date.
     pub send_by_local: Option<LocalTime>,
+    /// Optional weekly sending hours, fixed after launch; omitted or null permits any time.
+    #[serde(default)]
+    pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
     /// How results refer to participants; identified when omitted, fixed after launch.
     #[serde(default)]
     pub reporting_mode: ruphish_domain::reporting::Mode,

@@ -1432,6 +1432,7 @@ test('incomplete drafts can be saved and deleted; rejected writes leave the conf
     policy: null,
     launch_local: null,
     send_by_local: null,
+    working_hours: null,
     reporting_mode: 'identified',
   });
   for (const invalid of [
@@ -1446,6 +1447,11 @@ test('incomplete drafts can be saved and deleted; rejected writes leave the conf
     { configuration: { policy: { track_opens: 'true' } } },
     { configuration: { launch_local: { local: 42 } } },
     { configuration: { unknown: true } },
+    {
+      configuration: {
+        working_hours: { weekdays: ['monday'], opens: '09:00', closes: '17:00', time_zone: 'UTC' },
+      },
+    },
     { revision: '2' },
   ]) {
     assert.equal(

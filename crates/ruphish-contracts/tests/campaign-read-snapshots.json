@@ -46,6 +46,7 @@
   },
   "delivery": {
     "campaign": {
+      "working_hours": null,
       "domain_block": null,
       "domain_id": 1,
       "id": 1,

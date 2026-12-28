@@ -117,6 +117,9 @@ pub struct Header {
     /// Effective policy; null for unsupported legacy state.
     #[serde(deserialize_with = "nullable")]
     pub policy: Option<Policy>,
+    /// Weekly sending hours fixed at launch; null permits any time.
+    #[serde(deserialize_with = "nullable")]
+    pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
     /// Bound domain identity.
     #[serde(deserialize_with = "nullable")]
     pub domain_id: Option<i64>,

@@ -93,6 +93,12 @@ pub struct Review {
     pub selection: Selection<ReviewedResource>,
     /// Effective tracking policy confirmed by review.
     pub policy: Policy,
+    /// Weekly sending hours in the form the launch will keep; null permits any time.
+    #[serde(deserialize_with = "nullable")]
+    pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
+    /// First instant at or after launch inside the working hours, in UTC seconds; null without them.
+    #[serde(deserialize_with = "nullable")]
+    pub first_eligible_date: Option<i64>,
     /// How results will refer to participants.
     pub reporting_mode: ruphish_domain::reporting::Mode,
     /// Whether delivery is enabled by startup configuration.
@@ -117,6 +123,9 @@ pub struct Duplicate {
     #[serde(deserialize_with = "nullable")]
     /// Effective tracking policy, or unknown legacy policy for a copy.
     pub policy: Option<Policy>,
+    /// Weekly sending hours of the source.
+    #[serde(deserialize_with = "nullable")]
+    pub working_hours: Option<ruphish_domain::campaign::working_hours::Definition>,
     /// Reporting mode of the source; its groups are withheld when pseudonymous.
     pub reporting_mode: ruphish_domain::reporting::Mode,
 }
@@ -130,7 +139,7 @@ mod tests {
     fn review_requires_recipient_counts_versions_policy_schedule_and_preview() {
         let value = json!({"total":1,"duplicate_count":0,"launch_date":123,"send_by_date":null,
             "selection":{"groups":[{"id":1,"name":"Audience","revision":"v1"}],"template":{"id":2,"name":"Email","revision":"v2"},"page":{"id":3,"name":"Page","revision":"v3"},"smtp":{"id":4,"name":"SMTP","revision":"v4"}},
-            "policy":{"track_opens":true,"redirect_url":""},"reporting_mode":"pseudonymous","mailer_enabled":true,"conflict_count":0,"conflicts":[],
+            "policy":{"track_opens":true,"redirect_url":""},"working_hours":null,"first_eligible_date":null,"reporting_mode":"pseudonymous","mailer_enabled":true,"conflict_count":0,"conflicts":[],
             "preview":{"subject":"Subject","html":"<p>Preview</p>","text":"Preview","visible_sender":"Sender <sender@example.test>","transport_sender":"bounce@example.test"}});
         assert!(serde_json::from_value::<Review>(value.clone()).is_ok());
         for field in value.as_object().expect("fixture").keys() {
@@ -158,7 +167,7 @@ mod tests {
 
     #[test]
     fn duplication_preserves_explicit_unknown_policy_but_rejects_lost_selections() {
-        let value = json!({"name":"Copy","url":"https://example.test","selection":{"groups":[{"id":1}],"template":{"id":2},"page":{"id":0},"smtp":{"id":4}},"policy":null,"reporting_mode":"identified"});
+        let value = json!({"name":"Copy","url":"https://example.test","selection":{"groups":[{"id":1}],"template":{"id":2},"page":{"id":0},"smtp":{"id":4}},"policy":null,"working_hours":null,"reporting_mode":"identified"});
         let decoded = serde_json::from_value::<Duplicate>(value.clone()).expect("fixture");
         assert!(decoded.policy.is_none());
         assert_eq!(serde_json::to_value(decoded).expect("wire response"), value);
@@ -167,7 +176,14 @@ mod tests {
         let decoded = serde_json::from_value::<Duplicate>(known.clone()).expect("known policy");
         assert!(decoded.policy.is_some());
         assert_eq!(serde_json::to_value(decoded).expect("wire response"), known);
-        for field in ["name", "url", "selection", "policy", "reporting_mode"] {
+        for field in [
+            "name",
+            "url",
+            "selection",
+            "policy",
+            "working_hours",
+            "reporting_mode",
+        ] {
             let mut missing = value.clone();
             missing.as_object_mut().map(|v| v.remove(field));
             assert!(serde_json::from_value::<Duplicate>(missing.clone()).is_err());

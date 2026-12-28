@@ -62,6 +62,8 @@ pub struct Create {
     pub launch: Option<i64>,
     /// UTC end of initial distribution, not a retry deadline.
     pub send_by: Option<i64>,
+    /// Weekly sending hours; omission permits any time.
+    pub working_hours: Option<working_hours::WorkingHours>,
     /// Optional campaign capture/redirect overrides.
     pub policy: Overrides,
     /// Caller-scoped launch key and canonical request digest.
@@ -184,6 +186,8 @@ pub struct Campaign {
     pub participants: Vec<Participant>,
     /// Ordered committed history.
     pub events: Vec<Event>,
+    /// Weekly sending hours fixed at launch.
+    pub working_hours: Option<working_hours::WorkingHours>,
     /// Effective immutable capture defaults/overrides.
     pub policy: Option<InteractionPolicy>,
 }
@@ -317,6 +321,8 @@ pub struct CampaignHeader {
     pub template_sender: Option<String>,
     /// Recipient count including migrated historical results.
     pub total: i64,
+    /// Weekly sending hours fixed at launch.
+    pub working_hours: Option<working_hours::WorkingHours>,
     /// Effective event-only tracking and redirect policy.
     pub policy: Option<InteractionPolicy>,
 }

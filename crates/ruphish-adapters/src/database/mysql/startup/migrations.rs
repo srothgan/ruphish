@@ -190,10 +190,13 @@ async fn schema(c: &mut MySqlConnection, step: &Forward) -> Result<(), Error> {
 async fn record(c: &mut MySqlConnection, step: &Forward) -> Result<(), Error> {
     let migration = migration(step);
     let mut tx = c.begin().await.map_err(storage_error)?;
-    sqlx::raw_sql(sqlx::AssertSqlSafe(step.data))
-        .execute(&mut *tx)
-        .await
-        .map_err(storage_error)?;
+    // MySQL rejects an empty statement.
+    if !step.data.is_empty() {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(step.data))
+            .execute(&mut *tx)
+            .await
+            .map_err(storage_error)?;
+    }
     sqlx::query("INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time) VALUES(?,?,true,?,0)")
         .bind(migration.version)
         .bind(migration.description.as_ref())
