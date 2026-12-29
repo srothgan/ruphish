@@ -154,6 +154,7 @@ if (win.document.readyState !== 'complete') {
   await new Promise((resolve) => win.addEventListener('load', resolve, { once: true }));
 }
 // JSDOM cannot load a new document. Observe the actual Location boundary instead.
+let cancelledSearches = 0;
 const authNavigations = [];
 let authNavigationFailure = scenario === 'auth-navigation-failed';
 let authNavigationAttempts = 0;
@@ -772,6 +773,14 @@ globalThis.fetch = async (request, options) => {
         };
       });
     }
+  }
+  if (scenario === 'results-recipient-search' && url.searchParams.get('search') === 'unanswered') {
+    await new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        cancelledSearches += 1;
+        reject(new Error('Aborted'));
+      });
+    });
   }
   if (url.pathname === '/auth/session') {
     if (authSessionFailure === 'timeout') {
@@ -3433,6 +3442,22 @@ if (scenario === 'results-recipient-search') {
   input().dispatchEvent(new win.Event('input', { bubbles: true }));
   await until(() => options().length === everyone);
   assert.ok(requests.length <= opened + 2, 'clearing the search needs at most one request');
+
+  // A search without an answer ends with the next search and with the page.
+  const unanswered = () => searches().filter((search) => search === 'unanswered').length;
+  await type('unanswered');
+  await until(() => unanswered() === 1);
+  assert.equal(cancelledSearches, 0);
+  await type('no-such-01');
+  await until(() => cancelledSearches === 1);
+  await type('unanswered');
+  await until(() => unanswered() === 2);
+  document.querySelector('.admin-nav a[href="/campaigns"]').click();
+  await until(() => win.location.pathname === '/campaigns' && settled());
+  await until(() => cancelledSearches === 2);
+  win.history.back();
+  await until(() => win.location.pathname === '/campaigns/2/results' && settled() && input());
+  await until(() => options().length === everyone);
 
   // Leaving before the delay ends must not request choices for a removed page.
   await type('late');

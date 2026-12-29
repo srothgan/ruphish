@@ -219,9 +219,13 @@ fn detail(api: Api, id: i64) -> impl IntoView {
         if opened.is_none() {
             fetch_options(request);
         } else {
-            typing.set_value(
-                set_timeout_with_handle(move || fetch_options(request), TYPING_DELAY).ok(),
-            );
+            // The timer runs outside of this effect. Its search still belongs to the effect, so the
+            // next search and leaving the page cancel it.
+            let Some(owner) = Owner::current() else {
+                return;
+            };
+            let _ = owner; let search = move || fetch_options(request);
+            typing.set_value(set_timeout_with_handle(search, TYPING_DELAY).ok());
         }
     });
     let more_options = move |retry: bool| {

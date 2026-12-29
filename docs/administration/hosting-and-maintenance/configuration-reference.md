@@ -108,6 +108,8 @@ The default sends at most two messages per second through each profile. `2000` s
 
 Use a value that your mail provider accepts. When a provider temporarily rejects messages because they arrive too fast, Ruphish retries each of them up to eight times over several hours and then marks it as failed, but does not slow the profile down on its own. Lower the interval only for a mail server without a sending limit, or whose limit you know. Changes apply after a restart. Test messages are not affected.
 
+This limit and the [webhook limit](#webhook-delivery-speed) count for each Ruphish server process on its own. If several processes send from the same database, they share the queue but not the speed: two processes can together send up to twice as fast. Set a correspondingly longer interval on each of them.
+
 ## Webhook delivery speed
 
 This field belongs inside `webhooks`. It applies to every [webhook endpoint](../../user-guide/resources/webhooks.md) separately.
