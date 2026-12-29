@@ -79,6 +79,87 @@ test('open/cancel/no-op apply retain original source, while an actual visual edi
   }
 });
 
+/** An editor holding only its state, and the single range that a visual edit replaced in it. */
+function source(text) {
+  let state = createState(text);
+  const target = {
+    get state() {
+      return state;
+    },
+    dispatch(transaction) {
+      state = transaction.state;
+    },
+  };
+  return {
+    target,
+    text: () => state.sliceDoc(),
+    apply(next) {
+      const previous = state.sliceDoc();
+      const transaction = applyVisual(state, previous, next);
+      const changes = [];
+      transaction.changes.iterChanges((from, to, _start, _end, inserted) =>
+        changes.push({ from, removed: previous.slice(from, to), inserted: inserted.toString() }),
+      );
+      target.dispatch(transaction);
+      assert.equal(changes.length, 1);
+      return changes[0];
+    },
+  };
+}
+
+test('a visual edit stores only the changed text, and each one is undone exactly on its own', () => {
+  const lines = '<p>One</p>\r\n<p>Two</p>\n<p>Three</p>\r<p>Four</p>\r\n'.repeat(200);
+  const original = `<body>\r\n${lines}<p>middle</p>\r\n${lines}</body>`;
+  const editor = source(original);
+  const first = original.replace('<p>middle</p>\r\n', '<p>changed</p>\n<p>added</p>\r\n');
+  const change = editor.apply(first);
+  assert.ok(change.removed.length < 20 && change.inserted.length < 40, JSON.stringify(change));
+  assert.equal(editor.text(), first);
+  const second = first.replace('<p>One</p>', '<p>Uno</p>');
+  assert.deepEqual(editor.apply(second), { from: 11, removed: 'One', inserted: 'Uno' });
+
+  assert.ok(undo(editor.target));
+  assert.equal(editor.text(), first, 'one step undoes only the last visual edit');
+  assert.ok(undo(editor.target));
+  assert.equal(editor.text(), original, 'mixed line endings return exactly');
+  assert.equal(undo(editor.target), false);
+  assert.ok(redo(editor.target));
+  assert.ok(redo(editor.target));
+  assert.equal(editor.text(), second);
+});
+
+test('a visual edit next to an emoji or accent replaces whole characters', () => {
+  const segments = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  const starts = (text) =>
+    [...segments.segment(text)].map((part) => part.index).concat(text.length);
+  for (const [before, after] of [
+    ['\u{1F600}', '\u{1F601}'], // The first half of the pair is equal.
+    ['\u{1F600}', '\u{1FA00}'],
+    ['\u{1F3C3}', '\u{2F3C3}'], // The second half is equal.
+    ['\u{1F44D}', '\u{1F44D}\u{1F3FD}'], // Skin tone added.
+    ['\u{1F469}\u200D\u{1F4BB}', '\u{1F469}\u200D\u{1F52C}'], // Joined emoji.
+    ['\u{1F1E9}\u{1F1EA}', '\u{1F1E9}\u{1F1F0}'], // Flags.
+    ['e', 'e\u0301'], // Combining accent added.
+    ['\u{1F600}', ''],
+    ['', '\u{1F600}'],
+  ]) {
+    const original = `<p>\u{1F600}${before}\u{1F601}</p>`;
+    const next = `<p>\u{1F600}${after}\u{1F601}</p>`;
+    const editor = source(original);
+    const { from, removed, inserted } = editor.apply(next);
+    const label = JSON.stringify([before, after, removed, inserted]);
+    assert.ok(starts(original).includes(from), label);
+    assert.ok(starts(original).includes(from + removed.length), label);
+    assert.ok(starts(next).includes(from), label);
+    assert.ok(starts(next).includes(from + inserted.length), label);
+    assert.equal(editor.text(), next);
+    assert.ok(undo(editor.target));
+    assert.equal(editor.text(), original);
+    assert.ok(redo(editor.target));
+    assert.equal(editor.text(), next);
+  }
+});
+
 test('actual visual insertion retains form behavior, names, Unicode labels and variables', () => {
   const harness = editor();
   try {
