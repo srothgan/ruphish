@@ -60,7 +60,7 @@ Use `QueryView` and the shared query boundaries. Distinguish these states:
 
 Campaign results mount at `/campaigns/:id/results`, delivery at `/campaigns/:id/delivery`, and creation at `/campaigns/new`. `Section::landing` chooses the initial section from lifecycle state. The bare campaign URL resolves that destination before mounting section content; avoid two route owners for the same results view.
 
-Campaign presentation snapshots belong to one campaign view. They may keep old content visible while a new selection loads, but cannot make exports ready for that new selection. Completed campaigns stop automatic polling; explicit filter changes and retries still work. Do not restart a pending request on every poll tick.
+Campaign presentation snapshots belong to one campaign view. They may keep old content visible while a new selection loads, but cannot make exports ready for that new selection. Completed campaigns stop automatic polling; explicit filter changes and retries still work. Do not restart a pending request on every poll tick. Refresh records through `Query::observe_polling`, which waits longer after failures and never overlaps reads; enable it only while the document is visible and no action changes the record.
 
 Login follows the session monitor's transition and shared destination policy. An obsolete refresh must not replace an in-progress login. Failed login retains the form; confirmed login replaces its history entry. Keep authentication-page loops and required password setup within that existing destination policy.
 

@@ -92,6 +92,8 @@ const path =
     'viewer-account': '/user',
     'viewer-password-setup': '/campaigns/new',
     'integration-mailbox-reset': '/reporting-mailboxes/1',
+    'integration-polling-webhook': '/webhooks/1',
+    'integration-polling-mailbox': '/reporting-mailboxes/1',
     'form-mailbox': '/reporting-mailboxes/new',
     'form-filters': returnOrigin,
     'form-group': '/groups/new',
@@ -234,12 +236,13 @@ if (scenario === 'profile-test-german') {
 }
 const now = 1793016000;
 const NativeDate = Date;
+let clock = now * 1000; // Stands still unless a scenario advances it.
 class FixtureDate extends NativeDate {
   constructor(...args) {
-    super(...(args.length ? args : [now * 1000]));
+    super(...(args.length ? args : [clock]));
   }
   static now() {
-    return now * 1000;
+    return clock;
   }
 }
 globalThis.Date = win.Date = FixtureDate;
@@ -490,6 +493,9 @@ let holdHistory = false;
 let releaseHistory;
 let holdSession = false;
 let releaseSession;
+let holdAction = false;
+let releaseAction;
+let failReads = false;
 let sessionExpired = false;
 let authSignedIn =
   scenario.startsWith('auth-existing') ||
@@ -896,6 +902,18 @@ globalThis.fetch = async (request, options) => {
       status: response.status,
       headers: response.headers,
     });
+  }
+  if (scenario.startsWith('integration-polling')) {
+    if (request.method === 'POST' && holdAction) {
+      await new Promise((resolve) => {
+        releaseAction = resolve;
+      });
+    }
+    if (request.method === 'GET' && url.pathname.endsWith('/1') && failReads) {
+      return new Response(JSON.stringify({ success: false, code: 'TEST_FAILURE' }), {
+        status: 503,
+      });
+    }
   }
   if (scenario === 'delivery-refresh' && url.pathname === '/api/campaigns/2/delivery') {
     if (holdDelivery) {
@@ -2440,6 +2458,60 @@ if (scenario === 'domain-unsupported') {
   assert.ok(verify);
   assert.ok(verify.disabled, 'unsupported origin cannot queue verification');
   assert.ok(!document.body.textContent.includes('_ruphish-verify'));
+  process.exit(0);
+}
+
+if (scenario.startsWith('integration-polling')) {
+  const mailbox = scenario === 'integration-polling-mailbox';
+  const path = mailbox ? '/api/reporting-mailboxes/1' : '/api/webhooks/1';
+  const reads = () => requests.filter((request) => request === path).length;
+  const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const advance = (seconds) => {
+    clock += seconds * 1000;
+  };
+  const show = (visible) => {
+    Object.defineProperty(document, 'hidden', { value: !visible, configurable: true });
+    Object.defineProperty(document, 'visibilityState', {
+      value: visible ? 'visible' : 'hidden',
+      configurable: true,
+    });
+    document.dispatchEvent(new win.Event('visibilitychange'));
+  };
+  const test = () =>
+    [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === (mailbox ? 'Test connection' : 'Validate connection'),
+    );
+  await until(() => settled() && test() && !test().disabled);
+  let before = reads();
+
+  show(false);
+  advance(60);
+  await wait(6000);
+  assert.equal(reads(), before, 'a hidden page requests nothing');
+  show(true);
+  await until(() => reads() === before + 1 && settled());
+
+  holdAction = true;
+  test().click();
+  await until(() => releaseAction);
+  before = reads();
+  advance(60);
+  await wait(2500);
+  assert.equal(reads(), before, 'a running action is not disturbed by a refresh');
+  holdAction = false;
+  releaseAction();
+  await until(() => document.querySelector('.form-message.success.has-content'));
+  await until(() => reads() > before && settled());
+
+  failReads = true;
+  before = reads();
+  advance(6);
+  await until(() => reads() === before + 1 && document.querySelector('.query-refresh-error'));
+  advance(6);
+  await wait(2500);
+  assert.equal(reads(), before + 1, 'a failed refresh doubles the interval');
+  advance(6);
+  await until(() => reads() === before + 2);
   process.exit(0);
 }
 

@@ -74,6 +74,8 @@ for (const scenario of [
   'viewer-account',
   'viewer-password-setup',
   'integration-mailbox-reset',
+  'integration-polling-webhook',
+  'integration-polling-mailbox',
   'form-mailbox',
   'form-filters',
   'form-group',
