@@ -120,3 +120,44 @@ async fn group_summary_work_does_not_scale_with_unrelated_memberships()
     }
     Ok(())
 }
+
+/// Steps of the virtual machine for creating, replacing and removing a group of `members` people
+/// while another group of the same size exists.
+async fn membership_work(members: usize) -> Result<usize, Box<dyn std::error::Error>> {
+    use sqlx::Connection;
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("membership-work.db");
+    let database = crate::database::sqlite::StartupDatabase::open(&path).await?;
+    database.close().await;
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(path);
+    let mut c = SqliteConnection::connect_with(&options).await?;
+    let people: Vec<_> = (0..members)
+        .map(|index| Recipient {
+            email: format!("{index}@example.test"),
+            ..Default::default()
+        })
+        .collect();
+    super::members::add(&mut c, 1, &people).await?;
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = steps.clone();
+    c.lock_handle().await?.set_progress_handler(1, move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        true
+    });
+    super::members::add(&mut c, 2, &people).await?;
+    super::members::remove(&mut c, 2).await?;
+    c.lock_handle().await?.remove_progress_handler();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM targets")
+        .fetch_one(&mut c)
+        .await?;
+    assert_eq!(count, members as i64);
+    Ok(steps.load(Ordering::Relaxed))
+}
+
+#[tokio::test]
+async fn saving_a_group_grows_with_its_members_not_their_square()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (small, large) = (membership_work(500).await?, membership_work(5000).await?);
+    assert!(large <= small * 12, "{small} -> {large} steps");
+    Ok(())
+}

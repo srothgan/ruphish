@@ -10,31 +10,30 @@ fn address(index: i64) -> String {
     format!("batch-{index:04}@example.test")
 }
 
-/// Fails the launch at the last recipient, after complete batches were written.
-async fn reject_last(inspect: &mut Inspector) {
-    let last = address(RECIPIENTS - 1);
+/// Fails every write of `email` to `table`, after the rows before it were written.
+pub(super) async fn reject(inspect: &mut Inspector, table: &str, email: &str) {
     let statements = match inspect {
-        Inspector::Sqlite(_) => vec![format!("CREATE TRIGGER reject_last BEFORE INSERT ON results WHEN NEW.email='{last}' BEGIN SELECT RAISE(ABORT,'injected write failure'); END")],
-        Inspector::Mysql(_) => vec![format!("CREATE TRIGGER reject_last BEFORE INSERT ON results FOR EACH ROW BEGIN IF NEW.email='{last}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected write failure'; END IF; END")],
+        Inspector::Sqlite(_) => vec![format!("CREATE TRIGGER reject_last BEFORE INSERT ON {table} WHEN NEW.email='{email}' BEGIN SELECT RAISE(ABORT,'injected write failure'); END")],
+        Inspector::Mysql(_) => vec![format!("CREATE TRIGGER reject_last BEFORE INSERT ON {table} FOR EACH ROW BEGIN IF NEW.email='{email}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected write failure'; END IF; END")],
         Inspector::Postgres(_) => vec![
             "CREATE FUNCTION reject_last() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected write failure'; END $$".into(),
-            format!("CREATE TRIGGER reject_last BEFORE INSERT ON results FOR EACH ROW WHEN (NEW.email='{last}') EXECUTE FUNCTION reject_last()"),
+            format!("CREATE TRIGGER reject_last BEFORE INSERT ON {table} FOR EACH ROW WHEN (NEW.email='{email}') EXECUTE FUNCTION reject_last()"),
         ],
     };
     for statement in statements {
         inspect.execute(&statement).await;
     }
 }
-async fn accept_last(inspect: &mut Inspector) {
-    let statements: &[&str] = match inspect {
-        Inspector::Postgres(_) => &[
-            "DROP TRIGGER reject_last ON results",
-            "DROP FUNCTION reject_last()",
+pub(super) async fn accept(inspect: &mut Inspector, table: &str) {
+    let statements = match inspect {
+        Inspector::Postgres(_) => vec![
+            format!("DROP TRIGGER reject_last ON {table}"),
+            "DROP FUNCTION reject_last()".into(),
         ],
-        _ => &["DROP TRIGGER reject_last"],
+        _ => vec!["DROP TRIGGER reject_last".into()],
     };
     for statement in statements {
-        inspect.execute(statement).await;
+        inspect.execute(&statement).await;
     }
 }
 
@@ -102,10 +101,10 @@ pub(super) async fn exercise(
                 .await,
         );
     }
-    reject_last(inspect).await;
+    reject(inspect, "results", &address(RECIPIENTS - 1)).await;
     input.idempotency = Some(("batched-Identified".into(), "digest".into()));
     assert!(campaigns.create(actor, input.clone(), now).await.is_err());
-    accept_last(inspect).await;
+    accept(inspect, "results").await;
     for (table, count) in tables.into_iter().zip(before) {
         assert_eq!(
             inspect

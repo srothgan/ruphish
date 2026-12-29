@@ -9,9 +9,6 @@ use ruphish_application::resources::{Error, Recipient};
 use ruphish_domain::reporting::{Mode, ParticipantReference, ParticipantView, RecipientId};
 use std::collections::{HashMap, HashSet};
 
-/// Rows per launch insert. The widest row binds seven values; SQLite accepts 32,766 for one
-/// statement, MySQL and PostgreSQL 65,535.
-pub(crate) const BATCH: usize = 1000;
 /// Stored IDs of a campaign's audience rows by their tracking identifier.
 pub(crate) const AUDIENCE_IDS: &str = "SELECT r_id,id FROM results WHERE campaign_id=?";
 /// Stored IDs of a campaign's participants by their reference.
@@ -297,9 +294,10 @@ fn allocation_from(
 /// The invoking module supplies `resource_error` and an `events::record` writer.
 macro_rules! repository {
     ($connection:ty, $postgres:expr) => {
+        use crate::database::batch::insert;
         use crate::database::events::{NewEvent, Subject};
         use crate::database::participants::{
-            AUDIENCE_IDS, Addressee, BATCH, CAMPAIGN_REMOVAL, EVENT_COUNT, PARTICIPANT_IDS,
+            AUDIENCE_IDS, Addressee, CAMPAIGN_REMOVAL, EVENT_COUNT, PARTICIPANT_IDS,
             RECEIPT, RECEIPT_EXISTS, RESOLVE, SELECT, allocation,
         };
         use ruphish_application::{
@@ -314,32 +312,6 @@ macro_rules! repository {
             sqlx::AssertSqlSafe(crate::sql::placeholders(statement, $postgres))
         }
 
-        /// Insert `rows` in their order, several at a time.
-        async fn insert<T>(
-            c: &mut $connection,
-            into: &str,
-            rows: &[T],
-            mut bind: impl FnMut(
-                &mut sqlx::query_builder::Separated<
-                    '_,
-                    <$connection as sqlx::Connection>::Database,
-                    &'static str,
-                >,
-                &T,
-            ),
-        ) -> Result<(), Error> {
-            for batch in rows.chunks(BATCH) {
-                let mut statement =
-                    sqlx::QueryBuilder::<<$connection as sqlx::Connection>::Database>::new(into);
-                statement.push_values(batch, |mut row, value| bind(&mut row, value));
-                statement
-                    .build()
-                    .execute(&mut *c)
-                    .await
-                    .map_err(super::resource_error)?;
-            }
-            Ok(())
-        }
         /// The IDs the database assigned within `campaign`, by the generated key of each row.
         async fn assigned(
             c: &mut $connection,
@@ -376,7 +348,8 @@ macro_rules! repository {
                         .push_bind(a.recipient.position.clone());
                 },
             )
-            .await?;
+            .await
+            .map_err(super::resource_error)?;
             let ids = assigned(c, AUDIENCE_IDS, campaign).await?;
             let deliveries = audience
                 .iter()
@@ -394,7 +367,8 @@ macro_rules! repository {
                         .push_bind(*due);
                 },
             )
-            .await?;
+            .await
+            .map_err(super::resource_error)?;
             let recipients: Vec<_> = deliveries
                 .iter()
                 .map(|(result, _)| RecipientId::new(*result))
@@ -419,7 +393,8 @@ macro_rules! repository {
                         .push_bind(reference.as_str().to_owned());
                 },
             )
-            .await?;
+            .await
+            .map_err(super::resource_error)?;
             let ids = assigned(c, PARTICIPANT_IDS, campaign).await?;
             let associations = allocated
                 .iter()
@@ -437,6 +412,7 @@ macro_rules! repository {
                 },
             )
             .await
+            .map_err(super::resource_error)
         }
 
         /// The participant allocated for `recipient` in `campaign`; none when the row has

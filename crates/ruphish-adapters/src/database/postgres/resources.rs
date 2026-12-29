@@ -7,6 +7,14 @@ use ruphish_application::{
 };
 use sqlx::{PgConnection, PgPool, Row, postgres::PgRow};
 
+mod members {
+    crate::resources::members::repository!(
+        sqlx::PgConnection,
+        true,
+        "DELETE FROM targets WHERE id IN (SELECT target_id FROM group_targets WHERE group_id=?) AND NOT EXISTS (SELECT 1 FROM group_targets other WHERE other.target_id=targets.id AND COALESCE(other.group_id,0)<>?)"
+    );
+}
+
 #[derive(Clone)]
 /// Resource repository over the startup-owned PostgreSQL pool.
 pub struct Resources {
@@ -202,21 +210,7 @@ fn condition(old: &Resource, expected: Option<&str>) -> Result<(), Error> {
 async fn clear_children(c: &mut PgConnection, kind: Kind, id: i64) -> Result<(), Error> {
     match kind {
         Kind::Group => {
-            // Delete only rows formerly owned by this group and unreferenced elsewhere.
-            let targets: Vec<i64> =
-                sqlx::query_scalar("SELECT target_id FROM group_targets WHERE group_id=$1")
-                    .bind(id)
-                    .fetch_all(&mut *c)
-                    .await
-                    .map_err(storage)?;
-            sqlx::query("DELETE FROM group_targets WHERE group_id=$1")
-                .bind(id)
-                .execute(&mut *c)
-                .await
-                .map_err(storage)?;
-            for target in targets {
-                sqlx::query("DELETE FROM targets WHERE id=$1 AND NOT EXISTS(SELECT 1 FROM group_targets WHERE target_id=$2)").bind(target).bind(target).execute(&mut *c).await.map_err(storage)?;
-            }
+            members::remove(c, id).await.map_err(storage)?;
         }
         Kind::Template => {
             sqlx::query("DELETE FROM attachments WHERE template_id=$1")
@@ -436,26 +430,7 @@ impl Repository for Resources {
         }
         match &value.content {
             Content::Group(targets) => {
-                for t in targets {
-                    let target = sqlx::query(
-                        "INSERT INTO targets(email,first_name,last_name,position) VALUES($1,$2,$3,$4) RETURNING id",
-                    )
-                    .bind(&t.email)
-                    .bind(&t.first_name)
-                    .bind(&t.last_name)
-                    .bind(&t.position)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(storage)?
-                    .insert_id()
-                    .map_err(storage)?;
-                    sqlx::query("INSERT INTO group_targets(group_id,target_id) VALUES($1,$2)")
-                        .bind(id)
-                        .bind(target)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(storage)?;
-                }
+                members::add(&mut tx, id, targets).await.map_err(storage)?;
             }
             Content::Template(t) => {
                 sqlx::query(

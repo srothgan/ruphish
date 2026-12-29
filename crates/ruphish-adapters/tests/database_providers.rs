@@ -21,6 +21,8 @@ mod sent_to;
 use sent_to::selector;
 #[path = "support/fair_turns.rs"]
 mod fair_turns;
+#[path = "support/group_batches.rs"]
+mod group_batches;
 #[path = "support/launch_batches.rs"]
 mod launch_batches;
 #[path = "support/report_scale.rs"]
@@ -1527,6 +1529,7 @@ async fn workflows_with_commit_fault(
     campaign_origins::exercise(db, actor, input.clone(), now).await;
     open_tracking::exercise(db, actor, input.clone(), now).await;
     campaign_freezing::exercise(db, actor, input.clone(), now).await;
+    group_batches::exercise(db, inspect, actor).await;
     launch_batches::exercise(db, inspect, actor, input.clone(), now).await;
     fair_turns::exercise(db, actor, input.clone(), now).await;
     working_hours::exercise(db, inspect, actor, input.clone(), now).await;

@@ -16,6 +16,7 @@
 //! use ruphish_adapters::database::mysql::StartupDatabase;
 //! ```
 
+pub(crate) mod batch;
 mod errors;
 pub(crate) mod events;
 mod health;
