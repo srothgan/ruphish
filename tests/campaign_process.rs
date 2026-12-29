@@ -1050,6 +1050,73 @@ fn worker_continues_other_recipients_after_temporary_permanent_and_unknown_failu
 }
 
 #[test]
+fn profile_keeps_sending_after_storage_fails_once_before_a_submission() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    // The interrupted transaction ends without content; the two messages follow.
+    let smtp = probe_many(3);
+    let body = resources(&base, &smtp.address);
+    let group = read(&base, "/api/groups/1");
+    let update = client()
+        .put(format!("{base}/api/groups/1"))
+        .header("If-Match", format!("\"{}\"", group["revision"]))
+        .bearer_auth("synthetic-bootstrap-token")
+        .json(&json!({"id":1,"name":"Audience","targets":[{"email":"alice@example.test"},{"email":"bob@example.test"}]}))
+        .send()
+        .unwrap();
+    assert!(update.status().is_success());
+    // Reject only the first claim of the first message at its submission marker.
+    sql(
+        &directory,
+        "CREATE TRIGGER fixture_arm BEFORE UPDATE ON ruphish_delivery WHEN NEW.state='submitting' AND NEW.generation=1 AND NEW.result_id=(SELECT min(result_id) FROM ruphish_delivery) BEGIN SELECT RAISE(ABORT,'injected write failure'); END",
+    );
+    let campaign = post(&base, "/api/campaigns/", &body);
+    let id = campaign["id"].as_i64().unwrap();
+    // A preparation lease lasts 900 seconds, so recovery through its expiry cannot pass.
+    let mut recipients = Vec::new();
+    for _ in 0..2 {
+        let mail = smtp
+            .received
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the profile must not wait for the interrupted claim's lease");
+        recipients.extend(
+            ["alice@example.test", "bob@example.test"]
+                .into_iter()
+                .filter(|address| mail.contains(address)),
+        );
+        smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
+    }
+    recipients.sort_unstable();
+    assert_eq!(recipients, ["alice@example.test", "bob@example.test"]);
+    smtp.thread.join().unwrap();
+    let delivery = loop {
+        let delivery = read(&base, &format!("/api/campaigns/{id}/delivery"));
+        if delivery["counts"]["accepted"] == 2 {
+            break delivery;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut attempts: Vec<Vec<&str>> = delivery["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let attempts = item["attempts"].as_array().unwrap();
+            attempts
+                .iter()
+                .map(|attempt| attempt["state"].as_str().unwrap())
+                .collect()
+        })
+        .collect();
+    for states in &mut attempts {
+        states.sort_unstable();
+    }
+    attempts.sort();
+    assert_eq!(attempts, [vec!["accepted"], vec!["accepted", "cancelled"]]);
+    process.stop();
+}
+
+#[test]
 fn campaign_sharing_read_only_and_locked_accounts_hold_at_real_http_boundaries() {
     let directory = workspace();
     let (mut process, base) = start(&directory, &["--disable-mailer"]);

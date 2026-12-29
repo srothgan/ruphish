@@ -22,6 +22,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Start normally on a PostgreSQL database restored with `pg_dump` and `pg_restore`, instead of rejecting its schema as unsupported (#163) (by [@srothgan](https://github.com/srothgan)).
 - Let every account replace its own API key, offer the Viewer role in the account form, and protect the last administrator by permission instead of role name (#115) (by [@srothgan](https://github.com/srothgan)).
 - Show Viewers the saved details instead of disabled forms, and hide hints about creating content they cannot create (#116) (by [@srothgan](https://github.com/srothgan)).
+- Keep a sending profile working when the database is briefly unavailable just before a message is sent, instead of pausing it for up to 15 minutes (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 
