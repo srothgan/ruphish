@@ -109,15 +109,23 @@ async fn prune(c: &mut MySqlConnection, id: i64) -> Result<(), Error> {
 }
 
 /// Fixed origin lookup used inside campaign preparation/launch transactions.
-pub(super) async fn eligible(c: &mut MySqlConnection, value: &str, now: i64) -> Result<i64, Error> {
+pub(super) async fn eligible(
+    c: &mut MySqlConnection,
+    value: &str,
+    now: i64,
+    lock: bool,
+) -> Result<i64, Error> {
     let origin = origin(value, true).map_err(|code| Error::Invalid(code.into()))?;
-    let rows = sqlx::query(
-        "SELECT id,enabled,(SELECT eligible_until FROM ruphish_domain_policy WHERE id=ruphish_domains.id) AS verified_until FROM ruphish_domains WHERE origin=? FOR SHARE",
-    )
-    .bind(origin.value)
-    .fetch_all(&mut *c)
-    .await
-    .map_err(storage)?;
+    let statement = if lock {
+        "SELECT id,enabled,(SELECT eligible_until FROM ruphish_domain_policy WHERE id=ruphish_domains.id) AS verified_until FROM ruphish_domains WHERE origin=? FOR SHARE"
+    } else {
+        "SELECT id,enabled,(SELECT eligible_until FROM ruphish_domain_policy WHERE id=ruphish_domains.id) AS verified_until FROM ruphish_domains WHERE origin=?"
+    };
+    let rows = sqlx::query(statement)
+        .bind(origin.value)
+        .fetch_all(&mut *c)
+        .await
+        .map_err(storage)?;
     let mut selected = None;
     for row in &rows {
         if row.try_get::<bool, _>("enabled").map_err(storage)? {

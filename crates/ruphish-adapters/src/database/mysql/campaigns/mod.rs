@@ -76,6 +76,7 @@ async fn prepare_authorized(
     c: &mut MySqlConnection,
     input: &Create,
     now: i64,
+    lock_domain: bool,
 ) -> Result<Prepared, Error> {
     crate::database::text::bounded(&input.name, 255)?;
     let launch = ruphish_application::campaign::preparation::validate(input, now)?;
@@ -117,7 +118,7 @@ async fn prepare_authorized(
     let url = work
         .run(move || crate::campaigns::preparation::url(&source))
         .await?;
-    let domain_id = crate::database::mysql::domains::eligible(c, &url, now).await?;
+    let domain_id = crate::database::mysql::domains::eligible(c, &url, now, lock_domain).await?;
     let (page, policy) =
         crate::campaigns::preparation::validate_content(work, page, policy, url).await?;
     Ok(Prepared {
@@ -383,7 +384,7 @@ impl Repository for Campaigns {
             .await
             .map_err(storage)?;
         crate::database::mysql::resources::authorize(&mut tx, caller, Permission::Modify).await?;
-        let value = prepare_authorized(&self.content_work, &mut tx, input, now).await?;
+        let value = prepare_authorized(&self.content_work, &mut tx, input, now, false).await?;
         tx.commit()
             .await
             .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
@@ -722,7 +723,7 @@ impl Campaigns {
         {
             return Ok(id);
         }
-        let p = prepare_authorized(&self.content_work, tx, &input, now).await?;
+        let p = prepare_authorized(&self.content_work, tx, &input, now, true).await?;
         let created = stamp(now)?;
         let launch = stamp(p.launch)?;
         let end = input
