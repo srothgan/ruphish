@@ -3,6 +3,7 @@
 pub(crate) mod accounts;
 mod attribution;
 pub(crate) mod campaigns;
+mod dialect;
 pub(crate) mod domains;
 mod engagement;
 mod event_edit;

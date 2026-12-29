@@ -29,6 +29,7 @@ mod postgres_config;
 #[cfg(test)]
 mod security_tests;
 mod sessions;
+pub(crate) mod shared;
 pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;
