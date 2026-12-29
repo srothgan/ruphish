@@ -7,6 +7,7 @@ use serde_json::value::RawValue;
 use std::{
     fmt,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 #[derive(Clone, Default)]
@@ -38,6 +39,27 @@ impl Logging {
     }
 }
 
+/// How fast one background worker sends.
+#[derive(Clone, Default)]
+pub(crate) struct Sending {
+    send_interval_ms: Option<u64>,
+}
+impl Sending {
+    /// Shortest time between the starts of two messages of one sending profile, or of two
+    /// deliveries to one webhook.
+    pub(crate) fn send_interval(&self) -> Duration {
+        Duration::from_millis(self.send_interval_ms.unwrap_or(500))
+    }
+    fn validate(&self, group: &str) -> Result<(), ConfigError> {
+        if self.send_interval() > Duration::from_secs(60) {
+            return Err(ConfigError::Invalid(format!(
+                "{group}.send_interval_ms must be between 0 and 60000"
+            )));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Config {
     pub(crate) domain_verification: ruphish_adapters::domain_verification::Config,
@@ -50,6 +72,8 @@ pub(crate) struct Config {
     pub(crate) mysql: Option<ruphish_adapters::database::MySqlConfig>,
     pub(crate) contact_address: String,
     pub(crate) logging: Logging,
+    pub(crate) smtp: Sending,
+    pub(crate) webhooks: Sending,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -122,6 +146,8 @@ impl Config {
             .rotation()
             .validate()
             .map_err(|error| ConfigError::Invalid(error.to_string()))?;
+        self.smtp.validate("smtp")?;
+        self.webhooks.validate("webhooks")?;
         self.database()?;
         for (selected, name, server) in [
             (mode.admin(), "admin_server", &self.admin),
@@ -287,6 +313,8 @@ impl Apply for Config {
                 Ok(())
             }
             "logging" => merge(&mut self.logging, value.get().as_bytes()),
+            "smtp" => merge(&mut self.smtp, value.get().as_bytes()),
+            "webhooks" => merge(&mut self.webhooks, value.get().as_bytes()),
             "test_flag" => {
                 let mut flag = false;
                 scalar(&mut flag, value)
@@ -325,6 +353,15 @@ impl Apply for Logging {
             "max_size_bytes" => scalar(&mut self.max_size_bytes, value),
             "max_files" => scalar(&mut self.max_files, value),
             _ => Err(de::Error::custom("Unknown logging configuration field")),
+        }
+    }
+}
+
+impl Apply for Sending {
+    fn apply(&mut self, name: &str, value: &RawValue) -> Result<(), serde_json::Error> {
+        match name {
+            "send_interval_ms" => scalar(&mut self.send_interval_ms, value),
+            _ => Err(de::Error::custom("Unknown sending configuration field")),
         }
     }
 }

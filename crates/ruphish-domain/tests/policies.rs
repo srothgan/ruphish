@@ -47,17 +47,17 @@ fn webhook_policy_combines_transport_evidence_budget_and_delay() {
         Some(503),
         Some(504),
     ] {
-        let decision = webhook_decision("webhook_failed", status, 7, 31);
+        let decision = webhook_decision("webhook_failed", status, None, 7, 31);
         assert_eq!(decision.state, "retry");
         assert_eq!(decision.delay, 3601);
         assert_eq!(
-            webhook_decision("webhook_failed", status, 8, 0).state,
+            webhook_decision("webhook_failed", status, None, 8, 0).state,
             "failed"
         );
     }
     for status in [Some(400), Some(401), Some(403), Some(404), Some(501)] {
         assert_eq!(
-            webhook_decision("webhook_failed", status, 1, 0).state,
+            webhook_decision("webhook_failed", status, None, 1, 0).state,
             "failed"
         );
     }
@@ -66,13 +66,31 @@ fn webhook_policy_combines_transport_evidence_budget_and_delay() {
         "webhook_signing_failed",
         "configuration_changed",
     ] {
-        assert_eq!(webhook_decision(code, None, 1, 0).state, "failed");
+        assert_eq!(webhook_decision(code, None, None, 1, 0).state, "failed");
     }
     assert_eq!(
-        webhook_decision("accepted", Some(204), 8, 0).state,
+        webhook_decision("accepted", Some(204), None, 8, 0).state,
         "accepted"
     );
-    assert_eq!(webhook_decision("webhook_failed", None, 1, 29).delay, 89);
+    assert_eq!(
+        webhook_decision("webhook_failed", None, None, 1, 29).delay,
+        89
+    );
+    // Only an overloaded receiver pauses its other events, for the time it asks for within reason.
+    for (status, retry_after, pause, delay) in [
+        (Some(429), None, Some(60), 60),
+        (Some(429), Some(5), Some(5), 60),
+        (Some(429), Some(0), Some(1), 60),
+        (Some(429), Some(600), Some(600), 600),
+        (Some(429), Some(i64::MAX), Some(3600), 3600),
+        (Some(503), None, None, 60),
+        (Some(503), Some(600), Some(600), 600),
+        (Some(500), Some(600), None, 60),
+        (None, None, None, 60),
+    ] {
+        let decision = webhook_decision("webhook_failed", status, retry_after, 1, 0);
+        assert_eq!((decision.pause, decision.delay), (pause, delay));
+    }
     assert_eq!(mailbox_delay(true, 300, 8), 300);
     assert_eq!(mailbox_delay(false, 300, 0), 60);
     assert_eq!(mailbox_delay(false, 300, 1), 120);

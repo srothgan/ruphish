@@ -73,6 +73,19 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
     inspect.execute("INSERT INTO campaigns(id,user_id,name,status) VALUES(41,1,'Other creator','In progress'); INSERT INTO results(id,campaign_id,user_id,r_id,email) VALUES(41,41,1,'other-owner','person@example.test');").await;
     inspect.attribute_audience().await;
     inspect.execute("INSERT INTO events(id,campaign_id,participant_id,time,kind,source) SELECT 41,41,participant_id,'2026-01-01T00:00:00Z','link_clicked','public' FROM ruphish_participant_recipients WHERE result_id=41; DELETE FROM ruphish_webhook_jobs; INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT webhook_id,revision,41 FROM ruphish_webhook_state;").await;
+    // An endpoint that has to wait leaves its jobs untouched for the others to be delivered.
+    let now = ruphish_application::datetime::now().as_second();
+    let none = repo.claim_webhook(now, &[own.id, other.id]).await.unwrap();
+    assert!(none.is_none());
+    assert_eq!(
+        inspect
+            .scalar("SELECT count(*) FROM ruphish_webhook_jobs WHERE state='queued' AND attempt=0")
+            .await,
+        2
+    );
+    let claim = repo.claim_webhook(now, &[own.id]).await.unwrap().unwrap();
+    assert_eq!(claim.webhook, other.id);
+    inspect.execute("DELETE FROM ruphish_webhook_attempts; UPDATE ruphish_webhook_jobs SET state='queued',attempt=0,lease=0").await;
     // Configuration ownership does not bind delivery to the creator's session or campaigns.
     let locked = accounts
         .write(
@@ -93,7 +106,7 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
         .unwrap()
         .unwrap();
     assert!(repo.webhooks(OWNER).await.is_err());
-    repo.deliver_webhooks().await.unwrap();
+    deliver_webhooks(repo.as_ref()).await.unwrap();
     assert_eq!(
         inspect
             .scalar("SELECT count(*) FROM ruphish_webhook_attempts WHERE finished IS NOT NULL")
@@ -112,7 +125,7 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
         .await;
     let (removed, delivered) = tokio::join!(
         accounts.write(ADMIN, auth::Write::Delete(locked.identity.id)),
-        repo.deliver_webhooks()
+        deliver_webhooks(repo.as_ref())
     );
     removed.unwrap();
     delivered.unwrap();
@@ -175,7 +188,7 @@ async fn held_webhook_leaves_others_deliverable(db: &Database, inspect: &mut Ins
             "BEGIN; SELECT id FROM webhooks WHERE id={held} FOR UPDATE"
         ))
         .await;
-    repo.deliver_webhooks().await.unwrap();
+    deliver_webhooks(repo.as_ref()).await.unwrap();
     inspect.execute("COMMIT").await;
     let finished = |comparison: &str| {
         format!(

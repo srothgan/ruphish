@@ -178,17 +178,17 @@ async fn enforce(
     // The restricted campaign is due first and shares its profile with this one.
     input.schedule.working_hours = None;
     let open = store.create(actor, input.clone(), now + 1).await.unwrap();
-    let other = store.claim(now + 1).await.unwrap().unwrap();
+    let other = store.claim(now + 1, &[]).await.unwrap().unwrap();
     assert_eq!(
         other.campaign_id, open.id,
         "a closed campaign blocks nobody"
     );
     assert!(store.arm(&other, now + 1).await.unwrap());
     store.finish(&other, Ok(()), now + 1).await.unwrap();
-    assert!(store.claim(opens - 1).await.unwrap().is_none());
+    assert!(store.claim(opens - 1, &[]).await.unwrap().is_none());
 
     // A temporary failure while open: the retry comes due inside the window.
-    let first = store.claim(opens).await.unwrap().unwrap();
+    let first = store.claim(opens, &[]).await.unwrap().unwrap();
     assert_eq!(first.campaign_id, restricted.id);
     assert!(store.arm(&first, opens).await.unwrap());
     let temporary = campaign::DeliveryFailure::new(
@@ -205,10 +205,10 @@ async fn enforce(
     assert!((opens..closes).contains(&due));
 
     // Hours close between the claim and the submission.
-    let late = store.claim(closes - 1).await.unwrap().unwrap();
+    let late = store.claim(closes - 1, &[]).await.unwrap().unwrap();
     assert!(!store.arm(&late, closes).await.unwrap());
     assert!(store.release(&late, closes).await.unwrap());
-    assert!(store.claim(closes).await.unwrap().is_none());
+    assert!(store.claim(closes, &[]).await.unwrap().is_none());
     let waiting = delivery().await;
     assert_eq!(
         (waiting.state.as_str(), waiting.due, waiting.retries),
@@ -239,9 +239,9 @@ async fn enforce(
         )
         .await
         .unwrap();
-    assert!(store.claim(closes + 1).await.unwrap().is_none());
-    assert!(store.claim(tomorrow - 1).await.unwrap().is_none());
-    let next = store.claim(tomorrow).await.unwrap().unwrap();
+    assert!(store.claim(closes + 1, &[]).await.unwrap().is_none());
+    assert!(store.claim(tomorrow - 1, &[]).await.unwrap().is_none());
+    let next = store.claim(tomorrow, &[]).await.unwrap().unwrap();
     assert_eq!(next.campaign_id, restricted.id);
 
     // Damage found after the claim holds the message, and only this campaign.
@@ -254,7 +254,7 @@ async fn enforce(
     assert!(!store.arm(&next, tomorrow).await.unwrap());
     assert!(store.release(&next, tomorrow).await.unwrap());
     let healthy = store.create(actor, input, tomorrow).await.unwrap();
-    let claim = store.claim(tomorrow).await.unwrap().unwrap();
+    let claim = store.claim(tomorrow, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, healthy.id);
     store
         .complete(actor, restricted.id, tomorrow)

@@ -10,11 +10,18 @@ use crate::shared::datetime::display::parse_input;
 use crate::shared::feedback::Message;
 use crate::tr;
 use crate::trs;
-use leptos::{prelude::*, task::spawn_local_scoped_with_cancellation as spawn_local};
+use leptos::{
+    leptos_dom::helpers::{TimeoutHandle, set_timeout_with_handle},
+    prelude::*,
+    task::spawn_local_scoped_with_cancellation as spawn_local,
+};
 use leptos_router::hooks::{use_navigate, use_params_map, use_query_map};
 use ruphish_contracts::reporting::Filter;
 use ruphish_domain::reporting::SortDirection;
 use serde_json::Value;
+
+/// How long typing must pause before the recipient filter searches.
+const TYPING_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
 
 pub(crate) fn page(api: Api) -> impl IntoView {
     let params = use_params_map();
@@ -193,15 +200,34 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             option_state.try_update(|state| state.finish(request, result));
         });
     };
-    {
-        Effect::new(move |_| {
-            let search = option_search.get();
-            let request = option_state.try_update(|state| state.search(search));
-            if let Some(request) = request {
-                fetch_options(request);
+    // Each page of choices is a complete report, so only a finished search requests one.
+    let typing = StoredValue::new(None::<TimeoutHandle>);
+    let stop_typing = move || {
+        typing.update_value(|timer| {
+            if let Some(timer) = timer.take() {
+                timer.clear();
             }
         });
-    }
+    };
+    on_cleanup(stop_typing);
+    Effect::new(move |opened: Option<()>| {
+        let search = option_search.get();
+        stop_typing();
+        let Some(request) = option_state.try_update(|state| state.search(search)) else {
+            return;
+        };
+        if opened.is_none() {
+            fetch_options(request);
+        } else {
+            // The timer runs outside of this effect. Its search still belongs to the effect, so the
+            // next search and leaving the page cancel it.
+            let Some(owner) = Owner::current() else {
+                return;
+            };
+            let search = move || owner.with(|| fetch_options(request));
+            typing.set_value(set_timeout_with_handle(search, TYPING_DELAY).ok());
+        }
+    });
     let more_options = move |retry: bool| {
         if let Some(Some(request)) = option_state.try_update(|state| state.more(retry)) {
             fetch_options(request);

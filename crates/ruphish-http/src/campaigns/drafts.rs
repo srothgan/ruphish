@@ -146,10 +146,9 @@ async fn launch(c: Context, Path(id): Path<i64>, body: Bytes) -> Result<Response
         .await
         .map_err(draft_error)?;
     let lookup = Lookup::from_identities(campaign.identities);
-    let campaign = campaign.record;
     response(
         StatusCode::OK,
-        &super::encode_campaign(&campaign, &lookup, now)?,
+        &super::encode_header(&campaign.record, &lookup),
         None,
     )
 }

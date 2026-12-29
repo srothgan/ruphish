@@ -334,4 +334,6 @@ The receiver acknowledges acceptance with any 2xx status, for example `204 No Co
 
 Deduplicate ordinary events by `X-Ruphish-Event-ID`, scoped to the source installation. Delivery may repeat and arrive out of order. A timeout can occur after the receiver has accepted the event. Persist acceptance before returning success.
 
-Requests have a ten-second deadline and do not follow redirects. Network failures and HTTP 408, 429, 500, 502, 503, and 504 can be retried. Editing a configuration cancels queued work for its previous revision; an in-flight request can still finish.
+Requests have a ten-second deadline and do not follow redirects. Network failures and HTTP 408, 429, 500, 502, 503, and 504 can be retried, with at most eight attempts for each event. Editing a configuration cancels queued work for its previous revision; an in-flight request can still finish.
+
+An endpoint receives one request at a time and, by default, at most two per second; the host can change this [speed](../administration/hosting-and-maintenance/configuration-reference.md#webhook-delivery-speed). Answer 429, or 503 with `Retry-After`, to pause all requests to the endpoint. `Retry-After` can hold seconds or a date and counts for up to one hour. A 429 without it pauses the endpoint for the retry delay of the rejected event. Waiting events keep all their attempts.

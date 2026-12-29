@@ -92,7 +92,7 @@ impl Api {
         token: &str,
         key: &str,
         value: &Value,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<i64, ApiError> {
         let i18n = self.i18n;
 
         if !self.active() {
@@ -112,13 +112,13 @@ impl Api {
             .await
             .map_err(|_| uncertain())?;
         let value = self.response(path, response).await?;
-        if value["id"].as_i64().is_none_or(|id| id <= 0) {
+        let Some(id) = value["id"].as_i64().filter(|id| *id > 0) else {
             return Err(uncertain());
-        }
+        };
         #[cfg(feature = "demo")]
         self.notifications
             .show(crate::shared::components::DemoNotice::Launched);
-        Ok(value)
+        Ok(id)
     }
     pub(crate) async fn resource(
         self,

@@ -48,6 +48,7 @@ path = "../../tests/startup_process.rs"
 workspace = true
 
 [dev-dependencies]
+async-trait = "0.1.92"
 brotli = "9.1.1"
 flate2 = "1.1.10"
 hex = "0.4.3"
@@ -62,7 +63,7 @@ sha2 = "0.11.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tempfile = "3.27.0"
 time = { version = "0.3", features = ["formatting", "parsing"] }
-tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "test-util"] }
 toml = "1"
 zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

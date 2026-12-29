@@ -139,6 +139,7 @@ fn demo_responses_decode_through_the_existing_contracts() {
     ] {
         decode::<campaign_reads::Draft>(&values, state);
     }
+    decode::<campaign_reads::Header>(&values, "launch");
     decode::<settings::Settings>(&values, "/api/settings");
     decode::<settings::ClosureResult>(&values, "closure");
     decode::<Vec<auth::UserSummary>>(&values, "/api/users/");

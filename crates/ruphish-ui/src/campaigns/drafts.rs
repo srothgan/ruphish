@@ -1,9 +1,8 @@
 //! Durable campaign drafts use the shared management surface and request lifecycle.
 use crate::api::client::Api;
-use crate::campaigns::pages::array;
-use crate::campaigns::pages::text;
+use crate::campaigns::choices::{Choices, name};
 use crate::campaigns::queries::CampaignQueries;
-use crate::campaigns::working_hours::{entered, view::WorkingHoursDetails};
+use crate::campaigns::working_hours::view::WorkingHoursDetails;
 use crate::shared::components::*;
 use crate::shared::feedback::Message;
 use crate::shared::tasks::ViewTasks;
@@ -11,7 +10,15 @@ use crate::tr;
 use crate::trs;
 use leptos::prelude::*;
 use leptos_router::hooks::{use_navigate, use_params_map};
-use serde_json::{Value, json};
+use ruphish_contracts::campaign::{
+    reads,
+    request::{DraftCreate, DraftWrite},
+};
+use ruphish_domain::{
+    campaign::draft::{Configuration, LocalTime},
+    datetime,
+};
+use serde_json::json;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Persistence {
@@ -20,21 +27,17 @@ pub(crate) struct Persistence {
     pub id: Signal<String>,
     pub revision: Signal<Option<i64>>,
     pub saved_generation: Signal<u64>,
-    pub modified: Signal<Value>,
+    pub modified: Signal<Option<String>>,
     pub attribution: Signal<ruphish_contracts::attribution::Attribution>,
     pub unconfirmed: Signal<bool>,
     pub saving: RwSignal<bool>,
     pub write_error: RwSignal<Option<crate::api::error::ApiError>>,
 }
 impl Persistence {
-    pub fn new(api: Api, saved: Option<&Value>) -> Result<Self, String> {
+    pub fn new(api: Api, saved: Option<reads::Draft>) -> Result<Self, String> {
         use super::persistence_state::PersistenceState;
         let initial = match saved {
-            Some(saved) => {
-                let parsed =
-                    serde_json::from_value(saved.clone()).map_err(|_| api.invalid_read())?;
-                PersistenceState::loaded(parsed).ok_or_else(|| api.invalid_read())?
-            }
+            Some(saved) => PersistenceState::loaded(saved).ok_or_else(|| api.invalid_read())?,
             None => PersistenceState::default(),
         };
         let state = RwSignal::new(initial);
@@ -49,7 +52,7 @@ impl Persistence {
                 state.with(PersistenceState::saved_generation)
             }),
             modified: Signal::derive(move || {
-                state.with(|s| json!(s.confirmed().and_then(|r| r.modified.clone())))
+                state.with(|s| s.confirmed().and_then(|r| r.modified.clone()))
             }),
             attribution: Signal::derive(move || {
                 state.with(|s| {
@@ -66,13 +69,12 @@ impl Persistence {
     pub fn accept(
         self,
         api: Api,
-        saved: &Value,
+        saved: reads::Draft,
         generation: u64,
     ) -> Result<(), crate::api::error::ApiError> {
-        let record = serde_json::from_value(saved.clone()).map_err(|_| api.invalid_read_err())?;
         if !self
             .state
-            .try_update(|s| s.accept(record, generation))
+            .try_update(|s| s.accept(saved, generation))
             .unwrap_or(false)
         {
             return Err(api.invalid_read_err());
@@ -86,14 +88,14 @@ impl Persistence {
         token: &str,
         state: &crate::campaigns::draft_state::Draft,
         step: usize,
-    ) -> Result<Value, String> {
-        let configuration =
-            serde_json::from_value(state.value.clone()).map_err(|_| api.invalid_read())?;
-        let create = serde_json::to_value(ruphish_contracts::campaign::request::DraftCreate {
-            configuration,
+    ) -> Result<(), String> {
+        let create = DraftCreate {
+            configuration: state.value.clone(),
             step: i64::try_from(step).map_err(|_| api.invalid_read())?,
-        })
-        .map_err(|_| api.invalid_read())?;
+        };
+        let record = |saved| {
+            serde_json::from_value::<reads::Draft>(saved).map_err(|_| api.invalid_read_err())
+        };
         if self.state.with_untracked(|s| s.is_new()) {
             let key = crate::campaigns::pages::random_key()
                 .map_err(|_| crate::tr!(ui.cannot_generate_a_secure_launch_key)())?;
@@ -102,44 +104,43 @@ impl Persistence {
         self.saving.set(true);
         let result = async {
             if let Some((key, body)) = self.state.with_untracked(|s| s.creation()) {
-                let saved = api
-                    .create_response("/api/campaign-drafts", token, &key, &body)
-                    .await?;
-                let parsed: ruphish_contracts::campaign::reads::Draft =
-                    serde_json::from_value(saved.clone()).map_err(|_| api.invalid_read_err())?;
+                let saved = record(
+                    api.create_response("/api/campaign-drafts", token, &key, &json!(body))
+                        .await?,
+                )?;
                 if !self
                     .state
-                    .try_update(|s| s.created(parsed.id))
+                    .try_update(|s| s.created(saved.id))
                     .unwrap_or(false)
                 {
                     return Err(api.invalid_read_err());
                 }
-                if saved["configuration"] == create["configuration"]
-                    && saved["step"] == create["step"]
-                    && parsed.campaign_id.is_none()
+                if Configuration::from(saved.configuration.clone()) == create.configuration
+                    && saved.step == create.step
+                    && saved.campaign_id.is_none()
                 {
                     return Ok(saved);
                 }
             }
-            let mut body = create;
-            body["revision"] = json!(self.revision.get_untracked());
+            let body = DraftWrite {
+                revision: self.revision.get_untracked(),
+                configuration: create.configuration,
+                step: create.step,
+            };
             api.resource_response(
                 "PUT",
                 &format!("/api/campaign-drafts/{}", self.id.get_untracked()),
                 token,
-                Some(&body),
+                Some(&json!(body)),
                 None,
             )
             .await
-            .map(|(saved, _)| saved)
+            .and_then(|(saved, _)| record(saved))
         }
         .await
-        .and_then(|saved| {
-            self.accept(api, &saved, state.generation)?;
-            Ok(saved)
-        });
+        .and_then(|saved| self.accept(api, saved, state.generation));
         self.saving.set(false);
-        let saved = result.map_err(|error| {
+        result.map_err(|error| {
             if matches!(error.status, 400 | 401 | 403 | 422) {
                 self.state.update(|s| s.rejected());
             }
@@ -147,7 +148,7 @@ impl Persistence {
             error.message
         })?;
         self.queries.draft_saved(&self.id.get_untracked());
-        Ok(saved)
+        Ok(())
     }
 }
 
@@ -175,7 +176,7 @@ fn edit(api: Api, token: String, id: String) -> impl IntoView {
     let id = StoredValue::new(id);
     let token = StoredValue::new(token);
     let tasks = ViewTasks::default();
-    let data = RwSignal::new(None::<Value>);
+    let data = RwSignal::new(None::<reads::Draft>);
     let load_error = RwSignal::new(None::<crate::api::error::ApiError>);
     let loading = RwSignal::new(false);
     let refresh = RwSignal::new(0u64);
@@ -188,7 +189,7 @@ fn edit(api: Api, token: String, id: String) -> impl IntoView {
             match CampaignQueries::read_draft(api, &id.get_value()).await {
                 Ok(v) => {
                     load_error.set(None);
-                    if let Some(campaign) = v["campaign_id"].as_i64() {
+                    if let Some(campaign) = v.campaign_id {
                         navigate(
                             &format!("/campaigns/{campaign}/delivery"),
                             Default::default(),
@@ -216,10 +217,10 @@ fn edit(api: Api, token: String, id: String) -> impl IntoView {
                 data.get()
                     .map(|saved| {
                         view! {
-                            <crate::campaigns::pages::CreateCampaign
+                            <crate::campaigns::editor::CampaignEditor
                                 api=api
                                 token=token.get_value()
-                                initial=Some(saved["configuration"].clone())
+                                initial=None
                                 saved=Some(saved)
                             />
                         }
@@ -241,16 +242,45 @@ fn edit(api: Api, token: String, id: String) -> impl IntoView {
         </ReadBoundary>
     }
 }
+/// The current name of a selected resource; empty while none is selected.
+fn resource(rows: &[crate::resources::inventory::SummaryRow], id: i64) -> String {
+    match name(rows, id) {
+        Some(name) => name.to_owned(),
+        None if id > 0 => crate::tr!(ui.unavailable)(),
+        None => String::new(),
+    }
+}
+fn groups(choices: &Choices, draft: &Configuration) -> String {
+    let names = draft.selection.groups.iter().map(|group| {
+        name(&choices.groups, group.id)
+            .map_or_else(|| crate::tr!(ui.missing_draft_resource)(), str::to_owned)
+    });
+    names.collect::<Vec<_>>().join(", ")
+}
+fn entered_time(time: &Option<LocalTime>) -> String {
+    let Some(time) = time else {
+        return crate::tr!(ui.not_set)();
+    };
+    match datetime::resolve_local(&time.local, &time.time_zone) {
+        Ok(at) => crate::shared::datetime::display::instant(&datetime::utc(at).into()),
+        Err(_) => crate::tr!(ui.time_not_recorded)(),
+    }
+}
 fn read_only(api: Api, token: String, id: String) -> impl IntoView {
     let queries = expect_context::<CampaignQueries>();
     let id = StoredValue::new(id);
     let read = queries.draft.observe(move || id.get_value());
-    let saved = Signal::derive(move || read.data.get().unwrap_or(Value::Null));
-    let confirmed = Signal::derive(move || read.data.with(Option::is_some));
-    let config = Signal::derive(move || saved.get()["configuration"].clone());
+    let saved = read.data;
+    let confirmed = Signal::derive(move || saved.with(Option::is_some));
+    let config = Memo::new(move |_| {
+        saved
+            .get()
+            .map(|draft| Configuration::from(draft.configuration))
+            .unwrap_or_default()
+    });
     let token = StoredValue::new(token);
     let resources = CampaignQueries::resources(false);
-    let names = Signal::derive(move || resources.data.get().unwrap_or(Value::Null));
+    let names = Signal::derive(move || resources.data.get().unwrap_or_default());
     let names_known = Signal::derive(move || resources.data.with(Option::is_some));
     let tasks = ViewTasks::default();
     let busy = RwSignal::new(false);
@@ -266,7 +296,7 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
     let navigate = use_navigate();
     let redirect = navigate.clone();
     Effect::new(move |_| {
-        if let Some(campaign) = saved.get()["campaign_id"].as_i64() {
+        if let Some(campaign) = saved.with(|s| s.as_ref().and_then(|s| s.campaign_id)) {
             redirect(
                 &format!("/campaigns/{campaign}/delivery"),
                 Default::default(),
@@ -276,7 +306,7 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
     let can_edit = crate::account::access::can_modify();
     let i18n = crate::localization::use_i18n();
     let title = Signal::derive(move || {
-        let name = text(&config.get(), "name");
+        let name = config.with(|c| c.name.clone());
         if name.is_empty() {
             leptos_i18n::t_string!(i18n, ui.untitled_campaign).to_owned()
         } else {
@@ -318,6 +348,23 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
             busy.set(false);
         });
     });
+    let selected = move |label: Signal<String>, read: fn(&Choices, &Configuration) -> String| {
+        view! {
+            <DetailText
+                label=label
+                value=Signal::derive(move || {
+                    if names_known.get() {
+                        names.with(|names| config.with(|config| read(names, config)))
+                    } else {
+                        crate::tr!(ui.unavailable)()
+                    }
+                })
+            />
+        }
+    };
+    let time = move |label: Signal<String>, read: fn(&Configuration) -> &Option<LocalTime>| {
+        view! { <DetailField label=label>{move || config.with(|c| entered_time(read(c)))}</DetailField> }
+    };
     let content = view! {
         <ManagementPage>
             <BackLink href="/campaigns">{tr!(ui.back_to_campaigns)}</BackLink>
@@ -330,7 +377,7 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
                     on_delete=Callback::new(move |()| {
                         delete_error.set(None);
                         message.clear();
-                        deleting.set(saved.get_untracked()["revision"].as_i64())
+                        deleting.set(saved.with_untracked(|s| s.as_ref().map(|s| s.revision)))
                     })
                 />
             </PageHeader>
@@ -358,121 +405,40 @@ fn read_only(api: Api, token: String, id: String) -> impl IntoView {
                                         </StatusBadge>
                                     </DetailField>
 
-                                    {[
-                                        ("template", trs!(ui.email_template)),
-                                        ("page", trs!(ui.landing_page)),
-                                        ("smtp", trs!(ui.sending_profile)),
-                                    ]
-                                        .into_iter()
-                                        .map(move |(key, label)| {
-                                            view! {
-                                                <div>
-                                                    <dt>{move || label.get()}</dt>
-                                                    <dd>
-                                                        {move || {
-                                                            let selected = config.get()["selection"][key]["id"].clone();
-                                                            if !names_known.get() {
-                                                                return leptos_i18n::t_string!(i18n,ui.unavailable)
-                                                                    .to_owned();
-                                                            }
-                                                            array(&names.get(), key)
-                                                                .iter()
-                                                                .find(|v| v["id"] == selected)
-                                                                .map(|v| text(v, "name"))
-                                                                .unwrap_or_else(|| {
-                                                                    if selected.as_i64().is_some_and(|id| id > 0) {
-                                                                        leptos_i18n::t_string!(i18n,ui.unavailable).to_owned()
-                                                                    } else {
-                                                                        crate::tr!(ui.not_set)()
-                                                                    }
-                                                                })
-                                                        }}
-                                                    </dd>
-                                                </div>
-                                            }
-                                        })
-                                        .collect_view()}
-                                    <DetailText
-                                        label=trs!(ui.recipient_groups)
-                                        value=Signal::derive(move || {
-                                            if !names_known.get() {
-                                                return leptos_i18n::t_string!(i18n,ui.unavailable)
-                                                    .to_owned();
-                                            }
-                                            array(&config.get()["selection"], "groups")
-                                                .iter()
-                                                .map(|selected| {
-                                                    array(&names.get(), "groups")
-                                                        .iter()
-                                                        .find(|v| v["id"] == selected["id"])
-                                                        .map(|v| text(v, "name"))
-                                                        .unwrap_or_else(|| crate::tr!(ui.missing_draft_resource)())
-                                                })
-                                                .collect::<Vec<_>>()
-                                                .join(", ")
-                                        })
-                                    />
+                                    {selected(
+                                        trs!(ui.email_template),
+                                        |c, v| resource(&c.templates, v.selection.template.id),
+                                    )}
+                                    {selected(
+                                        trs!(ui.landing_page),
+                                        |c, v| resource(&c.pages, v.selection.page.id),
+                                    )}
+                                    {selected(
+                                        trs!(ui.sending_profile),
+                                        |c, v| resource(&c.profiles, v.selection.smtp.id),
+                                    )}
+                                    {selected(trs!(ui.recipient_groups), groups)}
                                     <DetailText
                                         label=trs!(ui.public_url)
-                                        value=Signal::derive(move || text(&config.get(), "url"))
+                                        value=Signal::derive(move || config.with(|c| c.url.clone()))
                                     />
                                 </DetailGrid>
                             </DetailSection> <DetailSection title=trs!(ui.schedule)>
                                 <DetailGrid>
-                                    {[
-                                        ("launch_local", trs!(ui.launch_time)),
-                                        (
-                                            "send_by_local",
-                                            trs!(ui.initial_distribution_end_optional),
-                                        ),
-                                        (
-                                            crate::campaigns::completion::FIELD,
-                                            trs!(completion.title),
-                                        ),
-                                    ]
-                                        .into_iter()
-                                        .map(move |(key, label)| {
-                                            view! {
-                                                <div>
-                                                    <dt>{move || label.get()}</dt>
-                                                    <dd>
-                                                        {move || {
-                                                            let value = config.get();
-                                                            let time = &value[key];
-                                                            if time.is_null() {
-                                                                crate::tr!(ui.not_set)()
-                                                            } else {
-                                                                match ruphish_domain::datetime::resolve_local(
-                                                                    &text(time, "local"),
-                                                                    &text(time, "time_zone"),
-                                                                ) {
-                                                                    Ok(time) => {
-                                                                        crate::shared::datetime::display::instant(
-                                                                            &json!(ruphish_domain::datetime::utc(time)),
-                                                                        )
-                                                                    }
-                                                                    Err(_) => crate::tr!(ui.time_not_recorded)(),
-                                                                }
-                                                            }
-                                                        }}
-                                                    </dd>
-                                                </div>
-                                            }
-                                        })
-                                        .collect_view()}
+                                    {time(trs!(ui.launch_time), |v| &v.launch_local)}
+                                    {time(
+                                        trs!(ui.initial_distribution_end_optional),
+                                        |v| &v.send_by_local,
+                                    )} {time(trs!(completion.title), |v| &v.complete_by_local)}
                                     <WorkingHoursDetails hours=Signal::derive(move || {
-                                        config.with(entered)
+                                        config.with(|c| c.working_hours.clone())
                                     }) />
                                 </DetailGrid>
                             </DetailSection>
                             <AttributionInfo value=Signal::derive(move || {
                                 saved
-                                    .with(|value| {
-                                        <ruphish_contracts::attribution::Attribution as serde::Deserialize>::deserialize(
-                                                value,
-                                            )
-                                            .unwrap_or_default()
-                                    })
+                                    .with(|s| s.as_ref().map(|s| s.attribution.clone()))
+                                    .unwrap_or_default()
                             }) />
                         </DetailCard>
                     </Show>

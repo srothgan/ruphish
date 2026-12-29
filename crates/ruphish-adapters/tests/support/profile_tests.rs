@@ -156,7 +156,7 @@ async fn exercise(db: &Database) {
     );
     let claim = db
         .campaigns()
-        .claim(now + 6)
+        .claim(now + 6, &[])
         .await
         .unwrap()
         .expect("Existing launched deliveries remain claimable");

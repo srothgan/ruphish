@@ -201,7 +201,7 @@ impl Inspector {
         work
     }
 
-    async fn seed_numbers(&mut self, size: i64) {
+    pub(super) async fn seed_numbers(&mut self, size: i64) {
         self.execute("CREATE TABLE work_numbers(n BIGINT PRIMARY KEY)")
             .await;
         self.execute("INSERT INTO work_numbers VALUES(1)").await;
@@ -515,11 +515,36 @@ async fn postgres_fairness_query_work() {
     }
 }
 
+/// The statement choosing the next message, or checking a `chosen` one again.
+fn choice(
+    inspect: &Inspector,
+    now: i64,
+    (closed, waiting): (&str, &str),
+    chosen: Option<i64>,
+) -> String {
+    let statement = match (inspect, chosen) {
+        (Inspector::Sqlite(_), _) => sqlite_worker::CANDIDATE,
+        (Inspector::Mysql(_), None) => mysql_worker::CANDIDATE,
+        (Inspector::Mysql(_), Some(_)) => mysql_worker::RECHECK,
+        (Inspector::Postgres(_), None) => postgres_worker::CANDIDATE,
+        (Inspector::Postgres(_), Some(_)) => postgres_worker::RECHECK,
+    };
+    let list = |ids: &str| match inspect {
+        Inspector::Postgres(_) => format!("'{{{ids}}}'"),
+        _ => format!("'[{ids}]'"),
+    };
+    let mut args = vec![now, -998, -997, now, now];
+    args.extend(chosen);
+    bound(statement, &args)
+        .replace("-998", &list(closed))
+        .replace("-997", &list(waiting))
+}
+
 async fn fairness(inspect: &mut Inspector) {
-    let (statement, working_hours) = match inspect {
-        Inspector::Sqlite(_) => (sqlite_worker::CANDIDATE, sqlite_worker::WORKING_HOURS),
-        Inspector::Mysql(_) => (mysql_worker::CANDIDATE, mysql_worker::WORKING_HOURS),
-        Inspector::Postgres(_) => (postgres_worker::CANDIDATE, postgres_worker::WORKING_HOURS),
+    let working_hours = match inspect {
+        Inspector::Sqlite(_) => sqlite_worker::WORKING_HOURS,
+        Inspector::Mysql(_) => mysql_worker::WORKING_HOURS,
+        Inspector::Postgres(_) => postgres_worker::WORKING_HOURS,
     };
     inspect.seed_numbers(100_000).await;
     inspect.execute("INSERT INTO campaigns(id,user_id,name,status,smtp_id) VALUES(10,1,'first','In progress',10),(11,1,'second','In progress',11),(12,1,'future','Queued',12),(20,2,'unrelated','Completed',20),(21,1,'busy','In progress',11);
@@ -549,8 +574,8 @@ async fn fairness(inspect: &mut Inspector) {
                 .measure(&sql, &format!("working hours, unrelated={size}"))
                 .await,
         );
-        for case in 0..9 {
-            if case >= 7 && matches!(inspect, Inspector::Sqlite(_)) {
+        for case in 0..10 {
+            if [7, 8].contains(&case) && matches!(inspect, Inspector::Sqlite(_)) {
                 continue;
             }
             inspect.execute("BEGIN").await;
@@ -564,24 +589,15 @@ async fn fairness(inspect: &mut Inspector) {
             let now = if case == 0 { 0 } else { 1000 };
             // Case 6 holds the campaign that is otherwise next.
             let closed = if case == 6 { "11" } else { "" };
-            let id = match case {
-                7 => 10,
-                8 => 999,
-                _ => -999,
+            // Case 9 waits for the sending profile of that campaign.
+            let waiting = if case == 9 { "11" } else { "" };
+            // The server providers check the chosen message again after locking its campaign.
+            let chosen = match case {
+                7 => Some(10),
+                8 => Some(999),
+                _ => None,
             };
-            let sql = match inspect {
-                Inspector::Sqlite(_) => bound(statement, &[now, -998, now, now]),
-                Inspector::Mysql(_) => bound(statement, &[id, id, now, -998, now, now]),
-                Inspector::Postgres(_) => bound(statement, &[id, id, now, now, now, -998]),
-            }
-            .replace("-999", "NULL")
-            .replace(
-                "-998",
-                &match inspect {
-                    Inspector::Postgres(_) => format!("'{{{closed}}}'"),
-                    _ => format!("'[{closed}]'"),
-                },
-            );
+            let sql = choice(inspect, now, (closed, waiting), chosen);
             let expected = match case {
                 0 | 5 | 8 => vec![],
                 1 => vec![11],
@@ -610,7 +626,61 @@ async fn fairness(inspect: &mut Inspector) {
             );
         }
     }
+    backlog(inspect).await;
     due_completion(inspect).await;
+}
+
+/// Several campaigns share a large backlog of due messages. Choosing the next one reads each
+/// message at most a few times, however many campaigns there are.
+async fn backlog(inspect: &mut Inspector) {
+    inspect
+        .execute("DELETE FROM ruphish_delivery WHERE result_id>100; DELETE FROM results WHERE id>100;
+            INSERT INTO campaigns(id,user_id,name,status,smtp_id) SELECT n+100,1,'waiting','In progress',n+100 FROM work_numbers WHERE n<=50;
+            INSERT INTO smtp(id,user_id,name,modified_date) SELECT n+100,1,'waiting','rev' FROM work_numbers WHERE n<=50;
+            INSERT INTO ruphish_campaign_domains SELECT n+100,10 FROM work_numbers WHERE n<=50;
+            INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url) SELECT n+100,'' FROM work_numbers WHERE n<=50;")
+        .await;
+    let mut work = Vec::new();
+    for (campaigns, messages) in [(5, 3_000), (5, 30_000), (50, 30_000)] {
+        inspect.execute("DELETE FROM ruphish_delivery WHERE result_id>1000; DELETE FROM results WHERE id>1000;").await;
+        // Message n belongs to campaign 101+n%campaigns; the last one has the earliest due time
+        // but was claimed most recently, and the next to last is closed.
+        inspect.execute(&format!("INSERT INTO results(id,campaign_id,user_id,email) SELECT n+1000,101+n%{campaigns},1,'waiting@example.test' FROM work_numbers WHERE n<={messages};
+            INSERT INTO ruphish_delivery(result_id,campaign_id,state,due,last_claim) SELECT n+1000,101+n%{campaigns},CASE WHEN n%7=0 THEN 'retry' ELSE 'ready' END,CASE WHEN n%{campaigns}>={campaigns}-2 THEN 100 WHEN n={messages}-{campaigns}+2 THEN 200 ELSE 300 END,CASE WHEN n%{campaigns}={campaigns}-1 THEN 50 ELSE 0 END FROM work_numbers WHERE n<={messages};")).await;
+        inspect
+            .analyze(&["ruphish_delivery", "campaigns", "results"])
+            .await;
+        let closed = (99 + campaigns).to_string();
+        let sql = choice(inspect, 1000, (&closed, ""), None);
+        // Unclaimed campaigns come before both claimed ones; the earliest due time decides
+        // between them, not the order in which their messages were stored.
+        let expected = messages - campaigns + 2 + 1000;
+        assert_eq!(inspect.ids(&sql).await, [expected]);
+        let chosen = inspect
+            .measure(
+                &sql,
+                &format!("choice, {messages} due in {campaigns} campaigns"),
+            )
+            .await;
+        if !matches!(inspect, Inspector::Sqlite(_)) {
+            let sql = choice(inspect, 1000, (&closed, ""), Some(expected));
+            assert_eq!(inspect.ids(&sql).await, [expected]);
+            let again = inspect
+                .measure(&sql, &format!("check again, {messages} due"))
+                .await;
+            assert!(again <= 200, "a chosen message is found directly: {again}");
+        }
+        work.push(chosen);
+    }
+    println!("Backlog work={work:?}");
+    let per_message = match inspect {
+        Inspector::Sqlite(_) => 40,
+        // Handler reads, and shared buffers holding many messages each.
+        _ => 4,
+    };
+    for (messages, work) in [3_000, 30_000, 30_000].into_iter().zip(&work) {
+        assert!(*work <= messages * per_message + 5_000, "{work:?}");
+    }
 }
 
 /// The deadline check runs every second, so campaigns that are not due must cost nothing.

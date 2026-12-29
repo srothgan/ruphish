@@ -7,7 +7,9 @@
 macro_rules! repository {
     ($connection:ty, $postgres:expr) => {
         use super::storage;
-        use crate::database::participants::{event_columns, event_view, shown, view};
+        use crate::database::participants::{
+            ShownParticipants, client, imported_address, shown, view,
+        };
         use ruphish_application::{
             campaign::{DeliveryState, Event, Participant},
             reporting::{Mode, ParticipantId},
@@ -58,20 +60,22 @@ macro_rules! repository {
             .collect()
         }
 
-        /// The ordered committed history of `campaign`.
+        /// The ordered committed history of `campaign`, whose `audience` is already loaded.
         pub(super) async fn events(
             c: &mut $connection,
             campaign: i64,
             mode: Mode,
+            audience: &[Participant],
         ) -> Result<Vec<Event>, Error> {
+            let participants =
+                ShownParticipants::loaded(audience.iter().map(|p| (p.id.get(), p.view.clone())));
             query!(format!(
-                "SELECT e.id,e.time,{} AS message,e.metadata AS details,{} \
-                 FROM events e LEFT JOIN {} s ON s.id=e.participant_id WHERE e.campaign_id=? ORDER BY e.id",
+                "SELECT e.id,e.time,{} AS message,e.metadata AS details,e.participant_id AS subject,{} AS address,{} AS client \
+                 FROM events e WHERE e.campaign_id=? ORDER BY e.id",
                 crate::reporting::event_message(),
-                event_columns(mode),
-                shown(mode, "?")
+                imported_address(mode),
+                client(mode)
             ))
-            .bind(campaign)
             .bind(campaign)
             .fetch_all(c)
             .await
@@ -80,10 +84,10 @@ macro_rules! repository {
             .map(|row| {
                 Ok(Event {
                     participant: row
-                        .try_get::<Option<i64>, _>("participant_id")
+                        .try_get::<Option<i64>, _>("subject")
                         .map_err(storage)?
                         .map(ParticipantId::new),
-                    view: event_view(row, storage)?,
+                    view: participants.event_view(row, storage)?,
                     client: crate::participant_privacy::client(
                         row.try_get::<Option<String>, _>("client")
                             .map_err(storage)?

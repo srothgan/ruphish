@@ -5,15 +5,15 @@
 //! are the only ones that write, resolve or remove the association between a participant and the
 //! audience row it was allocated for.
 //! Every provider runs the one `repository!` implementation with its own connection type.
-use ruphish_application::resources::Error;
+use ruphish_application::resources::{Error, Recipient};
 use ruphish_domain::reporting::{Mode, ParticipantReference, ParticipantView, RecipientId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-/// New participant identity, inserted in allocation order.
-pub(crate) const PARTICIPANT: &str =
-    "INSERT INTO ruphish_participants(campaign_id,reference) VALUES(?,?)";
-/// Association of the participant just inserted with its audience row.
-pub(crate) const RECIPIENT: &str = "INSERT INTO ruphish_participant_recipients(participant_id,result_id) SELECT id,? FROM ruphish_participants WHERE campaign_id=? AND reference=?";
+/// Stored IDs of a campaign's audience rows by their tracking identifier.
+pub(crate) const AUDIENCE_IDS: &str = "SELECT r_id,id FROM results WHERE campaign_id=?";
+/// Stored IDs of a campaign's participants by their reference.
+pub(crate) const PARTICIPANT_IDS: &str =
+    "SELECT reference,id FROM ruphish_participants WHERE campaign_id=?";
 /// The participant of an audience row within one campaign, binding the result then the campaign.
 pub(crate) const RESOLVE: &str = "SELECT l.participant_id FROM ruphish_participant_recipients l JOIN ruphish_participants p ON p.id=l.participant_id WHERE l.result_id=? AND p.campaign_id=?";
 /// The participant and audience row a reference selects, binding the campaign then the reference.
@@ -39,15 +39,20 @@ pub(crate) fn shown(mode: Mode, campaign: &str) -> String {
         "(SELECT p.id,p.reference,l.result_id,{columns} FROM ruphish_participants p JOIN ruphish_participant_recipients l ON l.participant_id=p.id{audience} WHERE p.campaign_id={campaign})"
     )
 }
-/// Identity columns of an `events` row `e` joined to its [`shown`] participant `s`. Identified
-/// campaigns also show the address of imported history that matched no single recipient, and the
-/// coarse client categories.
-pub(crate) fn event_columns(mode: Mode) -> &'static str {
+/// The address of imported history that matched no single recipient, for an `events` row `e`.
+pub(crate) const fn imported_address(mode: Mode) -> &'static str {
     match mode {
         Mode::Identified => {
-            "e.participant_id,s.reference,COALESCE(s.label,(SELECT NULLIF(a.email,'') FROM ruphish_legacy_event_attributions a WHERE a.event_id=e.id)) AS label,s.name,e.client"
+            "(SELECT NULLIF(a.email,'') FROM ruphish_legacy_event_attributions a WHERE a.event_id=e.id)"
         }
-        Mode::Pseudonymous => "e.participant_id,s.reference,s.label,s.name,NULL AS client",
+        Mode::Pseudonymous => "NULL",
+    }
+}
+/// The coarse client categories of an `events` row `e`.
+pub(crate) const fn client(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Identified => "e.client",
+        Mode::Pseudonymous => "NULL",
     }
 }
 /// A delivery attempt's message identifier: mail servers link it to the recipient address.
@@ -80,24 +85,78 @@ where
         name: text("name")?.unwrap_or_default(),
     }))
 }
-/// The participant of a row selecting [`event_columns`]. A stored participant that cannot be
-/// shown is corrupt state, not a campaign-wide event.
-pub(crate) fn event_view<R>(
-    row: &R,
-    storage: fn(sqlx::Error) -> Error,
-) -> Result<Option<ParticipantView>, Error>
-where
-    R: sqlx::Row,
-    for<'c> &'c str: sqlx::ColumnIndex<R>,
-    for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
-    for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
-{
-    let view = view(row, storage)?;
-    let stored: Option<i64> = row.try_get("participant_id").map_err(storage)?;
-    if view.is_none() && stored.is_some() {
-        return Err(Error::Internal);
+/// The participants shown with a selection of events, by stored ID. Loading them for the selected
+/// events keeps the campaign's whole audience out of every event query.
+pub(crate) struct ShownParticipants(HashMap<i64, ParticipantView>);
+impl ShownParticipants {
+    /// The stored participants of `events`, each once.
+    pub(crate) fn subjects<R>(
+        events: &[R],
+        storage: fn(sqlx::Error) -> Error,
+    ) -> Result<Vec<i64>, Error>
+    where
+        R: sqlx::Row,
+        for<'c> &'c str: sqlx::ColumnIndex<R>,
+        for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    {
+        let subjects = events
+            .iter()
+            .filter_map(|row| row.try_get::<Option<i64>, _>("subject").transpose())
+            .collect::<Result<HashSet<_>, _>>()
+            .map_err(storage)?;
+        Ok(subjects.into_iter().collect())
     }
-    Ok(view)
+    /// Participants that are already loaded.
+    pub(crate) fn loaded(participants: impl Iterator<Item = (i64, ParticipantView)>) -> Self {
+        Self(participants.collect())
+    }
+    /// Rows selecting `id` and the columns of [`view`] from [`shown`].
+    pub(crate) fn from_rows<R>(rows: &[R], storage: fn(sqlx::Error) -> Error) -> Result<Self, Error>
+    where
+        R: sqlx::Row,
+        for<'c> &'c str: sqlx::ColumnIndex<R>,
+        for<'r> i64: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+        for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    {
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("id").map_err(storage)?,
+                    view(row, storage)?.ok_or(Error::Internal)?,
+                ))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+    /// The participant of an event row selecting its stored `subject` and [`imported_address`]
+    /// as `address`. A stored participant that cannot be shown is corrupt state.
+    pub(crate) fn event_view<R>(
+        &self,
+        row: &R,
+        storage: fn(sqlx::Error) -> Error,
+    ) -> Result<Option<ParticipantView>, Error>
+    where
+        R: sqlx::Row,
+        for<'c> &'c str: sqlx::ColumnIndex<R>,
+        for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+        for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    {
+        let subject: Option<i64> = row.try_get("subject").map_err(storage)?;
+        if let Some(subject) = subject {
+            return self
+                .0
+                .get(&subject)
+                .cloned()
+                .map(Some)
+                .ok_or(Error::Internal);
+        }
+        let address: Option<String> = row.try_get("address").map_err(storage)?;
+        Ok(address.map(|label| ParticipantView {
+            reference: None,
+            label,
+            name: String::new(),
+        }))
+    }
 }
 /// Whether a participant already recorded a request, binding the participant then the request.
 pub(crate) const RECEIPT_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM ruphish_participant_receipts WHERE participant_id=? AND request_id=?)";
@@ -113,9 +172,41 @@ pub(crate) const CAMPAIGN_REMOVAL: [&str; 3] = [
     "DELETE FROM ruphish_participants WHERE campaign_id=?",
 ];
 
+/// A recipient of a new campaign with its tracking identifier and send time.
+pub(crate) struct Addressee {
+    pub(crate) recipient: Recipient,
+    /// 128 random bits, unique without looking for a duplicate.
+    pub(crate) rid: String,
+    pub(crate) due: i64,
+}
+/// The audience of a new campaign, in the order it is stored and sent to.
+pub(crate) fn addressees(
+    mode: Mode,
+    recipients: Vec<Recipient>,
+    launch: i64,
+    send_by: Option<i64>,
+) -> Result<Vec<Addressee>, Error> {
+    let recipients = sending_order(mode, recipients)?;
+    let total = recipients.len();
+    recipients
+        .into_iter()
+        .enumerate()
+        .map(|(index, recipient)| {
+            let mut bytes = [0; 16];
+            random(&mut bytes)?;
+            Ok(Addressee {
+                recipient,
+                rid: hex::encode(bytes),
+                due: ruphish_domain::campaign::send_date(launch, send_by, index, total)
+                    .ok_or_else(|| Error::Invalid("Campaign schedule overflow".into()))?,
+            })
+        })
+        .collect()
+}
+
 /// The order in which a new campaign stores and sends to its recipients. Send times are visible, so
 /// a pseudonymous campaign is not sent in the known order of its groups.
-pub(crate) fn sending_order<T>(mode: Mode, mut recipients: Vec<T>) -> Result<Vec<T>, Error> {
+fn sending_order<T>(mode: Mode, mut recipients: Vec<T>) -> Result<Vec<T>, Error> {
     if mode == Mode::Pseudonymous {
         shuffle(&mut recipients, &mut random)?;
     }
@@ -180,10 +271,11 @@ fn allocation_from(
 /// The invoking module supplies `resource_error` and an `events::record` writer.
 macro_rules! repository {
     ($connection:ty, $postgres:expr) => {
+        use crate::database::batch::insert;
         use crate::database::events::{NewEvent, Subject};
         use crate::database::participants::{
-            CAMPAIGN_REMOVAL, EVENT_COUNT, PARTICIPANT, RECEIPT, RECEIPT_EXISTS, RECIPIENT,
-            RESOLVE, SELECT, allocation,
+            AUDIENCE_IDS, Addressee, CAMPAIGN_REMOVAL, EVENT_COUNT, PARTICIPANT_IDS,
+            RECEIPT, RECEIPT_EXISTS, RESOLVE, SELECT, allocation,
         };
         use ruphish_application::{
             interactions::{Action, check_event_capacity},
@@ -197,31 +289,107 @@ macro_rules! repository {
             sqlx::AssertSqlSafe(crate::sql::placeholders(statement, $postgres))
         }
 
-        /// Allocate one participant per audience row in the caller's launch transaction.
-        pub(super) async fn allocate(
+        /// The IDs the database assigned within `campaign`, by the generated key of each row.
+        async fn assigned(
+            c: &mut $connection,
+            statement: &str,
+            campaign: CampaignId,
+        ) -> Result<std::collections::HashMap<String, i64>, Error> {
+            Ok(sqlx::query_as(sql(statement))
+                .bind(campaign.get())
+                .fetch_all(c)
+                .await
+                .map_err(super::resource_error)?
+                .into_iter()
+                .collect())
+        }
+        /// Store the audience of a new campaign with its deliveries and participants, in the
+        /// caller's launch transaction. Audience rows receive ascending IDs in sending order.
+        pub(super) async fn launch(
+            c: &mut $connection,
+            campaign: CampaignId,
+            user: i64,
+            audience: &[Addressee],
+        ) -> Result<(), Error> {
+            insert(
+                c,
+                "INSERT INTO results(campaign_id,user_id,r_id,email,first_name,last_name,position) ",
+                audience,
+                |row, a| {
+                    row.push_bind(campaign.get())
+                        .push_bind(user)
+                        .push_bind(a.rid.clone())
+                        .push_bind(a.recipient.email.clone())
+                        .push_bind(a.recipient.first_name.clone())
+                        .push_bind(a.recipient.last_name.clone())
+                        .push_bind(a.recipient.position.clone());
+                },
+            )
+            .await
+            .map_err(super::resource_error)?;
+            let ids = assigned(c, AUDIENCE_IDS, campaign).await?;
+            let deliveries = audience
+                .iter()
+                .map(|a| Some((*ids.get(&a.rid)?, a.due)))
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Error::Internal)?;
+            insert(
+                c,
+                "INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) ",
+                &deliveries,
+                |row, (result, due)| {
+                    row.push_bind(*result)
+                        .push_bind(campaign.get())
+                        .push("'ready'")
+                        .push_bind(*due);
+                },
+            )
+            .await
+            .map_err(super::resource_error)?;
+            let recipients: Vec<_> = deliveries
+                .iter()
+                .map(|(result, _)| RecipientId::new(*result))
+                .collect();
+            allocate(c, campaign, &recipients).await
+        }
+
+        /// Allocate one participant per audience row. Reporting identities exist before any
+        /// send or observation can reference them.
+        async fn allocate(
             c: &mut $connection,
             campaign: CampaignId,
             recipients: &[RecipientId],
         ) -> Result<(), Error> {
-            for (recipient, reference) in allocation(recipients)? {
-                sqlx::query(sql(PARTICIPANT))
-                    .bind(campaign.get())
-                    .bind(reference.as_str())
-                    .execute(&mut *c)
-                    .await
-                    .map_err(super::resource_error)?;
-                let linked = sqlx::query(sql(RECIPIENT))
-                    .bind(recipient.get())
-                    .bind(campaign.get())
-                    .bind(reference.as_str())
-                    .execute(&mut *c)
-                    .await
-                    .map_err(super::resource_error)?;
-                if linked.rows_affected() != 1 {
-                    return Err(Error::Internal);
-                }
-            }
-            Ok(())
+            let allocated = allocation(recipients)?;
+            insert(
+                c,
+                "INSERT INTO ruphish_participants(campaign_id,reference) ",
+                &allocated,
+                |row, (_, reference)| {
+                    row.push_bind(campaign.get())
+                        .push_bind(reference.as_str().to_owned());
+                },
+            )
+            .await
+            .map_err(super::resource_error)?;
+            let ids = assigned(c, PARTICIPANT_IDS, campaign).await?;
+            let associations = allocated
+                .iter()
+                .map(|(recipient, reference)| {
+                    Some((*ids.get(reference.as_str())?, recipient.get()))
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or(Error::Internal)?;
+            insert(
+                c,
+                "INSERT INTO ruphish_participant_recipients(participant_id,result_id) ",
+                &associations,
+                |row, (participant, result)| {
+                    row.push_bind(*participant).push_bind(*result);
+                },
+            )
+            .await
+            .map_err(super::resource_error)
         }
 
         /// The participant allocated for `recipient` in `campaign`; none when the row has

@@ -9,13 +9,22 @@ SQLite, MySQL, and PostgreSQL implement application-owned persistence interfaces
 
 ## Change a provider operation
 
-1. Find the existing application interface and equivalent provider implementations. Change the shared contract first if the operation's meaning changes.
+1. Find the existing application interface and its [shared repository](#share-statements-between-providers) or provider implementations. Change the shared contract first if the operation's meaning changes.
 2. Keep authorization, revision comparison, parent/child replacement, attribution, and related event/outbox writes in one atomic operation. An HTTP handler must not assemble a transaction from several independent writes. For campaigns, also follow [participants, delivery, and events](#participants-delivery-and-events).
 3. Return the confirmed record and any display identities through the existing `attribution::Saved<T>` boundary. A required identity lookup failure must roll back the write rather than fail response construction after commit.
 4. Implement equivalent guarantees for every provider. SQL syntax and locking differ, but caller-visible outcomes must agree.
 5. Extend shared provider scenarios and add provider-specific failure cases where the implementation differs. Test through the facade or real executable; use independent SQL for setup, observation, and fault injection.
 
 Read an authorized bounded snapshot before rendering, export generation, or external network work. Release the database transaction before those expensive operations. Persist work ownership and outcome transitions through the provider's atomic contracts.
+
+## Share statements between providers
+
+Most repositories run the same statements on every database. They live once in `crates/ruphish-adapters/src/database/shared/`. A module there defines a `repository!` macro, and each provider module invokes it after `use crate::database::<provider> as provider;`, so the code compiles against that provider's own driver types.
+
+- Write shared statements with `?` and `TRUE`/`FALSE`, and pass them through `dialect::sql`, which numbers the parameters for PostgreSQL. PostgreSQL rejects an integer where a column is a boolean.
+- Keep what differs under one name in every provider module. `dialect.rs` owns types, commit errors, generated IDs, dates, and casts. `locks.rs` owns how a transaction starts and which rows it locks.
+- Keep a statement in the provider modules when its plan or syntax belongs to one database, such as the claim queries, the dashboard outcomes, and index hints. Do not branch on the provider inside a shared repository.
+- Run the affected provider contracts on all three databases after changing a shared statement.
 
 ## Participants, delivery, and events
 
@@ -27,14 +36,15 @@ A [pseudonymous campaign](../../api/results-and-exports.md#reporting-mode) must 
 
 - Take the reference, label, name, and position from `database::participants::shown`. It is the only place that decides what a campaign reveals, and it does not read `results` for a pseudonymous campaign. Use it for every page, API, export, or webhook that shows a person.
 - Return `ParticipantView` in both modes. Do not add a second type or a separate query for pseudonymous campaigns.
-- Select an event's participant and client categories with `participants::event_columns`, and a delivery attempt's Message-ID with `participants::message_id`.
+- Read an event's participant through `participants::ShownParticipants`, and select a delivery attempt's Message-ID with `participants::message_id`.
+- In a query over all events of a campaign, select only the stored participant and load the people of the resulting page with `participants::ShownParticipants`. Joining `shown` to every event compares it with every participant when the database expects a small campaign, which is how it plans until its statistics catch up with a launch. Extend `crates/ruphish-adapters/tests/support/report_scale.rs` when you change such a query.
 - Return an error when the stored mode or reference is invalid. Never fall back to identified data.
 - Do not return rows from `results` or the `event_history` view, because both contain addresses. Sending, page rendering, and mailbox matching may use them internally. The overview may count them.
 - When you add a field or endpoint that shows a participant, extend `crates/ruphish-adapters/tests/support/pseudonymous_campaigns.rs`, which searches the output for the recipients' identities.
 
 ### Write participants and events
 
-- Launch allocates one participant for each recipient through `participants::allocate`, in the launch transaction. An event stores that participant, never the address or `results` row.
+- Launch stores its recipients, deliveries, and participants through `participants::launch`, in the launch transaction and several rows per statement. Match assigned IDs to rows by their generated `r_id` or reference, never by row order. An event stores that participant, never the address or `results` row.
 - Resolve a recipient to its participant once, through `participants::resolve` or `participants::subject`, and pass the typed `Participant` to every write. Wrap stored keys in `CampaignId`, `RecipientId`, or `ParticipantId` where you read them, and call `get` only to bind them.
 - Persist events only through the provider's `events::record`, which also writes the webhook outbox. Build the `NewEvent` with one of its constructors, which decide the event's kind, metadata, and source.
 - Record a participant's own request only through `participants::observe`. It handles repeated requests and the event limit; the caller must hold the participant's lock.

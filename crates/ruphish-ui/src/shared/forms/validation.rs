@@ -1,4 +1,6 @@
 //! Editable-value projections into authoritative domain validators.
+use crate::campaigns::choices::{Choices, name};
+use ruphish_domain::campaign::draft::Configuration;
 use ruphish_domain::validation::{Code, Report};
 use serde_json::Value;
 
@@ -42,60 +44,41 @@ pub fn resource(value: &Value, family: &str) -> Report {
     }
 }
 
-/// Validate current draft readiness; this does not validate or perform a save.
-pub fn campaign(value: &Value, through: usize, now: i64) -> Report {
-    match serde_json::from_value::<ruphish_domain::campaign::draft::Configuration>(value.clone()) {
-        Ok(configuration) => configuration.readiness(through, now),
-        Err(_) => {
-            let mut report = Report::default();
-            report.reject("name", Code::Invalid, "Invalid draft structure");
-            report
-        }
-    }
-}
-
-/// Add current resource availability to the same campaign readiness rules used for navigation.
-pub fn campaign_with_resources(
-    value: &Value,
-    resources: Option<&Value>,
+/// Add current resource availability to the readiness rules used for navigation. This does not
+/// validate or perform a save.
+pub fn campaign(
+    draft: &Configuration,
+    choices: Option<&Choices>,
     through: usize,
     now: i64,
 ) -> Report {
-    let mut report = campaign(value, through, now);
-    let Some(resources) = resources else {
+    let mut report = draft.readiness(through, now);
+    let Some(choices) = choices else {
         return report;
     };
-    let contains = |kind: &str, id: &Value| {
-        resources[kind]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|row| row["id"] == *id)
-    };
+    let selection = &draft.selection;
     if through >= 1 {
-        if let Ok(url) = url::Url::parse(text(value, "url")) {
+        if let Ok(url) = url::Url::parse(&draft.url) {
             let origin = url.origin().ascii_serialization();
-            if !resources["domains"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|domain| domain["origin"].as_str() == Some(origin.as_str()))
-            {
+            if !choices.domains.iter().any(|domain| domain.origin == origin) {
                 report.reject("url", Code::Unavailable, "Domain unavailable");
             }
         }
-        for kind in ["template", "page", "smtp"] {
-            let id = &value["selection"][kind]["id"];
-            if id.as_i64().is_some_and(|id| id > 0) && !contains(kind, id) {
-                report.reject(
-                    format!("selection.{kind}.id"),
-                    Code::Unavailable,
-                    "Resource unavailable",
-                );
+        for (field, rows, id) in [
+            (
+                "selection.template.id",
+                &choices.templates,
+                selection.template.id,
+            ),
+            ("selection.page.id", &choices.pages, selection.page.id),
+            ("selection.smtp.id", &choices.profiles, selection.smtp.id),
+        ] {
+            if id > 0 && name(rows, id).is_none() {
+                report.reject(field, Code::Unavailable, "Resource unavailable");
             }
         }
-        let learning = &value["policy"]["learning_page_id"];
-        if learning.as_i64().is_some_and(|id| id > 0) && !contains("learning_page", learning) {
+        let learning = draft.policy.as_ref().and_then(|p| p.learning_page_id);
+        if learning.is_some_and(|id| id > 0 && name(&choices.learning_pages, id).is_none()) {
             report.reject(
                 "policy.learning_page_id",
                 Code::Unavailable,
@@ -103,11 +86,10 @@ pub fn campaign_with_resources(
             );
         }
     }
-    if value["selection"]["groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|selected| !contains("groups", &selected["id"]))
+    if selection
+        .groups
+        .iter()
+        .any(|group| name(&choices.groups, group.id).is_none())
     {
         report.reject("selection.groups", Code::Unavailable, "Group unavailable");
     }

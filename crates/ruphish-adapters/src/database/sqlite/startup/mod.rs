@@ -62,7 +62,10 @@ impl StartupDatabase {
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .create_if_missing(false)
-            .busy_timeout(Duration::from_secs(5));
+            .busy_timeout(Duration::from_secs(5))
+            // Up to 64 MB, used only as needed. Participants are stored in random order, so the
+            // default of 2 MB reads and writes the pages of a large campaign again and again.
+            .pragma("cache_size", "-65536");
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .acquire_timeout(Duration::from_secs(10))

@@ -1,5 +1,6 @@
 //! Bounded resource parsing and validation using established format libraries.
 
+pub(crate) mod members;
 pub(crate) mod summaries;
 
 use crate::template::{self, Context};

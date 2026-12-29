@@ -1,10 +1,8 @@
 //! Stable recipient rows with an independently loaded, expandable history panel.
 use crate::account::pages::copy_text;
 use crate::api::client::Api;
-use crate::campaigns::delivery::history::History;
-use crate::campaigns::delivery::history::tone;
+use crate::campaigns::delivery::history::{History, Page, tone};
 use crate::campaigns::events::{dialog, read as event_read};
-use crate::campaigns::pages::text;
 use crate::shared::components::{
     ActionButton, ButtonStyle, QueryBoundary, StatusBadge, StatusTone,
 };
@@ -12,16 +10,29 @@ use crate::shared::datetime::display::instant;
 use crate::tr;
 use crate::trs;
 use leptos::{prelude::*, task::spawn_local_scoped_with_cancellation as spawn_local};
-use ruphish_contracts::campaign::reads::DeliveryRow;
+use ruphish_contracts::campaign::reads::{Attempt, Attempts, DeliveryRow};
 use ruphish_domain::campaign::DeliveryState;
 use ruphish_domain::reporting::ParticipantReference;
-use serde_json::{Value, json};
 
+/// An explicit recovery decision about the delivery an operator has seen.
+#[derive(Clone)]
+pub(crate) struct Decision {
+    pub action: &'static str,
+    pub participant: String,
+    pub generation: i64,
+}
+/// What the operator is asked to confirm for a launched campaign.
+#[derive(Clone)]
+pub(crate) enum Action {
+    Delete,
+    Complete,
+    Deliver(Decision),
+}
 #[derive(Clone, Copy)]
 pub(crate) struct Controls {
     pub busy: RwSignal<bool>,
     pub can_edit: bool,
-    pub action: RwSignal<Option<(String, Value)>>,
+    pub action: RwSignal<Option<Action>>,
 }
 
 fn fetch(
@@ -42,10 +53,9 @@ fn fetch(
         let read = async {
             let campaign = campaign.get_value();
             let participant = participant.get_value();
-            let mut value =
-                json!({"attempts":[],"events":[],"next_attempt":null,"next_event":null});
+            let mut loaded = Page::default();
             if !older || page.attempt.is_some() {
-                let read: ruphish_contracts::campaign::reads::Attempts = api
+                let read: Attempts = api
                     .read(&format!(
                         "/api/campaigns/{campaign}/delivery/{participant}/attempts{}",
                         page.attempt
@@ -56,17 +66,13 @@ fn fetch(
                 if read.participant != participant {
                     return Err(api.invalid_read_err());
                 }
-                value["attempts"] =
-                    serde_json::to_value(read.attempts).map_err(|_| api.invalid_read_err())?;
-                value["next_attempt"] = read.next_attempt.into();
+                loaded.attempts = read.attempts;
+                loaded.next_attempt = read.next_attempt;
             }
             if !older || page.event.is_some() {
-                let read = event_read::events(api, &campaign, &participant, events).await?;
-                for key in ["events", "next_event", "refresh_event_gap"] {
-                    value[key] = read[key].clone();
-                }
+                loaded = event_read::events(api, &campaign, &participant, events, loaded).await?;
             }
-            Ok(value)
+            Ok(loaded)
         }
         .await;
         history.update(|h| h.finish(request, read));
@@ -103,7 +109,14 @@ pub(crate) fn recipient_row(
         })
     });
     let busy = controls.busy;
-    let action = controls.action;
+    let decide = move |action, generation| {
+        let participant = participant.get_value();
+        controls.action.set(Some(Action::Deliver(Decision {
+            action,
+            participant,
+            generation,
+        })));
+    };
     view! {
         <tr class="recipient-summary" class:recipient-expanded=move || open.get()>
             <td class="recipient-disclosure">
@@ -219,15 +232,7 @@ pub(crate) fn recipient_row(
                             disabled=Signal::derive(move || busy.get())
                             on_click=move |_| {
                                 if let Some(row) = row.get_untracked() {
-                                    action
-                                        .set(
-                                            Some((
-                                                "retry".into(),
-                                                json!(
-                                                    {"participant":participant.get_value(),"generation":row.generation}
-                                                ),
-                                            )),
-                                        )
+                                    decide("retry", row.generation)
                                 }
                             }
                         >
@@ -246,15 +251,7 @@ pub(crate) fn recipient_row(
                             disabled=Signal::derive(move || busy.get())
                             on_click=move |_| {
                                 if let Some(row) = row.get_untracked() {
-                                    action
-                                        .set(
-                                            Some((
-                                                "confirm_accepted".into(),
-                                                json!(
-                                                    {"participant":participant.get_value(),"generation":row.generation}
-                                                ),
-                                            )),
-                                        )
+                                    decide("confirm_accepted", row.generation)
                                 }
                             }
                         >
@@ -265,15 +262,7 @@ pub(crate) fn recipient_row(
                             disabled=Signal::derive(move || busy.get())
                             on_click=move |_| {
                                 if let Some(row) = row.get_untracked() {
-                                    action
-                                        .set(
-                                            Some((
-                                                "resend_unknown".into(),
-                                                json!(
-                                                    {"participant":participant.get_value(),"generation":row.generation}
-                                                ),
-                                            )),
-                                        )
+                                    decide("resend_unknown", row.generation)
                                 }
                             }
                         >
@@ -408,33 +397,35 @@ pub(crate) fn recipient_detail(
     }
 }
 
-fn attempt_details(a: Value, copied: RwSignal<String>) -> impl IntoView {
+fn attempt_details(attempt: Attempt, copied: RwSignal<String>) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
 
-    let message_id = text(&a, "message_id");
+    let message_id = attempt.message_id.unwrap_or_default();
     let copy_id = message_id.clone();
-    let state = text(&a, "state");
-    let stage = text(&a, "stage");
+    let state = attempt.state.as_str();
+    let stage = attempt.stage;
     view! {
         <article class="delivery-attempt">
             <h5>
-                {leptos_i18n::t!(i18n, messages.attempt_arg0, arg0 = (a["generation"]).to_string())}
+                {leptos_i18n::t!(
+                    i18n, messages.attempt_arg0, arg0 = attempt.generation.to_string()
+                )}
             </h5>
             <StatusBadge tone=status_tone(
-                &state,
-            )>{move || crate::localization::delivery_label(i18n, &state)}</StatusBadge>
+                state,
+            )>{move || crate::localization::delivery_label(i18n, state)}</StatusBadge>
             <dl class="attempt-facts">
                 <div>
                     <dt>{tr!(ui.started)}</dt>
-                    <dd class="data-value">{instant(&a["started"])}</dd>
+                    <dd class="data-value">{instant(&attempt.started.into())}</dd>
                 </div>
-                {a["finished"]
-                    .as_i64()
+                {attempt
+                    .finished
                     .map(|at| {
                         view! {
                             <div>
                                 <dt>{tr!(ui.finished)}</dt>
-                                <dd class="data-value">{instant(&Value::from(at))}</dd>
+                                <dd class="data-value">{instant(&at.into())}</dd>
                             </div>
                         }
                     })}
@@ -447,8 +438,8 @@ fn attempt_details(a: Value, copied: RwSignal<String>) -> impl IntoView {
                             </div>
                         }
                     })}
-                {a["smtp_code"]
-                    .as_u64()
+                {attempt
+                    .smtp_code
                     .map(|code| {
                         view! {
                             <div>

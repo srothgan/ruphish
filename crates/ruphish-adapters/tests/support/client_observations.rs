@@ -14,7 +14,7 @@ pub(super) async fn exercise(
     input.idempotency = None;
     let campaigns = db.campaigns();
     let campaign = campaigns.create(actor, input, now).await.unwrap();
-    let claim = campaigns.claim(now).await.unwrap().unwrap();
+    let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, campaign.id);
     let rid = &claim.message.rid;
     let public = db.interactions();

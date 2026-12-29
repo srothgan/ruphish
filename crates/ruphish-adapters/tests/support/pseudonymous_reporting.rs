@@ -67,7 +67,7 @@ pub(super) async fn journey(db: &Database, campaign: i64, now: i64) -> BTreeMap<
     let campaigns = db.campaigns();
     let mut rids = BTreeMap::new();
     for _ in 0..3 {
-        let claim = campaigns.claim(now).await.unwrap().unwrap();
+        let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
         assert_eq!(claim.campaign_id, campaign);
         assert!(campaigns.arm(&claim, now).await.unwrap());
         let name = claim.message.recipient.email.clone();

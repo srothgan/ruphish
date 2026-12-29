@@ -1,0 +1,233 @@
+//! Durable claims distinguish safe preparation recovery from uncertain submission.
+//!
+//! The invoking module supplies `choose`, which recovers expired claims and opens a transaction
+//! holding the next eligible delivery and the latest turn, and the `COOL_DOWN` upsert.
+
+macro_rules! repository {
+    () => {
+        use super::*;
+        use provider::dialect;
+        use ruphish_application::delivery::MessageInput;
+
+        #[async_trait::async_trait]
+        impl Queue for Campaigns {
+            async fn release(&self, claim: &Claim, now: i64) -> Result<bool, Error> {
+                let mut tx = provider::locks::write(&self.pool).await.map_err(storage)?;
+                if !provider::locks::campaign(&mut tx, claim.campaign_id, true)
+                    .await
+                    .map_err(storage)?
+                {
+                    return Ok(false);
+                }
+                let changed=sqlx::query(dialect::sql("UPDATE ruphish_delivery SET state='ready',generation=generation+1,lease_until=0 WHERE result_id=? AND generation=? AND state='preparing'")).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?.rows_affected()==1;
+                if changed {
+                    sqlx::query(dialect::sql("UPDATE ruphish_delivery_attempt SET state='cancelled',finished=? WHERE result_id=? AND generation=?")).bind(now).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
+                }
+                dialect::commit(tx).await?;
+                Ok(changed)
+            }
+            async fn claim(&self, now: i64, waiting: &[i64]) -> Result<Option<Claim>, Error> {
+                let Some((mut tx, row, latest)) = choose(&self.pool, now, waiting).await? else {
+                    return Ok(None);
+                };
+                let turn = crate::campaigns::preparation::turn(now, latest);
+                let id: i64 = row.try_get("result_id").map_err(storage)?;
+
+                let template_id: i64 = row.try_get("template_id").map_err(storage)?;
+                let profile_id: i64 = row.try_get("smtp_id").map_err(storage)?;
+                let frozen =
+                    snapshot(&mut tx, row.try_get("campaign_id").map_err(storage)?).await?;
+                let selected = async {
+                    if frozen.template.id == 0 {
+                        return Err(Error::NotFound("Template"));
+                    }
+                    Ok::<_, Error>((
+                        frozen.template(),
+                        provider::resources::load(&mut tx, Kind::Profile, profile_id).await?,
+                    ))
+                }
+                .await;
+                let (template, profile) = match selected {
+                    Ok(v) => v,
+                    Err(Error::NotFound(_)) => {
+                        sqlx::query(dialect::sql("UPDATE ruphish_delivery SET state='blocked',code='campaign_resource_missing' WHERE result_id=?")).bind(id).execute(&mut *tx).await.map_err(storage)?;
+                        dialect::commit(tx).await?;
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(e),
+                };
+                let revisions = [
+                    template.modified_date.clone(),
+                    profile.modified_date.clone(),
+                ];
+                let Content::Template(template) = template.content else {
+                    return Err(Error::Internal);
+                };
+                let Content::Profile(profile) = profile.content else {
+                    return Err(Error::Internal);
+                };
+                let profile = frozen.apply_sender(profile);
+                let generation = row.try_get::<i64, _>("generation").map_err(storage)? + 1;
+                let campaign_id = row.try_get("campaign_id").map_err(storage)?;
+                let message_id = format!("{}@ruphish.local", random()?);
+                sqlx::query(dialect::sql("UPDATE ruphish_delivery SET state='preparing',generation=?,lease_until=?,last_claim=?,profile_revision=(SELECT s.modified_date FROM smtp s JOIN campaigns c ON c.smtp_id=s.id WHERE c.id=ruphish_delivery.campaign_id) WHERE result_id=?")).bind(generation).bind(now+LEASE).bind(turn).bind(id).execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query(dialect::sql("INSERT INTO ruphish_delivery_attempt(result_id,generation,started,state,message_id,resource_revision) VALUES(?,?,?,'preparing',?,?)")).bind(id).bind(generation).bind(now).bind(&message_id).bind(format!("template:{template_id}@{};profile:{profile_id}@{}",revisions[0],revisions[1])).execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query(dialect::sql(
+                    "UPDATE campaigns SET status='In progress' WHERE id=? AND status='Queued'",
+                ))
+                .bind(campaign_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+                let message = MessageInput {
+                    track_opens: row.try_get("track_opens").map_err(storage)?,
+                    message_id: Some(message_id),
+                    recipient: Recipient {
+                        email: text(&row, "email")?,
+                        first_name: text(&row, "first_name")?,
+                        last_name: text(&row, "last_name")?,
+                        position: text(&row, "position")?,
+                    },
+                    template,
+                    template_id,
+                    page_id: row.try_get("page_id").map_err(storage)?,
+                    profile,
+                    url: text(&row, "url")?,
+                    rid: text(&row, "r_id")?,
+                };
+                dialect::commit(tx).await?;
+                Ok(Some(Claim {
+                    result_id: id,
+                    campaign_id,
+                    profile_id,
+                    generation,
+                    revisions,
+                    message,
+                }))
+            }
+            async fn renew(&self, claim: &Claim, now: i64) -> Result<bool, Error> {
+                let renewed = sqlx::query(dialect::sql("UPDATE ruphish_delivery SET lease_until=? WHERE result_id=? AND generation=? AND state IN ('preparing','submitting')"))
+                    .bind(now + LEASE)
+                    .bind(claim.result_id)
+                    .bind(claim.generation)
+                    .execute(&self.pool)
+                    .await
+                    .map_err(storage)?;
+                Ok(renewed.rows_affected() == 1)
+            }
+            async fn arm(&self, claim: &Claim, now: i64) -> Result<bool, Error> {
+                let mut tx = provider::locks::write(&self.pool).await.map_err(storage)?;
+                if !provider::locks::campaign(&mut tx, claim.campaign_id, true)
+                    .await
+                    .map_err(storage)?
+                {
+                    return Ok(false);
+                }
+                // Working hours may have closed since the claim; the outer value is absent once completed.
+                let hours: Option<Option<String>> = sqlx::query_scalar(dialect::sql("SELECT p.working_hours FROM campaigns c LEFT JOIN ruphish_campaign_policy p ON p.campaign_id=c.id WHERE c.id=? AND c.status!='Completed'"))
+                    .bind(claim.campaign_id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                let Some(hours) = hours else { return Ok(false) };
+                if !working_hours::permits(claim.campaign_id, hours, now)? {
+                    return Ok(false);
+                }
+                let domain_ready:bool=sqlx::query_scalar(dialect::sql("SELECT EXISTS(SELECT 1 FROM ruphish_campaign_domains cd JOIN ruphish_domains d ON d.id=cd.domain_id WHERE cd.campaign_id=?  AND d.enabled=TRUE AND (SELECT eligible_until FROM ruphish_domain_policy WHERE id=d.id)>?)")).bind(claim.campaign_id).bind(now).fetch_one(&mut *tx).await.map_err(storage)?;
+                if !domain_ready {
+                    return Ok(false);
+                }
+
+                let refs = sqlx::query(dialect::sql("SELECT smtp_id FROM campaigns WHERE id=?"))
+                    .bind(claim.campaign_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(storage)?;
+                let profile = provider::resources::load(
+                    &mut tx,
+                    Kind::Profile,
+                    refs.try_get("smtp_id").map_err(storage)?,
+                )
+                .await?;
+                let valid = profile.modified_date == claim.revisions[1];
+                if !valid {
+                    sqlx::query(dialect::sql("UPDATE ruphish_delivery_attempt SET state='cancelled',finished=? WHERE result_id=? AND generation=? AND state='preparing'")).bind(now).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
+                    sqlx::query(dialect::sql("UPDATE ruphish_delivery SET state='ready',generation=generation+1,lease_until=0 WHERE result_id=? AND generation=? AND state='preparing'")).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
+                    dialect::commit(tx).await?;
+                    return Ok(false);
+                }
+                let changed=sqlx::query(dialect::sql("UPDATE ruphish_delivery SET state='submitting',lease_until=? WHERE result_id=? AND generation=? AND state='preparing' AND lease_until>?")).bind(now+LEASE).bind(claim.result_id).bind(claim.generation).bind(now).execute(&mut *tx).await.map_err(storage)?.rows_affected()==1;
+                if changed {
+                    sqlx::query(dialect::sql("UPDATE ruphish_delivery_attempt SET state='submitting' WHERE result_id=? AND generation=?")).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
+                }
+                dialect::commit(tx).await?;
+                Ok(changed)
+            }
+            async fn finish(
+                &self,
+                claim: &Claim,
+                outcome: Result<(), DeliveryFailure>,
+                now: i64,
+            ) -> Result<(), Error> {
+                let mut tx = provider::locks::write(&self.pool).await.map_err(storage)?;
+                if !provider::locks::campaign(&mut tx, claim.campaign_id, true)
+                    .await
+                    .map_err(storage)?
+                {
+                    return Ok(());
+                }
+                let row=sqlx::query(dialect::sql(format!("SELECT d.*,c.status AS campaign_status,c.smtp_id FROM ruphish_delivery d JOIN campaigns c ON c.id=d.campaign_id WHERE d.result_id=? AND d.generation=? AND d.state IN ('preparing','submitting','unknown'){}", dialect::FOR_UPDATE))).bind(claim.result_id).bind(claim.generation).fetch_optional(&mut *tx).await.map_err(storage)?;
+                let Some(row) = row else { return Ok(()) };
+                let current = text(&row, "state")?;
+                let retries = u32::try_from(row.try_get::<i64, _>("retries").map_err(storage)?)
+                    .map_err(|_| Error::Internal)?;
+                let Some(DeliveryUpdate {
+                    state,
+                    next,
+                    count,
+                    code,
+                    stage,
+                    smtp_code,
+                    cooldown,
+                }) = crate::campaigns::preparation::delivery_update(
+                    &current,
+                    text(&row, "campaign_status")? == "Completed",
+                    retries,
+                    now,
+                    &outcome,
+                )?
+                else {
+                    return Ok(());
+                };
+                sqlx::query(dialect::sql("UPDATE ruphish_delivery SET state=?,due=?,retries=?,lease_until=0,code=?,stage=?,smtp_code=? WHERE result_id=? AND generation=?")).bind(state.as_str()).bind(next).bind(i64::from(count)).bind(code).bind(&stage).bind(smtp_code.map(i64::from)).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
+                sqlx::query(dialect::sql("UPDATE ruphish_delivery_attempt SET state=?,finished=?,stage=?,smtp_code=? WHERE result_id=? AND generation=?")).bind(state.as_str()).bind(now).bind(stage).bind(smtp_code.map(i64::from)).bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
+                if cooldown {
+                    sqlx::query(dialect::sql(COOL_DOWN))
+                        .bind(row.try_get::<i64, _>("smtp_id").map_err(storage)?)
+                        .bind(next)
+                        .bind(text(&row, "profile_revision")?)
+                        .bind(state == DeliveryState::Blocked)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(storage)?;
+                }
+                let subject = provider::participants::subject(
+                    &mut tx,
+                    ruphish_domain::reporting::CampaignId::new(claim.campaign_id),
+                    ruphish_domain::reporting::RecipientId::new(claim.result_id),
+                )
+                .await
+                .map_err(storage)?;
+                events::record(
+                    &mut tx,
+                    &NewEvent::delivery(subject, &stamp(now)?, outcome.is_err().then_some(code)),
+                )
+                .await
+                .map_err(storage)?;
+                dialect::commit(tx).await?;
+                Ok(())
+            }
+        }
+    };
+}
+pub(crate) use repository;

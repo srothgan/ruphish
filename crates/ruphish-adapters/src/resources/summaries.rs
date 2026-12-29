@@ -12,7 +12,7 @@ pub(crate) enum Dialect {
 pub(crate) fn query(kind: Kind, table: &'static str, dialect: Dialect) -> String {
     let selection = match dialect {
         Dialect::Sqlite | Dialect::Mysql => "(? IS NULL OR r.id=?)",
-        Dialect::Postgres => "($1::BIGINT IS NULL OR r.id=$1)",
+        Dialect::Postgres => "(?::BIGINT IS NULL OR r.id=?)",
     };
     let total = total(kind, dialect);
     let total = match dialect {

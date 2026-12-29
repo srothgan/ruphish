@@ -1,6 +1,5 @@
 //! Creation identity and confirmed checkpoints advance through one owner.
-use ruphish_contracts::campaign::reads::Draft;
-use serde_json::Value;
+use ruphish_contracts::campaign::{reads::Draft, request::DraftCreate};
 
 #[derive(Clone, Default)]
 enum Identity {
@@ -8,7 +7,7 @@ enum Identity {
     New,
     Creating {
         key: String,
-        body: Value,
+        body: Box<DraftCreate>,
     },
     // Creation is known, but a differing current record has not been adopted.
     Created(i64),
@@ -80,15 +79,18 @@ impl PersistenceState {
         matches!(self.identity, Identity::New)
     }
     /// Freeze the first request; retries cannot replace its key or content.
-    pub fn begin_creation(&mut self, key: String, body: Value) {
+    pub fn begin_creation(&mut self, key: String, body: DraftCreate) {
         if self.is_new() {
-            self.identity = Identity::Creating { key, body };
+            self.identity = Identity::Creating {
+                key,
+                body: Box::new(body),
+            };
         }
     }
     /// Exact request to retry while creation is unresolved.
-    pub fn creation(&self) -> Option<(String, Value)> {
+    pub fn creation(&self) -> Option<(String, DraftCreate)> {
         match &self.identity {
-            Identity::Creating { key, body } => Some((key.clone(), body.clone())),
+            Identity::Creating { key, body } => Some((key.clone(), (**body).clone())),
             _ => None,
         }
     }
@@ -127,10 +129,16 @@ mod tests {
     #[test]
     fn uncertain_creation_keeps_identity_and_requires_review_before_advancing_revision() {
         let mut state = PersistenceState::default();
-        let body = json!({"configuration":{"name":"original"},"step":0});
-        state.begin_creation("first-key".into(), body.clone());
-        state.begin_creation("different-key".into(), json!({"name":"newer edit"}));
-        assert_eq!(state.creation(), Some(("first-key".into(), body)));
+        let request = |name: &str| -> DraftCreate {
+            serde_json::from_value(json!({"configuration":{"name":name},"step":0})).unwrap()
+        };
+        state.begin_creation("first-key".into(), request("original"));
+        state.begin_creation("different-key".into(), request("newer edit"));
+        let (key, body) = state.creation().unwrap();
+        assert_eq!(
+            (key.as_str(), body.configuration.name.as_str()),
+            ("first-key", "original")
+        );
         assert!(
             state.creating(),
             "an unedited draft still has an unresolved operation"

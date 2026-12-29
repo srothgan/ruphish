@@ -16,6 +16,7 @@
 //! use ruphish_adapters::database::mysql::StartupDatabase;
 //! ```
 
+pub(crate) mod batch;
 mod errors;
 pub(crate) mod events;
 mod health;
@@ -28,6 +29,7 @@ mod postgres_config;
 #[cfg(test)]
 mod security_tests;
 mod sessions;
+pub(crate) mod shared;
 pub(crate) mod sqlite;
 #[cfg(test)]
 mod tests;

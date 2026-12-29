@@ -365,7 +365,7 @@ async fn contract(db: &Database, inspect: &mut Inspector) {
         .await
         .unwrap();
     assert!(matches!(retained.content,Content::Profile(p) if p.password=="kept-secret"));
-    let claim = campaigns.claim(now + 60).await.unwrap().unwrap();
+    let claim = campaigns.claim(now + 60, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, launched.id);
     assert_eq!(claim.message.template.subject, "Original");
     assert!(campaigns.arm(&claim, now + 61).await.unwrap());

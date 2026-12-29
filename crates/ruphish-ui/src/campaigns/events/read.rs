@@ -1,9 +1,8 @@
 //! Reading one participant's correctable events, wherever reporting shows that participant.
 use crate::api::client::Api;
 use crate::api::error::ApiError;
-use crate::campaigns::delivery::history::History;
+use crate::campaigns::delivery::history::{History, Page};
 use ruphish_contracts::campaign::reads::ParticipantHistory;
-use serde_json::{Value, json};
 
 /// The pages one request reads, taken from the history that began it.
 pub(crate) struct Pages {
@@ -36,13 +35,14 @@ impl Pages {
     }
 }
 
-/// Events in the shape `History::finish` merges.
+/// The events of `page`, with their continuation.
 pub(crate) async fn events(
     api: Api,
     campaign: &str,
     participant: &str,
     pages: Pages,
-) -> Result<Value, ApiError> {
+    page: Page,
+) -> Result<Page, ApiError> {
     let path = format!("/api/campaigns/{campaign}/participants/{participant}/events");
     let read = async |cursor: Option<i64>| {
         let before = cursor
@@ -65,9 +65,10 @@ pub(crate) async fn events(
     for cursor in pages.loaded {
         events.extend(read(Some(cursor)).await?.events);
     }
-    Ok(json!({
-        "events": events,
-        "next_event": newest.next_event,
-        "refresh_event_gap": gap,
-    }))
+    Ok(Page {
+        events,
+        next_event: newest.next_event,
+        event_gap: gap,
+        ..page
+    })
 }

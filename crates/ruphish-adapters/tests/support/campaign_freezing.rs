@@ -38,7 +38,7 @@ pub(super) async fn exercise(
     input.idempotency = None;
     input.schedule.launch = Some(now + 60);
     let launched = campaigns.create(actor, input.clone(), now).await.unwrap();
-    assert!(campaigns.claim(now).await.unwrap().is_none());
+    assert!(campaigns.claim(now, &[]).await.unwrap().is_none());
     let before = campaigns.header(actor, launched.id).await.unwrap();
     // Future sends must retain content even after all source resources have changed.
     for original in [&template, &page, &profile] {
@@ -87,7 +87,7 @@ pub(super) async fn exercise(
     let stored = campaigns.get(actor, launched.id).await.unwrap();
     assert!(stored.resources[0] == template);
     assert!(stored.resources[1] == page);
-    let claim = campaigns.claim(now + 60).await.unwrap().unwrap();
+    let claim = campaigns.claim(now + 60, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, launched.id);
     let Content::Template(expected_template) = &template.content else {
         panic!("template")
@@ -145,7 +145,7 @@ pub(super) async fn exercise(
         .await
         .unwrap();
     assert!(!campaigns.arm(&claim, now + 60).await.unwrap());
-    let retry = campaigns.claim(now + 61).await.unwrap().unwrap();
+    let retry = campaigns.claim(now + 61, &[]).await.unwrap().unwrap();
     assert_eq!(retry.message.profile.password, "second-secret");
     assert_eq!(&retry.message.template, expected_template);
     // A template edit cannot invalidate immutable campaign content mid-preparation.
@@ -201,7 +201,7 @@ pub(super) async fn exercise(
         (delivery, status, send_date),
         (campaign::DeliveryState::Retry, "Clicked Link", due)
     );
-    let retry = campaigns.claim(due).await.unwrap().unwrap();
+    let retry = campaigns.claim(due, &[]).await.unwrap().unwrap();
     assert_eq!(&retry.message.template, expected_template);
     assert_eq!(
         retry.message.profile.from_address,

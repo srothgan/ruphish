@@ -43,6 +43,9 @@ macro_rules! repository {
         /// The body of `event`; [`Error::Internal`] when stored state cannot be presented in the
         /// campaign's reporting mode.
         async fn payload(c: &mut $connection, event: i64) -> Result<Vec<u8>, Error> {
+            use crate::database::participants::{
+                ShownParticipants, client, imported_address, shown,
+            };
             use crate::integrations::payload::Body;
             macro_rules! query {
                 ($sql:expr) => {
@@ -58,20 +61,28 @@ macro_rules! repository {
             let reporting_mode =
                 crate::reporting::mode(stored.try_get("reporting_mode").map_err(db)?)?;
             let r = query!(format!(
-                "SELECT e.time,{} AS message,e.metadata AS details,{} FROM events e LEFT JOIN {} s ON s.id=e.participant_id WHERE e.id=?",
+                "SELECT e.time,{} AS message,e.metadata AS details,e.participant_id AS subject,{} AS address,{} AS client FROM events e WHERE e.id=?",
                 crate::reporting::event_message(),
-                crate::database::participants::event_columns(reporting_mode),
-                crate::database::participants::shown(reporting_mode, "?")
+                imported_address(reporting_mode),
+                client(reporting_mode)
             ))
-            .bind(campaign_id)
             .bind(event)
             .fetch_one(&mut *c)
+            .await
+            .map_err(db)?;
+            let participant = query!(format!(
+                "SELECT s.id,s.reference,s.label,s.name FROM {} s WHERE s.id=?",
+                shown(reporting_mode, "?")
+            ))
+            .bind(campaign_id)
+            .bind(r.try_get::<Option<i64>, _>("subject").map_err(db)?)
+            .fetch_all(&mut *c)
             .await
             .map_err(db)?;
             let body = Body {
                 reporting_mode,
                 campaign_id,
-                participant: crate::database::participants::event_view(&r, db)?,
+                participant: ShownParticipants::from_rows(&participant, db)?.event_view(&r, db)?,
                 time: text(&r, "time")?,
                 message: text(&r, "message")?,
                 client: crate::participant_privacy::client(

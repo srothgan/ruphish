@@ -76,7 +76,7 @@ pub(super) async fn exercise(
         let prepared = campaigns.prepare(actor, &input, now).await.unwrap();
         assert_eq!(prepared.recipients.len(), 1);
         let campaign = campaigns.create(actor, input.clone(), now).await.unwrap();
-        let claim = campaigns.claim(now).await.unwrap().unwrap();
+        let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
         assert_eq!(claim.campaign_id, campaign.id);
         let context = ruphish_adapters::smtp::context(&claim.message).unwrap();
         let rendered = url::Url::parse(&context.url).unwrap();

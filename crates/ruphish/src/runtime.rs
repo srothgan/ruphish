@@ -16,6 +16,8 @@ use tokio_util::sync::CancellationToken;
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long finished mailbox work waits before looking for more.
+const MAILBOX_PAUSE: Duration = Duration::from_secs(2);
 
 pub(crate) async fn run(arguments: Arguments, config: Config) -> Result<(), Error> {
     let _logging = crate::logging::setup(&config.logging)
@@ -126,7 +128,7 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         // Deadlines that passed while the server was down apply before any request is served.
         schedule.complete_due().await.map_err(|error| context("Complete overdue campaigns", error))?;
         let smtp=std::sync::Arc::new(ruphish_adapters::smtp::Smtp::new(policy.clone(),config.contact_address.clone()));
-        let worker=if arguments.mode.admin() && !arguments.disable_mailer {Some(crate::workers::delivery::Worker {queue:campaigns.clone(),smtp:smtp.clone()})} else {None};
+        let worker=if arguments.mode.admin() && !arguments.disable_mailer {Some(crate::workers::delivery::Worker {queue:campaigns.clone(),smtp:smtp.clone(),interval:config.smtp.send_interval()})} else {None};
         tracing::info!(mailer_requested = worker.is_some(), "campaign_worker_configured");
         let previews: std::sync::Arc<dyn ruphish_application::delivery::Previews> = database.previews();
         let public_router = ruphish_http::interactions::router(ruphish_http::interactions::Services{assets:public_assets,domains:domains.clone(),interactions:database.interactions(),previews:previews.clone(),tls:config.phish.use_tls,trusted_proxies:config.domain_verification.trusted_proxies.clone(),contact:config.contact_address.clone()});
@@ -146,7 +148,7 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         let probes = ruphish_http::health::router(health.clone());
         let admin_router = admin_router.map(|router| router.merge(probes.clone()));
         let public_router = public_router.merge(probes);
-        supervise(arguments.mode, admin_listener, phish_listener, admin_tls, phish_tls, RuntimeServices {admin:admin_router,public:public_router,mailer:worker,schedule,domains:domain_worker,integrations,health}, termination).await.map_err(|error| context("Run listeners and background workers", error))
+        supervise(arguments.mode, admin_listener, phish_listener, admin_tls, phish_tls, RuntimeServices {admin:admin_router,public:public_router,mailer:worker,schedule,domains:domain_worker,webhooks:crate::workers::webhooks::Worker {integrations:integrations.clone(),interval:config.webhooks.send_interval()},mailboxes:integrations,health}, termination).await.map_err(|error| context("Run listeners and background workers", error))
     }.await;
     // Both normal and failing server lifecycles close the pool before returning.
     tokio::time::timeout(DRAIN_TIMEOUT, database.close())
@@ -245,8 +247,29 @@ struct RuntimeServices {
     mailer: Option<crate::workers::delivery::Worker>,
     schedule: crate::workers::campaign_schedule::Worker,
     domains: crate::workers::domain_verification::Worker,
-    integrations: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
+    webhooks: crate::workers::webhooks::Worker,
+    mailboxes: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
     health: ruphish_application::health::Service,
+}
+
+/// Poll due mailboxes until shutdown, pausing after each batch.
+async fn poll_mailboxes(
+    integrations: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
+    stop: CancellationToken,
+) -> Result<(), std::io::Error> {
+    let work = async {
+        loop {
+            if integrations.poll_mailboxes().await.is_err() {
+                tracing::warn!("mailbox_batch_failed");
+            }
+            tokio::time::sleep(MAILBOX_PAUSE).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = stop.cancelled() => Ok(()),
+        () = work => Ok(()),
+    }
 }
 
 async fn supervise(
@@ -296,27 +319,8 @@ async fn supervise(
         tasks.spawn(services.schedule.run(cancellation.clone()));
         tasks.spawn(services.domains.run(cancellation.clone()));
         if mode.admin() {
-            for mailbox in [false, true] {
-                let stop = cancellation.clone();
-                let integrations = services.integrations.clone();
-                tasks.spawn(async move {
-                    let mut interval = tokio::time::interval(Duration::from_secs(2));
-                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    loop {
-                        tokio::select! { biased; _ = stop.cancelled() => return Ok(()), _ = interval.tick() => {} }
-                        let work = async {
-                            if mailbox { integrations.poll_mailboxes().await } else { integrations.deliver_webhooks().await }
-                        };
-                        tokio::select! {
-                            biased;
-                            _ = stop.cancelled() => return Ok(()),
-                            outcome = work => {
-                                if outcome.is_err() { tracing::warn!(mailbox, "integration_batch_failed"); }
-                            }
-                        }
-                    }
-                });
-            }
+            tasks.spawn(services.webhooks.run(cancellation.clone()));
+            tasks.spawn(poll_mailboxes(services.mailboxes, cancellation.clone()));
         }
         services.health.started();
         let readiness = serde_json::to_string(&addresses)?;

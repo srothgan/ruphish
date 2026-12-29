@@ -272,7 +272,7 @@ pub(super) async fn exercise(db: &Database) {
         .await
         .unwrap();
     let first = campaigns.create(who, launch.clone(), now).await.unwrap();
-    let claim = campaigns.claim(now).await.unwrap().unwrap();
+    let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, first.id);
     assert!(campaigns.release(&claim, now).await.unwrap());
     let rid = claim.message.rid;
@@ -300,7 +300,7 @@ pub(super) async fn exercise(db: &Database) {
         Err(Error::Changed)
     ));
     assert!(campaigns.prepare(who, &launch, now).await.is_err());
-    assert!(campaigns.claim(now).await.unwrap().is_none());
+    assert!(campaigns.claim(now, &[]).await.unwrap().is_none());
     assert!(!domains.serves("https://policy.example.test").await.unwrap());
     domains.request_check(who, domain.id, now).await.unwrap();
     let obsolete = domains.claim(now).await.unwrap().unwrap();
@@ -426,7 +426,8 @@ pub(super) async fn exercise(db: &Database) {
         integrations.validate_webhook(who, hook.id).await,
         Err(Error::FeatureDisabled("webhooks"))
     ));
-    integrations.tick().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
+    integrations.poll_mailboxes().await.unwrap();
     assert!(
         integrations
             .webhook(who, hook.id)

@@ -145,19 +145,6 @@ impl TableSorting {
     ) -> Vec<T> {
         self.current.get().rows(rows, value, identity)
     }
-    pub fn json(&self, rows: Vec<serde_json::Value>, dates: &[&str]) -> Vec<serde_json::Value> {
-        self.rows(
-            rows,
-            |row, column| {
-                if dates.contains(&column) {
-                    crate::shared::table_sort::timestamp(row[column].as_str().unwrap_or_default())
-                } else {
-                    crate::shared::table_sort::scalar(&row[column])
-                }
-            },
-            |row| crate::shared::table_sort::scalar(&row["id"]),
-        )
-    }
 }
 
 /// Callers provide contextual empty content; the table owns its visibility.

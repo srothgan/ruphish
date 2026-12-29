@@ -100,6 +100,15 @@ fn field(name: &str) -> Result<Option<(&str, String, Kind)>, ConfigError> {
     ) {
         return Ok(Some(("", name.to_ascii_lowercase(), Kind::String)));
     }
+    // Matched exactly: other programs commonly set unrelated variables with these prefixes.
+    for (interval, group) in [
+        ("SMTP_SEND_INTERVAL_MS", "smtp"),
+        ("WEBHOOKS_SEND_INTERVAL_MS", "webhooks"),
+    ] {
+        if name == interval {
+            return Ok(Some((group, "send_interval_ms".into(), Kind::Json)));
+        }
+    }
     if name.starts_with("DB_") {
         return Err(invalid());
     }

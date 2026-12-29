@@ -2,7 +2,7 @@
 use leptos::prelude::*;
 use leptos_fetch::{QueryClient, QueryOptions};
 use ruphish_ui::api::error::ApiError;
-use ruphish_ui::api::query::Query;
+use ruphish_ui::api::query::{POLL, Query};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -943,7 +943,7 @@ async fn completed_snapshots_stop_automatic_polling_but_allow_manual_reload() {
             let value = completed.get();
             async move { Ok(value) }
         })
-        .with_automatic_refresh(|completed| !completed)
+        .with_interval(|completed| (!completed).then_some(POLL))
     });
     let view = owner.with(|| query.observe_polling(|| 1, true.into()));
     until(&owner, move || view.data.get() == Some(false)).await;
@@ -1205,7 +1205,7 @@ async fn every_source_filter_retains_visible_results_when_completed_campaign_cac
                     Ok((completed, source))
                 }
             })
-            .with_automatic_refresh(|value| !value.0);
+            .with_interval(|value| (!value.0).then_some(POLL));
             let view = query.observe_polling(move || selection.get().to_owned(), true.into());
             let displayed = view.presentation(move || selection.get().to_owned()).data;
             (selection, view, displayed)
@@ -1261,7 +1261,7 @@ async fn unknown_campaign_state_waits_for_explicit_retry_and_completed_state_nev
                 }
             }
         })
-        .with_automatic_refresh(|completed| !completed);
+        .with_interval(|completed| (!completed).then_some(POLL));
         query.observe_polling(|| 1, true.into())
     });
     until(&owner, move || {

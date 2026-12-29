@@ -111,3 +111,34 @@ impl From<&input::Configuration> for Configuration {
         }
     }
 }
+
+/// Continue editing a saved draft, including its unfinished values.
+impl From<Configuration> for input::Configuration {
+    fn from(value: Configuration) -> Self {
+        let reference = |value: Reference| input::Reference { id: value.id };
+        let time = |value: LocalTime| input::LocalTime {
+            local: value.local,
+            time_zone: value.time_zone,
+        };
+        Self {
+            name: value.name,
+            url: value.url,
+            selection: input::Selections {
+                groups: value.selection.groups.into_iter().map(reference).collect(),
+                template: reference(value.selection.template),
+                page: reference(value.selection.page),
+                smtp: reference(value.selection.smtp),
+            },
+            policy: value.policy.map(|policy| input::Policy {
+                track_opens: policy.track_opens,
+                redirect_url: policy.redirect_url,
+                learning_page_id: policy.learning_page_id,
+            }),
+            launch_local: value.launch_local.map(time),
+            send_by_local: value.send_by_local.map(time),
+            complete_by_local: value.complete_by_local.map(time),
+            working_hours: value.working_hours,
+            reporting_mode: value.reporting_mode,
+        }
+    }
+}

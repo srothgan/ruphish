@@ -83,7 +83,7 @@ pub(super) async fn exercise(
     );
     assert!(store.list(actor).await.unwrap().is_empty());
     assert!(
-        store.claim(now).await.unwrap().is_none(),
+        store.claim(now, &[]).await.unwrap().is_none(),
         "saving a draft schedules nothing"
     );
     assert_eq!(store.draft(other, id).await.unwrap().revision, 1);
@@ -288,7 +288,7 @@ pub(super) async fn exercise(
     assert!(!launched.policy.as_ref().unwrap().track_opens);
     assert_eq!(launched.id, b.unwrap().id);
     assert_eq!(store.list(actor).await.unwrap().len(), 1);
-    assert_eq!(launched.participants.len(), 1);
+    assert_eq!(launched.total, 1);
     assert_eq!(
         store.draft(actor, id).await.unwrap().campaign_id,
         Some(launched.id)
@@ -366,7 +366,7 @@ pub(super) async fn exercise(
         "deleted campaign must never relaunch from its old draft"
     );
     assert!(store.list(actor).await.unwrap().is_empty());
-    assert!(store.claim(now).await.unwrap().is_none());
+    assert!(store.claim(now, &[]).await.unwrap().is_none());
     let race = ("concurrent-create".to_owned(), "empty-step-0".to_owned());
     let (a, b) = tokio::join!(
         store.create_draft(actor, race.clone(), empty.clone(), 0, now),

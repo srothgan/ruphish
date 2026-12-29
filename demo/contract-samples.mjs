@@ -81,7 +81,7 @@ responses.updated_draft = await read(draftPath, 'PUT', {
   configuration: responses['/api/campaign-drafts/1'].configuration,
   step: 3,
 });
-await read(`${draftPath}/launch`, 'POST', {
+responses.launch = await read(`${draftPath}/launch`, 'POST', {
   revision: responses.updated_draft.revision,
   campaign: responses.updated_draft.configuration,
 });

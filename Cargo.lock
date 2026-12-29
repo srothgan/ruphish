@@ -4646,6 +4646,7 @@ dependencies = [
 name = "ruphish"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "axum-server",
  "brotli",
@@ -4726,6 +4727,7 @@ dependencies = [
  "tokio-rustls",
  "tower-sessions-core",
  "tracing",
+ "tracing-subscriber",
  "url",
  "webpki-roots",
  "windows-permissions",

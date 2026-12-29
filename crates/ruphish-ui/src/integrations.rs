@@ -1,7 +1,7 @@
 //! Webhook and reporting mailbox resources share presentation primitives.
 use crate::account::access::{can_modify, editor};
 use crate::api::client::Api;
-use crate::campaigns::pages::text;
+use crate::api::query::document_visible;
 use crate::management_queries::ManagementQueries;
 use crate::shared::components::*;
 use crate::shared::datetime::display::instant;
@@ -379,6 +379,9 @@ pub(super) fn page(api: Api, token: String, kind: Kind, editing: bool) -> impl I
     }
 }
 
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_owned()
+}
 fn field(
     draft: RwSignal<Value>,
     key: &'static str,
@@ -795,7 +798,13 @@ fn detail(api: Api, token: String, kind: Kind, id: i64) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
 
     let queries = expect_context::<ManagementQueries>();
-    let read = queries.integration.observe(move || (kind, id));
+    let busy = RwSignal::new(false);
+    let deletion = ResourceDeletion::new();
+    let visible = document_visible();
+    let read = queries.integration.observe_polling(
+        move || (kind, id),
+        Signal::derive(move || visible.get() && !busy.get() && !deletion.busy.get()),
+    );
     let confirmed = Signal::derive(move || read.data.with(Option::is_some));
     let value = read.data;
     let mailbox = Signal::derive(move || {
@@ -804,8 +813,6 @@ fn detail(api: Api, token: String, kind: Kind, id: i64) -> impl IntoView {
             Record::Webhook(_) => None,
         })
     });
-    let busy = RwSignal::new(false);
-    let deletion = ResourceDeletion::new();
     let unavailable = Signal::derive(move || busy.get() || deletion.busy.get() || !confirmed.get());
     let resuming = RwSignal::new(false);
     let message = Message::new(String::new());
@@ -835,26 +842,6 @@ fn detail(api: Api, token: String, kind: Kind, id: i64) -> impl IntoView {
         });
     });
     let editable = can_modify();
-    let interval = set_interval_with_handle(
-        move || {
-            if !read
-                .failure
-                .with_untracked(|e| e.as_ref().is_some_and(|e| e.is_terminal()))
-                && !read.fetching.get_untracked()
-                && !busy.get_untracked()
-                && !deletion.busy.get_untracked()
-            {
-                read.refresh.run(());
-            }
-        },
-        std::time::Duration::from_secs(5),
-    )
-    .ok();
-    on_cleanup(move || {
-        if let Some(interval) = interval {
-            interval.clear();
-        }
-    });
     let action = move |operation: &'static str| {
         if unavailable.get_untracked() || !editable {
             return;

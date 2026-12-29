@@ -522,9 +522,11 @@ Example response:
 
 Launch the unchanged saved configuration at its reviewed revision.
 
-**Request:** campaign::LaunchDraft. **Response:** `200 OK`, `campaign::details::Campaign` as `application/json`.
+**Request:** campaign::LaunchDraft. **Response:** `200 OK`, `campaign::reads::Header` as `application/json`.
 
 Every selected resource needs its reviewed revision. The command must match the saved configuration. Draft identity owns launch idempotency; repeated launch resolves to its committed execution, and an independent Idempotency-Key does not create another execution.
+
+The response contains the [context fields](campaigns.md#context-fields) of the campaign without its participants, however many there are. Read them from [delivery](delivery-and-history.md) or the [campaign](campaigns.md).
 
 Request body (`request.json`):
 
@@ -589,108 +591,39 @@ Example response:
     "deleted": false
   },
   "edited_at": "2026-11-03T12:00:00Z",
-  "track_opens": false,
   "id": 1,
   "name": "Training campaign",
+  "reporting_mode": "identified",
   "status": "Queued",
-  "created_date": "2026-11-03T12:00:00Z",
   "launch_date": "2030-01-01T00:00:00Z",
   "send_by_date": null,
   "complete_by_date": null,
-  "revision": 1,
   "completed_date": null,
+  "revision": 1,
   "url": "http://127.0.0.1:8081",
   "template": {
-    "created_at": "2026-11-03T12:00:00Z",
-    "created_by": {
-      "id": 1,
-      "username": "operator",
-      "deleted": false
-    },
-    "edited_by": {
-      "id": 1,
-      "username": "operator",
-      "deleted": false
-    },
-    "edited_at": "2026-11-03T12:00:00Z",
-    "revision": 1,
     "id": 1,
-    "name": "Training message",
-    "modified_date": "2026-11-03T12:00:00Z",
-    "subject": "Training notification",
-    "text": "Hello {{.FirstName}}",
-    "html": "<p>Hello {{.FirstName}}</p>",
-    "envelope_sender": "",
-    "attachments": []
+    "name": "Training message"
   },
   "page": {
-    "created_at": "2026-11-03T12:00:00Z",
-    "created_by": {
-      "id": 1,
-      "username": "operator",
-      "deleted": false
-    },
-    "edited_by": {
-      "id": 1,
-      "username": "operator",
-      "deleted": false
-    },
-    "edited_at": "2026-11-03T12:00:00Z",
-    "revision": 1,
     "id": 1,
-    "name": "Training page",
-    "modified_date": "2026-11-03T12:00:00Z",
-    "html": "<h1>Training page</h1>",
-    "redirect_url": ""
+    "name": "Training page"
   },
   "smtp": {
-    "created_at": "2026-11-03T12:00:00Z",
-    "created_by": {
-      "id": 1,
-      "username": "operator",
-      "deleted": false
-    },
-    "edited_by": {
-      "id": 1,
-      "username": "operator",
-      "deleted": false
-    },
-    "edited_at": "2026-11-03T12:00:00Z",
-    "revision": 1,
     "id": 1,
-    "name": "Training sender",
-    "modified_date": "2026-11-03T12:00:00Z",
-    "interface_type": "SMTP",
-    "host": "smtp.example.com:587",
-    "from_address": "training@example.com",
-    "ignore_cert_errors": false,
-    "headers": [],
-    "username": "training@example.com",
-    "has_password": true
+    "name": "Training sender"
   },
-  "results": [
-    {
-      "id": "AbCd1234",
-      "email": "ada@example.com",
-      "first_name": "Ada",
-      "last_name": "Lovelace",
-      "position": "Engineer",
-      "status": "Scheduled",
-      "reported": false,
-      "send_date": "2030-01-01T00:00:00Z",
-      "modified_date": "2026-11-03T12:00:00Z"
-    }
-  ],
-  "timeline": [
-    {
-      "client": null,
-      "campaign_id": 1,
-      "email": "",
-      "time": "2026-11-03T12:00:00Z",
-      "message": "Campaign Created",
-      "details": ""
-    }
-  ]
+  "subject": "Training notification",
+  "profile_sender": "training@example.com",
+  "template_sender": "",
+  "total": 1,
+  "policy": {
+    "track_opens": false,
+    "redirect_url": ""
+  },
+  "working_hours": null,
+  "domain_id": 1,
+  "domain_block": null
 }
 ```
 

@@ -29,6 +29,20 @@ fn sql(directory: &Path, query: &str) {
         pool.close().await;
     });
 }
+fn scalar(directory: &Path, query: &str) -> i64 {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let file = directory.join("installation.sqlite3");
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{}", file.display()))
+            .await
+            .unwrap();
+        let value = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        value
+    })
+}
 fn start(directory: &Workspace, options: &[&str]) -> (Process, String) {
     start_verified(directory, options, |_| {
         sql(directory, "UPDATE users SET password_change_required=0");
@@ -1047,6 +1061,282 @@ fn worker_continues_other_recipients_after_temporary_permanent_and_unknown_failu
         assert_eq!(view["counts"]["accepted"], 1);
         process.stop();
     }
+}
+
+#[test]
+fn profile_keeps_sending_after_storage_fails_once_before_a_submission() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    // The interrupted transaction ends without content; the two messages follow.
+    let smtp = probe_many(3);
+    let body = resources(&base, &smtp.address);
+    let group = read(&base, "/api/groups/1");
+    let update = client()
+        .put(format!("{base}/api/groups/1"))
+        .header("If-Match", format!("\"{}\"", group["revision"]))
+        .bearer_auth("synthetic-bootstrap-token")
+        .json(&json!({"id":1,"name":"Audience","targets":[{"email":"alice@example.test"},{"email":"bob@example.test"}]}))
+        .send()
+        .unwrap();
+    assert!(update.status().is_success());
+    // Reject only the first claim of the first message at its submission marker.
+    sql(
+        &directory,
+        "CREATE TRIGGER fixture_arm BEFORE UPDATE ON ruphish_delivery WHEN NEW.state='submitting' AND NEW.generation=1 AND NEW.result_id=(SELECT min(result_id) FROM ruphish_delivery) BEGIN SELECT RAISE(ABORT,'injected write failure'); END",
+    );
+    let campaign = post(&base, "/api/campaigns/", &body);
+    let id = campaign["id"].as_i64().unwrap();
+    // A preparation lease lasts 900 seconds, so recovery through its expiry cannot pass.
+    let mut recipients = Vec::new();
+    for _ in 0..2 {
+        let mail = smtp
+            .received
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the profile must not wait for the interrupted claim's lease");
+        recipients.extend(
+            ["alice@example.test", "bob@example.test"]
+                .into_iter()
+                .filter(|address| mail.contains(address)),
+        );
+        smtp.reply.send(Some("250 Accepted\r\n")).unwrap();
+    }
+    recipients.sort_unstable();
+    assert_eq!(recipients, ["alice@example.test", "bob@example.test"]);
+    smtp.thread.join().unwrap();
+    let delivery = loop {
+        let delivery = read(&base, &format!("/api/campaigns/{id}/delivery"));
+        if delivery["counts"]["accepted"] == 2 {
+            break delivery;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut attempts: Vec<Vec<&str>> = delivery["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            let attempts = item["attempts"].as_array().unwrap();
+            attempts
+                .iter()
+                .map(|attempt| attempt["state"].as_str().unwrap())
+                .collect()
+        })
+        .collect();
+    for states in &mut attempts {
+        states.sort_unstable();
+    }
+    attempts.sort();
+    assert_eq!(attempts, [vec!["accepted"], vec!["accepted", "cancelled"]]);
+    process.stop();
+}
+
+/// A receiver whose requests, each with its path, event and arrival, wait for their answers.
+struct Endpoints {
+    address: std::net::SocketAddr,
+    requests: mpsc::Receiver<Request>,
+}
+struct Request {
+    path: String,
+    event: i64,
+    at: Instant,
+    stream: std::net::TcpStream,
+}
+impl Request {
+    fn answer(mut self, status: &str) {
+        self.stream
+            .write_all(
+                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+    }
+}
+impl Endpoints {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (arrived, requests) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut io = BufReader::new(stream.unwrap());
+                let mut line = String::new();
+                io.read_line(&mut line).unwrap();
+                let path = line.split(' ').nth(1).unwrap().into();
+                let (mut event, mut length) = (0, 0);
+                loop {
+                    let mut line = String::new();
+                    io.read_line(&mut line).unwrap();
+                    let line = line.trim_end().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.strip_prefix("x-ruphish-event-id: ") {
+                        event = value.parse().unwrap();
+                    }
+                    if let Some(value) = line.strip_prefix("content-length: ") {
+                        length = value.parse().unwrap();
+                    }
+                }
+                io.read_exact(&mut vec![0; length]).unwrap();
+                let request = Request {
+                    path,
+                    event,
+                    at: Instant::now(),
+                    stream: io.into_inner(),
+                };
+                if arrived.send(request).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { address, requests }
+    }
+    /// Save one webhook for each path and give each its own copy of the same events.
+    fn deliver(&self, directory: &Workspace, base: &str, paths: &[&str], events: i64) {
+        for path in paths {
+            post(
+                base,
+                "/api/webhooks/",
+                &json!({"name":path,"url":format!("http://{}{path}",self.address),"secret":"synthetic","is_active":true}),
+            );
+        }
+        sql(
+            directory,
+            &format!("BEGIN IMMEDIATE;
+            INSERT INTO campaigns(id,user_id,name,status) VALUES(900,1,'Webhook backlog','Completed');
+            WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<{events}) INSERT INTO events(id,campaign_id,time,kind,source) SELECT 9000+x,900,'2026-01-01T00:00:00Z','campaign_created','application' FROM n;
+            INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT s.webhook_id,s.revision,e.id FROM ruphish_webhook_state s, events e WHERE e.campaign_id=900 ORDER BY e.id,s.webhook_id;
+            COMMIT;"),
+        );
+    }
+    fn next(&self, within: Duration) -> Option<Request> {
+        self.requests.recv_timeout(within).ok()
+    }
+}
+fn webhooks_every(milliseconds: u64) -> Workspace {
+    let directory = workspace();
+    let path = directory.join("config.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    config["webhooks"] = json!({"send_interval_ms":milliseconds});
+    write_config(&directory, &config);
+    directory
+}
+
+#[test]
+fn a_finished_webhook_starts_the_next_while_slow_endpoints_keep_one_slot_each() {
+    let directory = webhooks_every(0);
+    let (mut process, base) = start(&directory, &[]);
+    let endpoints = Endpoints::new();
+    endpoints.deliver(&directory, &base, &["/a", "/b", "/c", "/d", "/e"], 2);
+    let mut held: Vec<_> = (0..4)
+        .map(|_| endpoints.next(Duration::from_secs(5)).unwrap())
+        .collect();
+    held.sort_by(|a, b| a.path.cmp(&b.path));
+    let started: Vec<_> = held.iter().map(|r| (r.path.as_str(), r.event)).collect();
+    assert_eq!(
+        started,
+        [("/a", 9001), ("/b", 9001), ("/c", 9001), ("/d", 9001)],
+        "each endpoint receives one delivery at a time, the oldest first"
+    );
+    assert!(
+        endpoints.next(Duration::from_secs(3)).is_none(),
+        "at most four webhooks are delivered at the same time"
+    );
+    // One slot works through the remaining events while three receivers stay silent.
+    let mut free = held.pop().unwrap();
+    for (expected, status) in [
+        (("/e", 9001), "200 OK"),
+        (("/d", 9002), "503 Unavailable"),
+        (("/e", 9002), "200 OK"),
+    ] {
+        free.answer(status);
+        free = endpoints
+            .next(Duration::from_millis(1500))
+            .expect("the next delivery waits neither for slow receivers nor for a timer");
+        assert_eq!((free.path.as_str(), free.event), expected);
+    }
+    free.answer("200 OK");
+    // The event answered with 503 waits for its retry delay instead of using the free slot.
+    assert!(endpoints.next(Duration::from_secs(3)).is_none());
+    // Unanswered deliveries do not hold up a clean shutdown.
+    process.stop();
+    drop(held);
+}
+
+#[test]
+fn each_endpoint_receives_its_events_at_the_configured_speed() {
+    let directory = webhooks_every(700);
+    let (mut process, base) = start(&directory, &[]);
+    let endpoints = Endpoints::new();
+    endpoints.deliver(&directory, &base, &["/a", "/b"], 4);
+    let mut arrivals = std::collections::BTreeMap::<String, Vec<Instant>>::new();
+    for _ in 0..8 {
+        let request = endpoints.next(Duration::from_secs(5)).unwrap();
+        arrivals
+            .entry(request.path.clone())
+            .or_default()
+            .push(request.at);
+        request.answer("200 OK");
+    }
+    let mut first = Vec::new();
+    for (path, times) in &arrivals {
+        let taken = times[3] - times[0];
+        assert!(
+            (1900..3500).contains(&taken.as_millis()),
+            "{path}: {taken:?}"
+        );
+        first.push(times[0]);
+    }
+    assert!(first[1] - first[0] < Duration::from_millis(600));
+    process.stop();
+}
+
+#[test]
+fn one_rejection_pauses_its_endpoint_without_using_up_other_attempts() {
+    let directory = webhooks_every(0);
+    let (mut process, base) = start(&directory, &[]);
+    let endpoints = Endpoints::new();
+    endpoints.deliver(&directory, &base, &["/busy", "/free"], 5);
+    let mut rejected = None;
+    let mut freed = 0;
+    let mut resumed = Vec::new();
+    while resumed.len() < 4 {
+        let request = endpoints.next(Duration::from_secs(8)).unwrap();
+        match (request.path.as_str(), rejected) {
+            ("/busy", None) => {
+                rejected = Some(request.at);
+                request.answer("429 Too Many Requests\r\nRetry-After: 3");
+            }
+            ("/busy", Some(at)) => {
+                resumed.push((request.event, request.at - at));
+                request.answer("200 OK");
+            }
+            _ => {
+                if resumed.is_empty() {
+                    freed += 1;
+                }
+                request.answer("200 OK");
+            }
+        }
+    }
+    assert_eq!(freed, 5, "the other endpoint is not held up");
+    let events: Vec<_> = resumed.iter().map(|(event, _)| *event).collect();
+    assert_eq!(events, [9002, 9003, 9004, 9005]);
+    assert!(resumed[0].1 >= Duration::from_millis(2900), "{resumed:?}");
+    assert!(resumed[0].1 < Duration::from_secs(5), "{resumed:?}");
+    let count = |condition: &str| {
+        scalar(
+            &directory,
+            &format!("SELECT count(*) FROM ruphish_webhook_jobs WHERE {condition}"),
+        )
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while count("state IN ('queued','running')") > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    process.stop();
+    assert_eq!(count("state='accepted' AND attempt=1"), 9);
+    assert_eq!(count("state='retry' AND attempt=1 AND event_id=9001"), 1);
 }
 
 #[test]

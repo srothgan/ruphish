@@ -19,6 +19,14 @@ use std::path::PathBuf;
 #[path = "support/sent_to.rs"]
 mod sent_to;
 use sent_to::selector;
+#[path = "support/fair_turns.rs"]
+mod fair_turns;
+#[path = "support/group_batches.rs"]
+mod group_batches;
+#[path = "support/launch_batches.rs"]
+mod launch_batches;
+#[path = "support/report_scale.rs"]
+mod report_scale;
 #[path = "support/reporting_filters.rs"]
 mod reporting_filters;
 
@@ -1223,7 +1231,8 @@ async fn workflows_with_commit_fault(
             Err(Error::FeatureDisabled("reporting_mailboxes"))
         ));
     }
-    integrations.tick().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
+    integrations.poll_mailboxes().await.unwrap();
     assert_eq!(
         integrations
             .webhook(normal.identity, hook.id)
@@ -1521,6 +1530,9 @@ async fn workflows_with_commit_fault(
     campaign_origins::exercise(db, actor, input.clone(), now).await;
     open_tracking::exercise(db, actor, input.clone(), now).await;
     campaign_freezing::exercise(db, actor, input.clone(), now).await;
+    group_batches::exercise(db, inspect, actor).await;
+    launch_batches::exercise(db, inspect, actor, input.clone(), now).await;
+    fair_turns::exercise(db, actor, input.clone(), now).await;
     working_hours::exercise(db, inspect, actor, input.clone(), now).await;
     completion_deadline::exercise(db, actor, input.clone(), now).await;
     client_observations::exercise(db, actor, input.clone(), now).await;
@@ -1598,7 +1610,7 @@ async fn workflows_with_commit_fault(
             .await,
         Err(Error::InUse)
     ));
-    let (left, right) = tokio::join!(campaigns.claim(now), campaigns.claim(now));
+    let (left, right) = tokio::join!(campaigns.claim(now, &[]), campaigns.claim(now, &[]));
     let left = left.unwrap();
     let right = right.unwrap();
     assert_eq!(
@@ -1608,13 +1620,28 @@ async fn workflows_with_commit_fault(
     );
     let abandoned = left.or(right).unwrap();
     assert!(campaigns.release(&abandoned, now).await.unwrap());
-    let expired = campaigns.claim(now).await.unwrap().unwrap();
+    let expired = campaigns.claim(now, &[]).await.unwrap().unwrap();
     assert!(
         !campaigns.arm(&abandoned, now).await.unwrap(),
         "released lease is fenced"
     );
-    now += 901;
-    let claim = campaigns.claim(now).await.unwrap().unwrap();
+    now += campaign::LEASE - 1;
+    assert!(campaigns.renew(&expired, now).await.unwrap());
+    assert!(
+        !campaigns.renew(&abandoned, now).await.unwrap(),
+        "a released claim cannot be extended"
+    );
+    now += campaign::LEASE - 1;
+    assert!(
+        campaigns.claim(now, &[]).await.unwrap().is_none(),
+        "a renewed lease keeps a slow message with its worker"
+    );
+    now += 1;
+    let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
+    assert!(
+        !campaigns.renew(&expired, now).await.unwrap(),
+        "a lost claim cannot take the message back"
+    );
     assert!(
         claim.generation > expired.generation,
         "abandoned preparation is safely reclaimed"
@@ -1653,7 +1680,7 @@ async fn workflows_with_commit_fault(
             "accepted"
         );
         assert!(
-            campaigns.claim(now).await.unwrap().is_none(),
+            campaigns.claim(now, &[]).await.unwrap().is_none(),
             "accepted SMTP work must never be reclaimed for resending"
         );
     }
@@ -1862,7 +1889,7 @@ async fn workflows_with_commit_fault(
         .unwrap();
     assert_eq!(window.counts.delivered, 1);
     assert_eq!(window.previous.unwrap().counts.delivered, 0);
-    integrations.deliver_webhooks().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
     let hook = integrations
         .webhook(normal.identity, hook.id)
         .await
@@ -2002,10 +2029,10 @@ async fn workflows_with_commit_fault(
         .create(actor, uncertain_input, now + 20)
         .await
         .unwrap();
-    let lease = campaigns.claim(now + 20).await.unwrap().unwrap();
+    let lease = campaigns.claim(now + 20, &[]).await.unwrap().unwrap();
     assert!(campaigns.arm(&lease, now + 20).await.unwrap());
     assert!(
-        campaigns.claim(now + 1222).await.unwrap().is_none(),
+        campaigns.claim(now + 1222, &[]).await.unwrap().is_none(),
         "expired submission must never be automatically resent"
     );
     let state = campaigns
@@ -2054,7 +2081,7 @@ async fn workflows_with_commit_fault(
         "ready",
         "an outcome from the pre-reconciliation generation cannot overwrite the operator decision"
     );
-    let retry = campaigns.claim(now + 1224).await.unwrap().unwrap();
+    let retry = campaigns.claim(now + 1224, &[]).await.unwrap().unwrap();
     assert!(campaigns.arm(&retry, now + 1224).await.unwrap());
     campaigns.finish(&retry, Ok(()), now + 1224).await.unwrap();
     let history = campaigns
@@ -3480,7 +3507,11 @@ async fn mysql_legacy_queue_quarantines_ambiguity_and_retains_service_configurat
     assert_eq!((inflight.state.as_str(), inflight.retries), ("unknown", 3));
     assert_eq!(inflight.code, "legacy_delivery_outcome_unknown");
     assert!(
-        db.campaigns().claim(1767236400).await.unwrap().is_none(),
+        db.campaigns()
+            .claim(1767236400, &[])
+            .await
+            .unwrap()
+            .is_none(),
         "imported domains do not bypass verification"
     );
     assert_eq!(
@@ -4551,6 +4582,9 @@ mod mailbox_reporting;
 #[allow(dead_code, reason = "Shared TLS fixture also serves executable tests")]
 mod tls_fixture;
 
+#[path = "support/webhooks.rs"]
+mod webhooks;
+use webhooks::deliver_webhooks;
 #[path = "support/webhook_ownership.rs"]
 mod webhook_ownership;
 

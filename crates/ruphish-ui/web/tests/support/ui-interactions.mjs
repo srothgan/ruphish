@@ -92,6 +92,9 @@ const path =
     'viewer-account': '/user',
     'viewer-password-setup': '/campaigns/new',
     'integration-mailbox-reset': '/reporting-mailboxes/1',
+    'domain-polling': '/domains/1',
+    'integration-polling-webhook': '/webhooks/1',
+    'integration-polling-mailbox': '/reporting-mailboxes/1',
     'form-mailbox': '/reporting-mailboxes/new',
     'form-filters': returnOrigin,
     'form-group': '/groups/new',
@@ -120,6 +123,7 @@ const path =
     'results-chart': '/campaigns/2/results',
     'results-untracked': '/campaigns/2/results',
     'results-refresh': '/campaigns/2/results',
+    'results-recipient-search': '/campaigns/2/results',
     'recipient-return': returnOrigin,
     'recipient-error-return':
       `/campaigns/2/results/recipients/${participant(999999)}?return_to=` +
@@ -151,6 +155,7 @@ if (win.document.readyState !== 'complete') {
   await new Promise((resolve) => win.addEventListener('load', resolve, { once: true }));
 }
 // JSDOM cannot load a new document. Observe the actual Location boundary instead.
+let cancelledSearches = 0;
 const authNavigations = [];
 let authNavigationFailure = scenario === 'auth-navigation-failed';
 let authNavigationAttempts = 0;
@@ -233,12 +238,13 @@ if (scenario === 'profile-test-german') {
 }
 const now = 1793016000;
 const NativeDate = Date;
+let clock = now * 1000; // Stands still unless a scenario advances it.
 class FixtureDate extends NativeDate {
   constructor(...args) {
-    super(...(args.length ? args : [now * 1000]));
+    super(...(args.length ? args : [clock]));
   }
   static now() {
-    return now * 1000;
+    return clock;
   }
 }
 globalThis.Date = win.Date = FixtureDate;
@@ -489,6 +495,9 @@ let holdHistory = false;
 let releaseHistory;
 let holdSession = false;
 let releaseSession;
+let holdAction = false;
+let releaseAction;
+let failReads = false;
 let sessionExpired = false;
 let authSignedIn =
   scenario.startsWith('auth-existing') ||
@@ -766,6 +775,14 @@ globalThis.fetch = async (request, options) => {
       });
     }
   }
+  if (scenario === 'results-recipient-search' && url.searchParams.get('search') === 'unanswered') {
+    await new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        cancelledSearches += 1;
+        reject(new Error('Aborted'));
+      });
+    });
+  }
   if (url.pathname === '/auth/session') {
     if (authSessionFailure === 'timeout') {
       await new Promise((resolve, reject) => {
@@ -895,6 +912,18 @@ globalThis.fetch = async (request, options) => {
       status: response.status,
       headers: response.headers,
     });
+  }
+  if (scenario.startsWith('integration-polling')) {
+    if (['POST', 'DELETE'].includes(request.method) && holdAction) {
+      await new Promise((resolve) => {
+        releaseAction = resolve;
+      });
+    }
+    if (request.method === 'GET' && url.pathname.endsWith('/1') && failReads) {
+      return new Response(JSON.stringify({ success: false, code: 'TEST_FAILURE' }), {
+        status: 503,
+      });
+    }
   }
   if (scenario === 'delivery-refresh' && url.pathname === '/api/campaigns/2/delivery') {
     if (holdDelivery) {
@@ -2442,6 +2471,116 @@ if (scenario === 'domain-unsupported') {
   process.exit(0);
 }
 
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const advance = (seconds) => {
+  clock += seconds * 1000;
+};
+const show = (visible) => {
+  Object.defineProperty(document, 'hidden', { value: !visible, configurable: true });
+  Object.defineProperty(document, 'visibilityState', {
+    value: visible ? 'visible' : 'hidden',
+    configurable: true,
+  });
+  document.dispatchEvent(new win.Event('visibilitychange'));
+};
+if (scenario === 'domain-polling') {
+  const reads = () => requests.filter((request) => request === '/api/domains/1').length;
+  await until(() => settled() && document.querySelector('.detail-section'));
+  let before = reads();
+  show(false);
+  advance(60);
+  await wait(2500);
+  assert.equal(reads(), before, 'a hidden page requests nothing');
+  show(true);
+  await until(() => reads() === before + 1 && settled());
+
+  advance(8);
+  await wait(2500);
+  assert.equal(reads(), before + 1, 'without a check, ten seconds pass between refreshes');
+  data.domains[0].active_check = {
+    id: 1,
+    code: 'running',
+    state: 'running',
+    scheduled_at: Math.floor(clock / 1000),
+    started_at: Math.floor(clock / 1000),
+    finished_at: null,
+  };
+  advance(2);
+  const progress = () => document.querySelector('.domain-verification-progress');
+  await until(() => reads() === before + 2 && progress());
+  advance(3);
+  await until(() => reads() >= before + 3 && settled());
+  await until(() => /\b5 (seconds|Sekunden)/.test(progress().textContent));
+  before = reads();
+  data.domains[0].active_check = null;
+  advance(3);
+  await until(() => reads() === before + 1 && !progress());
+  advance(8);
+  await wait(2500);
+  assert.equal(reads(), before + 1, 'the interval is long again after the check');
+  process.exit(0);
+}
+if (scenario.startsWith('integration-polling')) {
+  const mailbox = scenario === 'integration-polling-mailbox';
+  const path = mailbox ? '/api/reporting-mailboxes/1' : '/api/webhooks/1';
+  const reads = () => requests.filter((request) => request === path).length;
+  const test = () =>
+    [...document.querySelectorAll('button')].find(
+      (node) => node.textContent.trim() === (mailbox ? 'Test connection' : 'Validate connection'),
+    );
+  await until(() => settled() && test() && !test().disabled);
+  let before = reads();
+
+  show(false);
+  advance(60);
+  await wait(6000);
+  assert.equal(reads(), before, 'a hidden page requests nothing');
+  show(true);
+  await until(() => reads() === before + 1 && settled());
+
+  holdAction = true;
+  test().click();
+  await until(() => releaseAction);
+  before = reads();
+  advance(60);
+  await wait(2500);
+  assert.equal(reads(), before, 'a running action is not disturbed by a refresh');
+  holdAction = false;
+  releaseAction();
+  await until(() => document.querySelector('.form-message.success.has-content'));
+  await until(() => reads() > before && settled());
+
+  failReads = true;
+  before = reads();
+  advance(6);
+  await until(() => reads() === before + 1 && document.querySelector('.query-refresh-error'));
+  advance(6);
+  await wait(2500);
+  assert.equal(reads(), before + 1, 'a failed refresh doubles the interval');
+  advance(6);
+  await until(() => reads() === before + 2);
+  failReads = false;
+  advance(60);
+  await until(() => reads() === before + 3 && settled());
+
+  const remove = (root) =>
+    [...root.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Delete');
+  remove(document.querySelector('.admin-content')).click();
+  await until(() => document.querySelector('dialog[open]'));
+  holdAction = true;
+  releaseAction = undefined;
+  remove(document.querySelector('dialog[open]')).click();
+  await until(() => releaseAction);
+  before = reads();
+  advance(60);
+  await wait(2500);
+  assert.equal(reads(), before, 'a running deletion is not disturbed by a refresh');
+  holdAction = false;
+  releaseAction();
+  await until(() => win.location.pathname === (mailbox ? '/reporting-mailboxes' : '/webhooks'));
+  process.exit(0);
+}
+
 if (scenario === 'integration-mailbox-reset') {
   const button = (label) =>
     [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === label);
@@ -3305,6 +3444,65 @@ if (scenario === 'results-chart') {
       document.querySelector('.analysis-chart select'),
   );
   assert.equal(document.querySelector('.analysis-chart select').value, 'cumulative');
+  process.exit(0);
+}
+
+if (scenario === 'results-recipient-search') {
+  const searches = () =>
+    requests
+      .map((request) => new URL(request, win.location.origin))
+      .filter((url) => url.pathname === '/api/campaigns/2/results')
+      .map((url) => url.searchParams.get('search') ?? '');
+  const input = () => document.querySelector('.multi-select-panel input[type="search"]');
+  const options = () => [
+    ...document.querySelectorAll('.multi-select-panel input[type="checkbox"]'),
+  ];
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 1000));
+  const type = async (text) => {
+    for (let length = 1; length <= text.length; length++) {
+      input().value = text.slice(0, length);
+      input().dispatchEvent(new win.Event('input', { bubbles: true }));
+      await nextTurn();
+    }
+  };
+  await until(() => settled() && input() && options().length > 1);
+  const everyone = options().length;
+  const opened = requests.length;
+  await type('no-such-01');
+  assert.equal(options().length, 0, 'choices of the previous search disappear at once');
+  assert.equal(requests.length, opened, 'typing alone requests nothing');
+  await until(() => requests.length > opened);
+  await pause();
+  assert.deepEqual(searches().slice(-1), ['no-such-01']);
+  assert.equal(requests.length, opened + 1, 'ten characters typed quickly send one request');
+  await type(' ');
+  input().value = '';
+  input().dispatchEvent(new win.Event('input', { bubbles: true }));
+  await until(() => options().length === everyone);
+  assert.ok(requests.length <= opened + 2, 'clearing the search needs at most one request');
+
+  // A search without an answer ends with the next search and with the page.
+  const unanswered = () => searches().filter((search) => search === 'unanswered').length;
+  await type('unanswered');
+  await until(() => unanswered() === 1);
+  assert.equal(cancelledSearches, 0);
+  await type('no-such-01');
+  await until(() => cancelledSearches === 1);
+  await type('unanswered');
+  await until(() => unanswered() === 2);
+  document.querySelector('.admin-nav a[href="/campaigns"]').click();
+  await until(() => win.location.pathname === '/campaigns' && settled());
+  await until(() => cancelledSearches === 2);
+  win.history.back();
+  await until(() => win.location.pathname === '/campaigns/2/results' && settled() && input());
+  await until(() => options().length === everyone);
+
+  // Leaving before the delay ends must not request choices for a removed page.
+  await type('late');
+  document.querySelector('.admin-nav a[href="/campaigns"]').click();
+  await until(() => win.location.pathname === '/campaigns' && settled());
+  await pause();
+  assert.ok(!searches().includes('late'));
   process.exit(0);
 }
 
