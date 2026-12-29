@@ -214,7 +214,7 @@ fn rows(plan: &str) -> f64 {
 }
 
 /// Ten times the participants cost about ten times the work, even while the server still plans
-/// with the statistics of a tiny campaign.
+/// with the statistics of an empty installation.
 async fn growth(db: &Database, inspect: &mut Inspector, meter: &Meter) {
     const TABLES: [&str; 5] = [
         "results",
@@ -234,7 +234,6 @@ async fn growth(db: &Database, inspect: &mut Inspector, meter: &Meter) {
             .await;
     }
     seed(inspect, 6000).await;
-    grow(inspect, 1, 1).await;
     for table in TABLES {
         let analyze = if matches!(meter, Meter::Mysql) {
             format!("ANALYZE TABLE {table}")
@@ -255,7 +254,7 @@ async fn growth(db: &Database, inspect: &mut Inspector, meter: &Meter) {
         },
     ];
     let mut samples = Vec::new();
-    for (from, to) in [(2, 600), (601, 6000)] {
+    for (from, to) in [(1, 600), (601, 6000)] {
         grow(inspect, from, to).await;
         let mut sample = Vec::new();
         for filter in &filters {

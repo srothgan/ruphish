@@ -187,32 +187,32 @@ impl Repository for Overview {
 /// Group by campaign participant in both reporting modes, excluding ambiguous
 /// historical addresses exactly as per-campaign analysis does. Shared domain rules derive
 /// progression from evidence without changing the recorded history.
+///
+/// STRAIGHT_JOIN and FORCE INDEX fix the plan: read the events of each participant through their
+/// own index. Right after a launch, outdated statistics otherwise suggest reading all events of
+/// the campaign again for every participant.
 async fn aggregate(
     connection: &mut sqlx::MySqlConnection,
     since: Option<i64>,
     now: i64,
     campaign: Option<i64>,
 ) -> Result<Posture, Error> {
-    let flags = crate::database::mysql::engagement::FLAGS;
+    let message = crate::reporting::event_message();
+    let flags = crate::database::mysql::engagement::FLAGS
+        .replace("e.message", &format!("({message})"))
+        .replace("e.details", "e.metadata");
     let groups = crate::database::mysql::engagement::GROUPS;
+    let observed = "(CASE WHEN e.time>='1000' THEN TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',CAST(REPLACE(LEFT(e.time,19),'T',' ') AS DATETIME)) END)";
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         r#"
-        WITH parameters AS (SELECT ? AS since, ? AS now_time, ? AS campaign), identities AS (
-            SELECT p.campaign_id,p.id
-            FROM ruphish_participants p JOIN campaigns c ON c.id=p.campaign_id
-            WHERE ((SELECT campaign FROM parameters) IS NULL OR c.id=(SELECT campaign FROM parameters))
-        ), accepted AS (
-            SELECT i.*,min((CASE WHEN e.time>='1000' THEN TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',CAST(REPLACE(LEFT(e.time,19),'T',' ') AS DATETIME)) END)) AS first_sent
-            FROM identities i JOIN event_history e ON e.campaign_id=i.campaign_id AND e.participant_id=i.id
-            WHERE e.message='Email Sent' AND (CASE WHEN e.time>='1000' THEN TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',CAST(REPLACE(LEFT(e.time,19),'T',' ') AS DATETIME)) END)<=(SELECT now_time FROM parameters)
-            GROUP BY i.id,i.campaign_id
-        ), cohort AS (
-            SELECT * FROM accepted WHERE ((SELECT since FROM parameters) IS NULL OR first_sent>=(SELECT since FROM parameters))
-        ), outcomes AS (
-            SELECT c.id, {flags}
-            FROM cohort c LEFT JOIN event_history e ON e.campaign_id=c.campaign_id AND e.participant_id=c.id
-                AND (CASE WHEN e.time>='1000' THEN TIMESTAMPDIFF(SECOND,'1970-01-01 00:00:00',CAST(REPLACE(LEFT(e.time,19),'T',' ') AS DATETIME)) END)<=(SELECT now_time FROM parameters)
-            GROUP BY c.id
+        WITH parameters AS (SELECT ? AS since, ? AS now_time, ? AS campaign), outcomes AS (
+            SELECT STRAIGHT_JOIN min(CASE WHEN e.kind='email_sent' THEN {observed} END) AS first_sent, {flags}
+            FROM ruphish_participants p JOIN events e FORCE INDEX (ruphish_events_participant)
+                ON e.participant_id=p.id AND e.campaign_id=p.campaign_id
+            WHERE ((SELECT campaign FROM parameters) IS NULL OR p.campaign_id=(SELECT campaign FROM parameters))
+                AND {observed}<=(SELECT now_time FROM parameters)
+            GROUP BY p.id
+            HAVING first_sent IS NOT NULL AND ((SELECT since FROM parameters) IS NULL OR first_sent>=(SELECT since FROM parameters))
         )
         {groups}
     "#,
