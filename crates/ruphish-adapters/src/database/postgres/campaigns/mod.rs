@@ -183,7 +183,7 @@ async fn load_aggregate(
         |(policy, mode, hours)| (Some(policy), mode, hours),
     );
     let participants = audience::participants(c, id, reporting).await?;
-    let events = audience::events(c, id, reporting).await?;
+    let events = audience::events(c, id, reporting, &participants).await?;
     let mut groups = Vec::new();
     // Group membership is recipient identity.
     if include_groups && reporting == ReportingMode::Identified {

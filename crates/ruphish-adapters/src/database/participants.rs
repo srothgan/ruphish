@@ -55,14 +55,6 @@ pub(crate) const fn client(mode: Mode) -> &'static str {
         Mode::Pseudonymous => "NULL",
     }
 }
-/// Identity columns of an `events` row `e` joined to its [`shown`] participant `s`.
-pub(crate) fn event_columns(mode: Mode) -> String {
-    format!(
-        "e.participant_id,s.reference,COALESCE(s.label,{}) AS label,s.name,{} AS client",
-        imported_address(mode),
-        client(mode)
-    )
-}
 /// A delivery attempt's message identifier: mail servers link it to the recipient address.
 pub(crate) const fn message_id(mode: Mode) -> &'static str {
     match mode {
@@ -93,27 +85,8 @@ where
         name: text("name")?.unwrap_or_default(),
     }))
 }
-/// The participant of a row selecting [`event_columns`]. A stored participant that cannot be
-/// shown is corrupt state, not a campaign-wide event.
-pub(crate) fn event_view<R>(
-    row: &R,
-    storage: fn(sqlx::Error) -> Error,
-) -> Result<Option<ParticipantView>, Error>
-where
-    R: sqlx::Row,
-    for<'c> &'c str: sqlx::ColumnIndex<R>,
-    for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
-    for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
-{
-    let view = view(row, storage)?;
-    let stored: Option<i64> = row.try_get("participant_id").map_err(storage)?;
-    if view.is_none() && stored.is_some() {
-        return Err(Error::Internal);
-    }
-    Ok(view)
-}
-/// The participants shown in one report page, by stored ID. Loading them for the selected events
-/// keeps the campaign's whole audience out of every event query.
+/// The participants shown with a selection of events, by stored ID. Loading them for the selected
+/// events keeps the campaign's whole audience out of every event query.
 pub(crate) struct ShownParticipants(HashMap<i64, ParticipantView>);
 impl ShownParticipants {
     /// The stored participants of `events`, each once.
@@ -132,6 +105,10 @@ impl ShownParticipants {
             .collect::<Result<HashSet<_>, _>>()
             .map_err(storage)?;
         Ok(subjects.into_iter().collect())
+    }
+    /// Participants that are already loaded.
+    pub(crate) fn loaded(participants: impl Iterator<Item = (i64, ParticipantView)>) -> Self {
+        Self(participants.collect())
     }
     /// Rows selecting `id` and the columns of [`view`] from [`shown`].
     pub(crate) fn from_rows<R>(rows: &[R], storage: fn(sqlx::Error) -> Error) -> Result<Self, Error>
