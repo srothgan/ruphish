@@ -73,7 +73,11 @@ async fn group_summary_work_does_not_scale_with_unrelated_memberships()
             assert_eq!(actual, expected);
             let plan = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "EXPLAIN QUERY PLAN {}",
-                summary_query(Kind::Group)
+                crate::resources::summaries::query(
+                    Kind::Group,
+                    "groups",
+                    crate::resources::summaries::Dialect::Sqlite,
+                )
             )))
             .bind(id)
             .bind(id)
@@ -130,7 +134,7 @@ async fn membership_work(members: usize) -> Result<usize, Box<dyn std::error::Er
     let database = crate::database::sqlite::StartupDatabase::open(&path).await?;
     database.close().await;
     let options = sqlx::sqlite::SqliteConnectOptions::new().filename(path);
-    let mut c = SqliteConnection::connect_with(&options).await?;
+    let mut c = sqlx::SqliteConnection::connect_with(&options).await?;
     let people: Vec<_> = (0..members)
         .map(|index| Recipient {
             email: format!("{index}@example.test"),

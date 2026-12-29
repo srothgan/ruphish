@@ -18,5 +18,6 @@ pub(crate) mod engagement;
 pub(crate) mod interactions;
 pub(crate) mod overview;
 pub(crate) mod previews;
+pub(crate) mod resources;
 pub(crate) mod sessions;
 pub(crate) mod settings;
