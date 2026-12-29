@@ -314,14 +314,21 @@ async fn candidate(
     closed: &[i64],
     id: Option<i64>,
 ) -> Result<Option<PgRow>, Error> {
-    sqlx::query(crate::database::postgres::worker_sql::CANDIDATE)
-        .bind(id)
-        .bind(id)
-        .bind(now)
-        .bind(now)
+    let statement = if id.is_some() {
+        crate::database::postgres::worker_sql::RECHECK
+    } else {
+        crate::database::postgres::worker_sql::CANDIDATE
+    };
+    let query = sqlx::query(statement)
         .bind(now)
         .bind(closed)
-        .fetch_optional(c)
-        .await
-        .map_err(storage)
+        .bind(now)
+        .bind(now);
+    match id {
+        Some(id) => query.bind(id),
+        None => query,
+    }
+    .fetch_optional(c)
+    .await
+    .map_err(storage)
 }

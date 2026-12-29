@@ -314,14 +314,21 @@ async fn candidate(
     closed: &str,
     id: Option<i64>,
 ) -> Result<Option<MySqlRow>, Error> {
-    sqlx::query(crate::database::mysql::worker_sql::CANDIDATE)
-        .bind(id)
-        .bind(id)
+    let statement = if id.is_some() {
+        crate::database::mysql::worker_sql::RECHECK
+    } else {
+        crate::database::mysql::worker_sql::CANDIDATE
+    };
+    let query = sqlx::query(statement)
         .bind(now)
         .bind(closed)
         .bind(now)
-        .bind(now)
-        .fetch_optional(c)
-        .await
-        .map_err(storage)
+        .bind(now);
+    match id {
+        Some(id) => query.bind(id),
+        None => query,
+    }
+    .fetch_optional(c)
+    .await
+    .map_err(storage)
 }
