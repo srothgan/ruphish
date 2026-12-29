@@ -170,7 +170,7 @@ async fn content(db: &Database, inspect: &mut Inspector) {
     }
 }
 
-/// Work of the report statements a server ran for one application database.
+/// Work of the report and dashboard statements a server ran for one application database.
 enum Meter {
     /// Rows examined, from the server's statistics of the application's prepared statements.
     Mysql,
@@ -178,8 +178,8 @@ enum Meter {
     Postgres(Arc<Mutex<Vec<String>>>),
 }
 impl Meter {
-    async fn of(&self, db: &Database, inspect: &mut Inspector, filter: reporting::Filter) -> f64 {
-        const EXAMINED: &str = "SELECT CAST(COALESCE(SUM(p.SUM_ROWS_EXAMINED),0) AS SIGNED) FROM performance_schema.prepared_statements_instances p JOIN performance_schema.threads t ON t.THREAD_ID=p.OWNER_THREAD_ID WHERE t.PROCESSLIST_DB=DATABASE() AND p.SQL_TEXT LIKE 'WITH parameters%'";
+    async fn of(&self, inspect: &mut Inspector, reads: impl Future<Output = ()>) -> f64 {
+        const EXAMINED: &str = "SELECT CAST(COALESCE(SUM(p.SUM_ROWS_EXAMINED),0) AS SIGNED) FROM performance_schema.prepared_statements_instances p JOIN performance_schema.threads t ON t.THREAD_ID=p.OWNER_THREAD_ID WHERE t.PROCESSLIST_DB=DATABASE() AND p.SQL_TEXT REGEXP '^[[:space:]]*WITH parameters'";
         let before = match self {
             Self::Mysql => inspect.scalar(EXAMINED).await,
             Self::Postgres(plans) => {
@@ -187,12 +187,7 @@ impl Meter {
                 0
             }
         };
-        for campaign in CAMPAIGNS {
-            db.reporting()
-                .analysis(OWNER, campaign, filter.clone())
-                .await
-                .unwrap();
-        }
+        reads.await;
         match self {
             Self::Mysql => (inspect.scalar(EXAMINED).await - before) as f64,
             Self::Postgres(plans) => plans.lock().unwrap().iter().map(|plan| rows(plan)).sum(),
@@ -264,8 +259,24 @@ async fn growth(db: &Database, inspect: &mut Inspector, meter: &Meter) {
         grow(inspect, from, to).await;
         let mut sample = Vec::new();
         for filter in &filters {
-            sample.push(meter.of(db, inspect, filter.clone()).await);
+            let report = async {
+                for campaign in CAMPAIGNS {
+                    let reports = db.reporting();
+                    let analysis = reports.analysis(OWNER, campaign, filter.clone());
+                    analysis.await.unwrap();
+                }
+            };
+            sample.push(meter.of(inspect, report).await);
         }
+        let dashboard = async {
+            let now = ruphish_application::datetime::now().as_second();
+            let recent = db.overview().snapshot(OWNER, now).await.unwrap().recent;
+            assert!(recent.iter().all(|c| c.outcomes.delivered == to));
+            let window = ruphish_application::overview::Window::All;
+            let posture = db.overview().posture(OWNER, window, now).await.unwrap();
+            assert_eq!(posture.counts.delivered, 2 * to);
+        };
+        sample.push(meter.of(inspect, dashboard).await);
         println!("{to} participants: {sample:?}");
         samples.push(sample);
     }
@@ -336,7 +347,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Plans {
         struct Message<'a>(&'a mut Vec<String>);
         impl tracing::field::Visit for Message<'_> {
             fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-                if field.name() == "message" && value.contains("CTE eligible") {
+                if field.name() == "message" && value.contains("WITH parameters AS") {
                     self.0.push(value.to_owned());
                 }
             }
