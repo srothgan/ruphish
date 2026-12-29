@@ -35,7 +35,7 @@ A [pseudonymous campaign](../../api/results-and-exports.md#reporting-mode) must 
 
 ### Write participants and events
 
-- Launch allocates one participant for each recipient through `participants::allocate`, in the launch transaction. An event stores that participant, never the address or `results` row.
+- Launch stores its recipients, deliveries, and participants through `participants::launch`, in the launch transaction and several rows per statement. Match assigned IDs to rows by their generated `r_id` or reference, never by row order. An event stores that participant, never the address or `results` row.
 - Resolve a recipient to its participant once, through `participants::resolve` or `participants::subject`, and pass the typed `Participant` to every write. Wrap stored keys in `CampaignId`, `RecipientId`, or `ParticipantId` where you read them, and call `get` only to bind them.
 - Persist events only through the provider's `events::record`, which also writes the webhook outbox. Build the `NewEvent` with one of its constructors, which decide the event's kind, metadata, and source.
 - Record a participant's own request only through `participants::observe`. It handles repeated requests and the event limit; the caller must hold the participant's lock.

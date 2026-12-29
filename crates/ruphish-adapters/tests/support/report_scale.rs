@@ -228,6 +228,12 @@ async fn growth(db: &Database, inspect: &mut Inspector, meter: &Meter) {
         "ruphish_participants",
         "ruphish_participant_recipients",
     ];
+    if matches!(meter, Meter::Mysql) {
+        // Statistics of a full table are not attributed to a statement; other tests fill it.
+        inspect
+            .execute("TRUNCATE TABLE performance_schema.events_statements_summary_by_digest")
+            .await;
+    }
     let frozen = if matches!(meter, Meter::Mysql) {
         "STATS_AUTO_RECALC=0"
     } else {

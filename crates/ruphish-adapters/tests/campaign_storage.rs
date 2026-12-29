@@ -776,7 +776,7 @@ async fn every_creation_write_boundary_rolls_back_the_whole_launch() {
     let db = prepared_database(&path, &fixture).await;
     let store = db.campaigns();
     // A participant reference collision fails only the second allocation, after the first
-    // participant and its recipient association were written in the launch transaction.
+    // participant was written in the launch transaction.
     let collision =
         "WHEN EXISTS (SELECT 1 FROM ruphish_participants WHERE campaign_id=NEW.campaign_id)";
     for (table, condition) in [

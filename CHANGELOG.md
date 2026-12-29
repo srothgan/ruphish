@@ -24,6 +24,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Show Viewers the saved details instead of disabled forms, and hide hints about creating content they cannot create (#116) (by [@srothgan](https://github.com/srothgan)).
 - Keep a sending profile working when the database is briefly unavailable just before a message is sent, instead of pausing it for up to 15 minutes (by [@srothgan](https://github.com/srothgan)).
 - Open the results of large campaigns quickly, without blocking other pages on SQLite or timing out on PostgreSQL right after a launch (by [@srothgan](https://github.com/srothgan)).
+- Launch campaigns with up to 100,000 recipients without running into the request time limit (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 

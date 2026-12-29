@@ -19,6 +19,8 @@ use std::path::PathBuf;
 #[path = "support/sent_to.rs"]
 mod sent_to;
 use sent_to::selector;
+#[path = "support/launch_batches.rs"]
+mod launch_batches;
 #[path = "support/report_scale.rs"]
 mod report_scale;
 #[path = "support/reporting_filters.rs"]
@@ -1523,6 +1525,7 @@ async fn workflows_with_commit_fault(
     campaign_origins::exercise(db, actor, input.clone(), now).await;
     open_tracking::exercise(db, actor, input.clone(), now).await;
     campaign_freezing::exercise(db, actor, input.clone(), now).await;
+    launch_batches::exercise(db, inspect, actor, input.clone(), now).await;
     working_hours::exercise(db, inspect, actor, input.clone(), now).await;
     completion_deadline::exercise(db, actor, input.clone(), now).await;
     client_observations::exercise(db, actor, input.clone(), now).await;

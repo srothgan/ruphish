@@ -768,27 +768,16 @@ impl Campaigns {
         )
         .await
         .map_err(storage)?;
-        let recipients =
-            crate::database::participants::sending_order(input.reporting, p.recipients)?;
-        let mut audience = Vec::with_capacity(recipients.len());
-        for (index, r) in recipients.iter().enumerate() {
-            let due = send_date(p.launch, input.schedule.send_by, index, recipients.len())
-                .ok_or_else(|| Error::Invalid("Campaign schedule overflow".into()))?;
-            let rid = loop {
-                let candidate = random()?;
-                let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM results WHERE r_id=? UNION ALL SELECT 1 FROM email_requests WHERE r_id=?)").bind(&candidate).bind(&candidate).fetch_one(&mut *tx).await.map_err(storage)?;
-                if !exists {
-                    break candidate;
-                }
-            };
-            let result=sqlx::query("INSERT INTO results(campaign_id,user_id,r_id,email,first_name,last_name,position) VALUES(?,?,?,?,?,?,?)").bind(id).bind(caller.id).bind(rid).bind(&r.email).bind(&r.first_name).bind(&r.last_name).bind(&r.position).execute(&mut *tx).await.map_err(storage)?.insert_id().map_err(storage)?;
-            sqlx::query("INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) VALUES(?,?,'ready',?)").bind(result).bind(id).bind(due).execute(&mut *tx).await.map_err(storage)?;
-            audience.push(ruphish_domain::reporting::RecipientId::new(result));
-        }
-        // Reporting identities exist before any send or observation can reference them.
-        crate::database::mysql::participants::allocate(
+        let audience = crate::database::participants::addressees(
+            input.reporting,
+            p.recipients,
+            p.launch,
+            input.schedule.send_by,
+        )?;
+        crate::database::mysql::participants::launch(
             &mut tx,
             ruphish_domain::reporting::CampaignId::new(id),
+            caller.id,
             &audience,
         )
         .await?;
