@@ -5,9 +5,11 @@ use crate::campaigns::events::edit_state::Editor;
 use crate::shared::components::*;
 use crate::shared::datetime::display::instant;
 use crate::shared::feedback::FeedbackRegion;
+use crate::shared::table_sort::timestamp;
 use crate::tr;
 use crate::trs;
 use leptos::prelude::*;
+use ruphish_contracts::campaign::reads::HistoryEvent;
 use ruphish_domain::events::Kind;
 use ruphish_domain::events::RecordedKind;
 use ruphish_domain::events::edit::Action;
@@ -16,19 +18,32 @@ use ruphish_domain::events::edit::Outcome;
 use ruphish_domain::events::edit::Presence;
 use ruphish_domain::events::edit::Record;
 use ruphish_domain::events::edit::Value as EventValue;
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Csrf(pub StoredValue<String>);
-fn record(row: &Value) -> Option<Record> {
-    serde_json::from_value(row["record"].clone()).ok()
-}
+/// Show a confirmed edit until the next read, unless a newer revision is already shown.
 fn patch(history: RwSignal<History>, record: &Record) {
     history.update(|history| {
-        if history.events.get(&record.id).and_then(crate::campaigns::events::table::record).is_some_and(|old|old.revision>record.revision) {return;}
-        let at=ruphish_domain::datetime::parse_stored(&record.current.time).ok().map(|v|v.as_second());
-        let details=json!({"username_present":record.current.presence.username_present,"password_present":record.current.presence.password_present}).to_string();
-        history.events.insert(record.id,json!({"id":record.id,"time":record.current.time,"at":at,"message":record.current.kind.label(),"details":details,"record":record}));
+        let shown = history.events.get(&record.id);
+        if shown.is_some_and(|shown| shown.record.revision > record.revision) {
+            return;
+        }
+        let current = &record.current;
+        let at = ruphish_domain::datetime::parse_stored(&current.time);
+        let presence = json!({
+            "username_present": current.presence.username_present,
+            "password_present": current.presence.password_present,
+        });
+        let event = HistoryEvent {
+            id: record.id,
+            time: Some(current.time.clone()),
+            at: at.ok().map(|at| at.as_second()),
+            message: current.kind.label().into(),
+            details: presence.to_string(),
+            record: record.clone(),
+        };
+        history.events.insert(record.id, event);
     });
 }
 fn presence(value: &str) -> Option<bool> {
@@ -395,39 +410,33 @@ pub(crate) fn table(
 
                 <For
                     each=move || {
+                        let events = history.with(|h| h.events.values().cloned().collect());
                         sorting
-                            .json(
-                                history
-                                    .with(|h| {
-                                        h.events
-                                            .values()
-                                            .cloned()
-                                            .map(|mut row| {
-                                                if let Some(r) = record(&row) {
-                                                    row["time"] = json!(r.current.time);
-                                                    row["message"] = json!(r.current.kind.label());
-                                                }
-                                                row
-                                            })
-                                            .collect()
-                                    }),
-                                &["time"],
+                            .rows(
+                                events,
+                                |event: &HistoryEvent, column| match column {
+                                    "time" => timestamp(&event.record.current.time),
+                                    _ => event.record.current.kind.label().into(),
+                                },
+                                |event| event.id.into(),
                             )
                             .into_iter()
-                            .filter_map(|r| r["id"].as_i64())
+                            .map(|event| event.id)
                             .collect::<Vec<_>>()
                     }
                     key=|id| *id
                     children=move |id| {
                         let row = Signal::derive(move || {
-                            history.with(|h| h.events.get(&id).cloned().unwrap_or_default())
+                            history.with(|h| h.events.get(&id).cloned())
                         });
-                        let current = Signal::derive(move || record(&row.get()));
+                        let current = Signal::derive(move || row.get().map(|event| event.record));
                         view! {
                             <tr>
-                                <td>{move || instant(&row.get()["time"])}</td>
                                 <td>
-                                    {move || event_title(i18n, &row.get())}
+                                    {move || row.get().map(|event| instant(&event.time.into()))}
+                                </td>
+                                <td>
+                                    {move || row.get().map(|event| event_title(i18n, &event))}
                                     <ClientObservation
                                         client=Signal::derive(move || {
                                             current.get().and_then(|r| r.client)
@@ -581,19 +590,24 @@ pub(crate) fn timeline(history: RwSignal<History>) -> impl IntoView {
             <For
                 each=move || {
                     let mut rows = history.with(|h| h.events.values().cloned().collect::<Vec<_>>());
-                    rows.sort_by_key(|row| (row["at"].as_i64(), row["id"].as_i64()));
+                    rows.sort_by_key(|event| (event.at, event.id));
                     rows
                 }
-                key=|row| (row["id"].as_i64(), row["record"]["revision"].as_i64())
-                children=move |row| {
-                    let record = record(&row);
-                    let edited = record.as_ref().is_some_and(|r| r.edited);
-                    let operator = record.as_ref().is_some_and(|r| r.source == "operator");
-                    let label = event_title(i18n, &row);
-                    let tone = match row["message"].as_str() {
-                        Some("Email Sent") => "success",
-                        Some("Error Sending Email") => "failure",
-                        Some("Delivery reconciled") => "warning",
+                key=|event| (event.id, event.record.revision)
+                children=move |event| {
+                    let label = event_title(i18n, &event);
+                    let record = event.record;
+                    let edited = record.edited;
+                    let operator = record.source == "operator";
+                    let kind = match record.current.kind {
+                        RecordedKind::Known(kind) => Some(kind),
+                        _ => None,
+                    };
+                    let presence = record.current.presence;
+                    let tone = match event.message.as_str() {
+                        "Email Sent" => "success",
+                        "Error Sending Email" => "failure",
+                        "Delivery reconciled" => "warning",
                         _ => "neutral",
                     };
                     view! {
@@ -601,31 +615,17 @@ pub(crate) fn timeline(history: RwSignal<History>) -> impl IntoView {
                             <span class="timeline-marker" aria-hidden="true"></span>
                             <div>
                                 <strong>{label}</strong>
-                                <time>{instant(&row["time"])}</time>
+                                <time>{instant(&event.time.into())}</time>
                                 <ClientObservation
-                                    client=Signal::stored(record.as_ref().and_then(|r| r.client))
-                                    kind=Signal::stored(
-                                        record
-                                            .as_ref()
-                                            .and_then(|r| match r.current.kind {
-                                                RecordedKind::Known(k) => Some(k),
-                                                _ => None,
-                                            }),
-                                    )
+                                    client=Signal::stored(record.client)
+                                    kind=Signal::stored(kind)
                                 />
-                                {record
-                                    .as_ref()
-                                    .filter(|r| {
-                                        matches!(
-                                            r.current.kind,
-                                            RecordedKind::Known(Kind::FormSubmitted)
-                                        )
-                                    })
-                                    .map(|r| {
+                                {(kind == Some(Kind::FormSubmitted))
+                                    .then(|| {
                                         view! {
                                             <SubmissionFields
-                                                username=Signal::stored(r.current.presence.username_present)
-                                                password=Signal::stored(r.current.presence.password_present)
+                                                username=Signal::stored(presence.username_present)
+                                                password=Signal::stored(presence.password_present)
                                             />
                                         }
                                     })}
@@ -648,19 +648,24 @@ pub(crate) fn timeline(history: RwSignal<History>) -> impl IntoView {
     }
 }
 
-fn event_title(i18n: leptos_i18n::I18nContext<crate::localization::Locale>, row: &Value) -> String {
-    let message = row["message"].as_str().unwrap_or_default();
-    if message == "Delivery reconciled" {
-        let metadata: Value =
-            serde_json::from_str(row["details"].as_str().unwrap_or_default()).unwrap_or_default();
-        return match metadata["action"].as_str() {
-            Some("retry") => leptos_i18n::t_string!(i18n, ui.retry_requested).into(),
-            Some("resend_unknown") => leptos_i18n::t_string!(i18n, ui.resend_requested).into(),
-            Some("confirm_accepted") => {
-                leptos_i18n::t_string!(i18n, ui.acceptance_confirmed).into()
-            }
+fn event_title(
+    i18n: leptos_i18n::I18nContext<crate::localization::Locale>,
+    event: &HistoryEvent,
+) -> String {
+    /// What an operator decided about a delivery, as stored with the event.
+    #[derive(Default, serde::Deserialize)]
+    struct Resolution {
+        #[serde(default)]
+        action: String,
+    }
+    if event.message == "Delivery reconciled" {
+        let resolution: Resolution = serde_json::from_str(&event.details).unwrap_or_default();
+        return match resolution.action.as_str() {
+            "retry" => leptos_i18n::t_string!(i18n, ui.retry_requested).into(),
+            "resend_unknown" => leptos_i18n::t_string!(i18n, ui.resend_requested).into(),
+            "confirm_accepted" => leptos_i18n::t_string!(i18n, ui.acceptance_confirmed).into(),
             _ => leptos_i18n::t_string!(i18n, ui.delivery_resolution).into(),
         };
     }
-    crate::localization::event_label(i18n, message)
+    crate::localization::event_label(i18n, &event.message)
 }

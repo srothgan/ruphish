@@ -7,16 +7,9 @@ use ruphish_domain::{
     },
     datetime::Timestamp,
 };
-use serde::Deserialize;
-use serde_json::Value;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod view;
-
-/// Hours held by a draft configuration, finished or not; none permits sending at any time.
-pub fn entered(configuration: &Value) -> Option<Definition> {
-    Option::deserialize(&configuration["working_hours"]).unwrap_or_default()
-}
 
 /// Editable starting values when working hours are switched on.
 pub fn starting_values(time_zone: String) -> Definition {
@@ -65,7 +58,7 @@ pub fn reopens(delivery: &Delivery, now: Timestamp) -> Option<Timestamp> {
 mod tests {
     use super::*;
     use ruphish_domain::datetime::parse;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn delivery(hours: Value, launch: &str, counts: Value) -> Delivery {
         serde_json::from_value(json!({

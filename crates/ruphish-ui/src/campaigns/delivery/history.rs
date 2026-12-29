@@ -1,6 +1,6 @@
 //! Recipient expansion survives table refresh; history merges only confirmed responses.
 use crate::api::error::ApiError;
-use serde_json::Value;
+use ruphish_contracts::campaign::reads::{Attempt, HistoryEvent};
 use std::collections::BTreeMap;
 
 /// Where an older page continues in each stream; a stream without a cursor is fully loaded.
@@ -12,6 +12,21 @@ pub struct Cursors {
     pub event: Option<i64>,
 }
 
+/// The records of one request, with the continuations of the streams it read.
+#[derive(Default)]
+pub struct Page {
+    /// Delivery attempts in any order.
+    pub attempts: Vec<Attempt>,
+    /// Participant events in any order.
+    pub events: Vec<HistoryEvent>,
+    /// Exclusive cursor for older attempts.
+    pub next_attempt: Option<i64>,
+    /// Exclusive cursor for older events.
+    pub next_event: Option<i64>,
+    /// New events do not reach back to the ones shown before.
+    pub event_gap: bool,
+}
+
 #[derive(Clone, Default)]
 /// Confirmed history and the request currently owned by one expanded recipient.
 pub struct History {
@@ -20,9 +35,9 @@ pub struct History {
     /// Latest current request failure; confirmed records remain available.
     pub error: Option<String>,
     /// Attempts indexed by their persistent generation.
-    pub attempts: BTreeMap<i64, Value>,
+    pub attempts: BTreeMap<i64, Attempt>,
     /// Sanitized events indexed by their persistent ID.
-    pub events: BTreeMap<i64, Value>,
+    pub events: BTreeMap<i64, HistoryEvent>,
     /// Exclusive cursor for older attempts, absent at the beginning of history.
     pub next_attempt: Option<i64>,
     /// Exclusive cursor for older events, absent at the beginning of history.
@@ -84,7 +99,7 @@ impl History {
         Some((self.sequence, cursors))
     }
     /// Accept current responses before changing records, cursors or failure state.
-    pub fn finish(&mut self, request: u64, result: Result<Value, ApiError>) {
+    pub fn finish(&mut self, request: u64, result: Result<Page, ApiError>) {
         let Some((active, older)) = self.active else {
             return;
         };
@@ -92,8 +107,8 @@ impl History {
             return;
         }
         self.active = None;
-        let value = match result {
-            Ok(v) => v,
+        let page = match result {
+            Ok(page) => page,
             Err(e) => {
                 if e.is_terminal() {
                     self.events.clear();
@@ -110,54 +125,41 @@ impl History {
         };
         // If a fresh page no longer overlaps loaded history, resume from its
         // boundary so a burst of new records cannot leave an invisible gap.
-        let disjoint = |key: &str, id: &str, map: &BTreeMap<i64, Value>| {
-            let oldest = value[key]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|r| r[id].as_i64())
-                .min();
+        fn disjoint<T>(oldest: Option<i64>, loaded: &BTreeMap<i64, T>) -> bool {
+            let newest = loaded.last_key_value().map(|(id, _)| *id);
             oldest
-                .zip(map.last_key_value().map(|(id, _)| *id))
+                .zip(newest)
                 .is_some_and(|(oldest, newest)| oldest > newest)
-        };
-        let attempt_gap = !older && disjoint("attempts", "generation", &self.attempts);
-        let event_gap = !older
-            && (value["refresh_event_gap"] == true || disjoint("events", "id", &self.events));
+        }
+        let oldest_attempt = page.attempts.iter().map(|a| a.generation).min();
+        let oldest_event = page.events.iter().map(|e| e.id).min();
+        let attempt_gap = !older && disjoint(oldest_attempt, &self.attempts);
+        let event_gap = !older && (page.event_gap || disjoint(oldest_event, &self.events));
         if !older {
             self.events.clear();
         }
-        for (key, id, map) in [
-            ("attempts", "generation", &mut self.attempts),
-            ("events", "id", &mut self.events),
-        ] {
-            for row in value[key].as_array().into_iter().flatten() {
-                if let Some(id) = row[id].as_i64() {
-                    if key == "events" {
-                        let revision = |v: &Value| v["record"]["revision"].as_i64().unwrap_or(0);
-                        if map
-                            .get(&id)
-                            .is_none_or(|old| revision(row) >= revision(old))
-                        {
-                            map.insert(id, row.clone());
-                        }
-                    } else if older {
-                        map.entry(id).or_insert_with(|| row.clone());
-                    } else {
-                        map.insert(id, row.clone());
-                    }
-                }
+        for attempt in page.attempts {
+            if older {
+                self.attempts.entry(attempt.generation).or_insert(attempt);
+            } else {
+                self.attempts.insert(attempt.generation, attempt);
+            }
+        }
+        for event in page.events {
+            let shown = self.events.get(&event.id);
+            if shown.is_none_or(|shown| event.record.revision >= shown.record.revision) {
+                self.events.insert(event.id, event);
             }
         }
         if older || !self.initialized || !self.older_loaded {
-            self.next_attempt = value["next_attempt"].as_i64();
-            self.next_event = value["next_event"].as_i64();
+            self.next_attempt = page.next_attempt;
+            self.next_event = page.next_event;
         } else {
-            if attempt_gap && value["next_attempt"].is_number() {
-                self.next_attempt = value["next_attempt"].as_i64();
+            if attempt_gap && page.next_attempt.is_some() {
+                self.next_attempt = page.next_attempt;
             }
-            if event_gap && value["next_event"].is_number() {
-                self.next_event = value["next_event"].as_i64();
+            if event_gap && page.next_event.is_some() {
+                self.next_event = page.next_event;
             }
         }
         self.initialized = true;
@@ -177,7 +179,40 @@ pub fn tone(state: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
+
+    /// An event or attempt with the given values, completed by unremarkable ones.
+    fn complete<T: serde::de::DeserializeOwned>(mut defaults: Value, values: &Value) -> T {
+        for (key, value) in values.as_object().unwrap() {
+            if key == "record" {
+                for (key, value) in value.as_object().unwrap() {
+                    defaults["record"][key] = value.clone();
+                }
+            } else {
+                defaults[key] = value.clone();
+            }
+        }
+        serde_json::from_value(defaults).unwrap()
+    }
+    fn event(values: &Value) -> HistoryEvent {
+        let defaults = json!({"id":0,"time":"2026-10-01T00:00:00Z","at":null,"message":"Email Opened","details":"","record":{
+            "id":values["id"],"revision":0,"edited":false,"source":"public","client":null,"current":{"time":"2026-10-01T00:00:00Z","kind":{"type":"known","value":"email_opened"},"presence":{}}}});
+        complete(defaults, values)
+    }
+    fn attempt(values: &Value) -> Attempt {
+        let defaults = json!({"generation":0,"started":1,"finished":null,"state":"accepted","stage":"","smtp_code":null,"message_id":null});
+        complete(defaults, values)
+    }
+    fn page(values: Value) -> Page {
+        let rows = |key: &str| values[key].as_array().cloned().unwrap_or_default();
+        Page {
+            attempts: rows("attempts").iter().map(attempt).collect(),
+            events: rows("events").iter().map(event).collect(),
+            next_attempt: values["next_attempt"].as_i64(),
+            next_event: values["next_event"].as_i64(),
+            event_gap: values["event_gap"] == true,
+        }
+    }
     #[test]
     fn obsolete_terminal_failures_cannot_erase_a_confirmed_edit_or_new_request() {
         for status in [401, 403, 404] {
@@ -186,25 +221,25 @@ mod tests {
             let (initial, _) = history.begin(false).unwrap();
             history.finish(
                 initial,
-                Ok(json!({
+                Ok(page(json!({
                     "events":[{"id":5,"record":{"revision":0}}],
                     "attempts":[{"generation":2,"state":"accepted"}],
                     "next_event":5,"next_attempt":2
-                })),
+                }))),
             );
             let (stale, _) = history.begin(false).unwrap();
             // Same mounted history: the event-edit acknowledgement invalidates reads.
             history.invalidate_reads();
             history
                 .events
-                .insert(5, json!({"id":5,"record":{"revision":1}}));
+                .insert(5, event(&json!({"id":5,"record":{"revision":1}})));
             let (current, _) = history.begin(true).unwrap();
             history.finish(
                 stale,
                 Err(ApiError::http(status, String::new(), "Obsolete".into())),
             );
-            assert_eq!(history.events[&5]["record"]["revision"], 1);
-            assert_eq!(history.attempts[&2]["state"], "accepted");
+            assert_eq!(history.events[&5].record.revision, 1);
+            assert_eq!(history.attempts[&2].state.as_str(), "accepted");
             assert_eq!(history.next_event, Some(5));
             assert_eq!(history.next_attempt, Some(2));
             assert!(history.loading());
@@ -244,28 +279,33 @@ mod tests {
         let (r, _) = history.begin(false).unwrap();
         history.finish(
             r,
-            Ok(json!({"events":[{"id":5,"record":{"revision":0}}],"next_event":5})),
+            Ok(page(
+                json!({"events":[{"id":5,"record":{"revision":0}}],"next_event":5}),
+            )),
         );
         let (r, _) = history.begin(true).unwrap();
         history.finish(
             r,
-            Ok(json!({"events":[{"id":1,"record":{"revision":0}}],"next_event":null})),
+            Ok(page(
+                json!({"events":[{"id":1,"record":{"revision":0}}],"next_event":null}),
+            )),
         );
         let (stale, _) = history.begin(false).unwrap();
         history.invalidate_reads();
-        history
-            .events
-            .insert(5, json!({"id":5,"record":{"revision":1,"edited":true}}));
+        history.events.insert(
+            5,
+            event(&json!({"id":5,"record":{"revision":1,"edited":true}})),
+        );
         history.finish(
             stale,
-            Ok(json!({"events":[{"id":5,"record":{"revision":0}}]})),
+            Ok(page(json!({"events":[{"id":5,"record":{"revision":0}}]}))),
         );
-        assert_eq!(history.events[&5]["record"]["revision"], 1);
+        assert_eq!(history.events[&5].record.revision, 1);
         assert!(history.events.contains_key(&1));
         let (r, _) = history.begin(false).unwrap();
-        history.finish(r, Ok(json!({"events":[{"id":5,"record":{"revision":1,"edited":true}}],"next_event":null})));
+        history.finish(r, Ok(page(json!({"events":[{"id":5,"record":{"revision":1,"edited":true}}],"next_event":null}))));
         assert!(!history.events.contains_key(&1));
-        assert_eq!(history.events[&5]["record"]["edited"], true);
+        assert!(history.events[&5].record.edited);
     }
     #[test]
     fn expansion_refresh_retry_and_older_pages_preserve_confirmed_history() {
@@ -274,7 +314,7 @@ mod tests {
         h.toggle();
         let (first, _) = h.begin(false).unwrap();
         assert!(h.begin(false).is_none());
-        h.finish(first,Ok(json!({"attempts":[{"generation":2,"state":"submitting"}],"events":[{"id":102}],"next_event":102,"next_attempt":2})));
+        h.finish(first,Ok(page(json!({"attempts":[{"generation":2,"state":"submitting"}],"events":[{"id":102}],"next_event":102,"next_attempt":2}))));
         let (old, cursors) = h.begin(true).unwrap();
         assert_eq!(
             cursors,
@@ -288,11 +328,11 @@ mod tests {
         assert_eq!(h.events.len(), 1);
         assert!(h.retry_older);
         let (retry, _) = h.begin(true).unwrap();
-        h.finish(retry,Ok(json!({"attempts":[{"generation":1,"state":"retry"}],"events":[{"id":1}],"next_event":null,"next_attempt":null})));
+        h.finish(retry,Ok(page(json!({"attempts":[{"generation":1,"state":"retry"}],"events":[{"id":1}],"next_event":null,"next_attempt":null}))));
         let (refresh, _) = h.begin(false).unwrap();
-        h.finish(refresh,Ok(json!({"attempts":[{"generation":2,"state":"accepted"}],"events":[{"id":103},{"id":102},{"id":1}],"next_event":102,"next_attempt":2})));
+        h.finish(refresh,Ok(page(json!({"attempts":[{"generation":2,"state":"accepted"}],"events":[{"id":103},{"id":102},{"id":1}],"next_event":102,"next_attempt":2}))));
         assert_eq!(h.attempts.len(), 2);
-        assert_eq!(h.attempts[&2]["state"], "accepted");
+        assert_eq!(h.attempts[&2].state.as_str(), "accepted");
         assert_eq!(h.events.len(), 3);
         assert!(h.next_event.is_none());
         let (stale, _) = h.begin(false).unwrap();
@@ -312,10 +352,10 @@ mod tests {
         let mut h = History::default();
         h.toggle();
         let (request, _) = h.begin(false).unwrap();
-        h.finish(request, Ok(json!({"events":[{"id":1,"at":32,"message":"Clicked Link"},{"id":2,"at":32,"message":"Clicked Link"}]})));
+        h.finish(request, Ok(page(json!({"events":[{"id":1,"at":32,"message":"Clicked Link"},{"id":2,"at":32,"message":"Clicked Link"}]}))));
         assert_eq!(h.events.len(), 2);
-        assert_eq!(h.events[&1]["at"], 32);
-        assert_eq!(h.events[&2]["at"], 32);
+        assert_eq!(h.events[&1].at, Some(32));
+        assert_eq!(h.events[&2].at, Some(32));
     }
 
     #[test]
@@ -323,14 +363,14 @@ mod tests {
         let mut h = History::default();
         h.toggle();
         let (r, _) = h.begin(false).unwrap();
-        h.finish(r, Ok(json!({"events":[{"id":2}],"next_event":2})));
+        h.finish(r, Ok(page(json!({"events":[{"id":2}],"next_event":2}))));
         let (r, _) = h.begin(true).unwrap();
-        h.finish(r, Ok(json!({"events":[{"id":1}],"next_event":null})));
+        h.finish(r, Ok(page(json!({"events":[{"id":1}],"next_event":null}))));
         assert!(h.next_event.is_none());
         let (r, _) = h.begin(false).unwrap();
         h.finish(
             r,
-            Ok(json!({"events":[{"id":105},{"id":104},{"id":2},{"id":1}],"refresh_event_gap":true,"next_event":104})),
+            Ok(page(json!({"events":[{"id":105},{"id":104},{"id":2},{"id":1}],"event_gap":true,"next_event":104}))),
         );
         assert_eq!(h.next_event, Some(104));
         let (r, q) = h.begin(true).unwrap();
@@ -343,7 +383,7 @@ mod tests {
         );
         h.finish(
             r,
-            Ok(json!({"events":[{"id":103},{"id":2}],"next_event":2})),
+            Ok(page(json!({"events":[{"id":103},{"id":2}],"next_event":2}))),
         );
         assert!(h.events.contains_key(&1));
         assert!(h.events.contains_key(&103));

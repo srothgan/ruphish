@@ -6,6 +6,8 @@ use ruphish_ui::api::transport::resource_request;
 use serde_json::json;
 use wasm_bindgen_test::wasm_bindgen_test;
 
+#[path = "support/history_page.rs"]
+mod history_page;
 #[path = "support/locale_window.rs"]
 mod locale_window;
 
@@ -82,26 +84,42 @@ fn localized_observations_preserve_recorded_outcomes_and_external_details() {
     use ruphish_ui::localization::*;
     let _ = any_spawner::Executor::init_wasm_bindgen();
     let owner = Owner::new();
-    owner.with(|| untrack(|| {
-        let context = provide(Locale::en);
-        let mut history = History::default();
-        let note = ruphish_ui::resources::imports::preparation::ImportNote::Email;
-        assert!(import_note(context, &note).contains("Attachments"));
-        history.toggle();
-        let (ticket, _) = history.begin(false).unwrap();
-        history.finish(ticket, Ok(json!({"attempts":[{"generation":2,"started":30,"finished":31,"state":"accepted","smtp_code":null,"stage":""}],"events":[{"id":1,"at":32,"message":"Email Opened"}]})));
-        assert_eq!(delivery_label(context, "accepted"), "Email sent");
-        context.set_locale(Locale::de);
-        assert!(import_note(context, &note).contains("Anh\u{e4}nge"));
-        assert_eq!(delivery_label(context, "accepted"), "E-Mail gesendet");
-        assert_eq!(event_label(context, history.events[&1]["message"].as_str().unwrap()), "E-Mail ge\u{f6}ffnet");
-        assert_eq!(event_label(context, "An external diagnostic"), "An external diagnostic");
-        assert!(!delivery_label(context, "accepted").contains("250"));
-        let error = ruphish_ui::resources::imports::preparation::ImportError::RequestFailed("External response".into());
-        assert_eq!(import_error(context, &error), "External response (IMPORT_REQUEST_FAILED)");
-        assert_eq!(history.attempts[&2]["finished"],31);
-        assert_eq!(ruphish_ui::campaigns::delivery::history::tone("accepted"),"success");
-    }));
+    owner.with(|| {
+        untrack(|| {
+            let context = provide(Locale::en);
+            let mut history = History::default();
+            let note = ruphish_ui::resources::imports::preparation::ImportNote::Email;
+            assert!(import_note(context, &note).contains("Attachments"));
+            history.toggle();
+            let (ticket, _) = history.begin(false).unwrap();
+            history.finish(ticket, Ok(history_page::page()));
+            assert_eq!(delivery_label(context, "accepted"), "Email sent");
+            context.set_locale(Locale::de);
+            assert!(import_note(context, &note).contains("Anh\u{e4}nge"));
+            assert_eq!(delivery_label(context, "accepted"), "E-Mail gesendet");
+            assert_eq!(
+                event_label(context, &history.events[&9].message),
+                "Formular abgesendet"
+            );
+            assert_eq!(
+                event_label(context, "An external diagnostic"),
+                "An external diagnostic"
+            );
+            assert!(!delivery_label(context, "accepted").contains("250"));
+            let error = ruphish_ui::resources::imports::preparation::ImportError::RequestFailed(
+                "External response".into(),
+            );
+            assert_eq!(
+                import_error(context, &error),
+                "External response (IMPORT_REQUEST_FAILED)"
+            );
+            assert_eq!(history.attempts[&3].finished, Some(31));
+            assert_eq!(
+                ruphish_ui::campaigns::delivery::history::tone("accepted"),
+                "success"
+            );
+        })
+    });
     owner.cleanup();
 }
 

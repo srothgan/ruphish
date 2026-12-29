@@ -2,7 +2,6 @@
 use crate::account::access::{can_modify, editor};
 use crate::api::client::Api;
 use crate::api::query::document_visible;
-use crate::campaigns::pages::text;
 use crate::management_queries::ManagementQueries;
 use crate::shared::components::*;
 use crate::shared::datetime::display::instant;
@@ -380,6 +379,9 @@ pub(super) fn page(api: Api, token: String, kind: Kind, editing: bool) -> impl I
     }
 }
 
+fn text(value: &Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().to_owned()
+}
 fn field(
     draft: RwSignal<Value>,
     key: &'static str,

@@ -149,6 +149,45 @@ impl From<&crate::campaign::workflow::Selection<crate::campaign::workflow::Revie
     }
 }
 
+/// The command a draft stands for, without the revisions a review adds.
+impl From<ruphish_domain::campaign::draft::Configuration> for Create {
+    fn from(value: ruphish_domain::campaign::draft::Configuration) -> Self {
+        use ruphish_domain::campaign::draft;
+        let reference = |value: draft::Reference| ReviewedResource {
+            id: value.id,
+            revision: None,
+        };
+        let time = |value: draft::LocalTime| LocalTime {
+            local: value.local,
+            time_zone: value.time_zone,
+        };
+        Self {
+            learning_revision: None,
+            name: value.name,
+            url: value.url,
+            selection: Selections {
+                groups: value.selection.groups.into_iter().map(reference).collect(),
+                template: reference(value.selection.template),
+                page: reference(value.selection.page),
+                smtp: reference(value.selection.smtp),
+            },
+            launch_date: None,
+            send_by_date: None,
+            policy: value.policy.map(|policy| Policy {
+                track_opens: policy.track_opens,
+                redirect_url: policy.redirect_url,
+                learning_page_id: policy.learning_page_id,
+            }),
+            launch_local: value.launch_local.map(time),
+            send_by_local: value.send_by_local.map(time),
+            complete_by_date: None,
+            complete_by_local: value.complete_by_local.map(time),
+            working_hours: value.working_hours,
+            reporting_mode: value.reporting_mode,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

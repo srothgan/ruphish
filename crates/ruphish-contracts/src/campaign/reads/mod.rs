@@ -180,7 +180,7 @@ pub struct DeliveryRow {
 }
 
 /// Confirmed delivery attempt metadata.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempt {
     /// Attempt identity.
     pub generation: i64,

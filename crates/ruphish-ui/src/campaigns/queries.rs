@@ -2,13 +2,13 @@
 use crate::api::client::Api;
 use crate::api::error::ApiError;
 use crate::api::query::{POLL, Query};
+use crate::campaigns::choices::Choices;
 use crate::campaigns::results::state as results_state;
 use crate::overview::queries::OverviewQueries;
 use leptos::prelude::*;
 use leptos_fetch::QueryClient;
 use ruphish_contracts::campaign::reads;
 use ruphish_contracts::reporting::Filter;
-use serde_json::Value;
 
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ pub(crate) struct CampaignQueries {
     pub delivery: Query<(String, String), Arc<reads::Delivery>>,
     pub results: Query<(i64, String), Arc<reads::Results>>,
     pub recipient_results: Query<(i64, String, usize), reads::Results>,
-    pub draft: Query<String, Value>,
+    pub draft: Query<String, reads::Draft>,
 }
 
 impl CampaignQueries {
@@ -117,18 +117,20 @@ impl CampaignQueries {
         });
     }
 
-    pub fn resources(include_domains: bool) -> crate::api::query::QueryView<Value> {
+    /// Every resource a campaign can select, once all of them are known.
+    pub fn resources(include_domains: bool) -> crate::api::query::QueryView<Choices> {
         use crate::management_queries::ManagementQueries;
         use crate::resources::pages::Family;
         use crate::resources::queries::ResourceQueries;
         let resources = expect_context::<ResourceQueries>();
         let reads = [
-            ("groups", resources.list(Family::Groups)),
-            ("template", resources.list(Family::Templates)),
-            ("page", resources.list(Family::Pages)),
-            ("learning_page", resources.list(Family::LearningPages)),
-            ("smtp", resources.list(Family::Profiles)),
-        ];
+            Family::Groups,
+            Family::Templates,
+            Family::Pages,
+            Family::LearningPages,
+            Family::Profiles,
+        ]
+        .map(|family| resources.list(family));
         let domains = include_domains.then(|| {
             expect_context::<ManagementQueries>()
                 .validated_domains
@@ -136,33 +138,37 @@ impl CampaignQueries {
         });
         crate::api::query::QueryView {
             data: Signal::derive(move || {
-                let mut value = serde_json::json!({});
-                for (key, read) in reads {
-                    value[key] = serde_json::json!(read.data.get()?.into_iter().map(|row| serde_json::json!({"id":row.id,"name":row.name,"num_targets":row.count})).collect::<Vec<_>>());
-                }
-                if let Some(read) = domains {
-                    value["domains"] = serde_json::json!(read.data.get()?);
-                }
-                Some(value)
+                let [groups, templates, pages, learning_pages, profiles] = reads;
+                Some(Choices {
+                    groups: groups.data.get()?,
+                    templates: templates.data.get()?,
+                    pages: pages.data.get()?,
+                    learning_pages: learning_pages.data.get()?,
+                    profiles: profiles.data.get()?,
+                    domains: match domains {
+                        Some(read) => read.data.get()?,
+                        None => Vec::new(),
+                    },
+                })
             }),
             error: Signal::derive(move || {
                 reads
                     .into_iter()
-                    .find_map(|(_, read)| read.error.get())
+                    .find_map(|read| read.error.get())
                     .or_else(|| domains.and_then(|read| read.error.get()))
             }),
             failure: Signal::derive(move || {
                 reads
                     .into_iter()
-                    .find_map(|(_, read)| read.failure.get())
+                    .find_map(|read| read.failure.get())
                     .or_else(|| domains.and_then(|read| read.failure.get()))
             }),
             fetching: Signal::derive(move || {
-                reads.into_iter().any(|(_, read)| read.fetching.get())
+                reads.into_iter().any(|read| read.fetching.get())
                     || domains.is_some_and(|read| read.fetching.get())
             }),
             refresh: Callback::new(move |()| {
-                for (_, read) in reads {
+                for read in reads {
                     read.refresh.run(());
                 }
                 if let Some(read) = domains {
@@ -218,12 +224,12 @@ impl CampaignQueries {
         Ok(value)
     }
 
-    pub async fn read_draft(api: Api, id: &str) -> Result<Value, ApiError> {
+    pub async fn read_draft(api: Api, id: &str) -> Result<reads::Draft, ApiError> {
         let value: reads::Draft = api.read(&format!("/api/campaign-drafts/{id}")).await?;
         if value.id.to_string() != id {
             return Err(api.invalid_read_err());
         }
-        encoded(api, value)
+        Ok(value)
     }
 
     pub fn draft_saved(self, id: &str) {
@@ -287,10 +293,6 @@ impl CampaignQueries {
         self.deleted("draft", draft);
         self.changed(campaign);
     }
-}
-
-fn encoded(api: Api, value: impl serde::Serialize) -> Result<Value, ApiError> {
-    serde_json::to_value(value).map_err(|_| api.invalid_read_err())
 }
 
 pub(crate) use crate::api::query::RefreshState;

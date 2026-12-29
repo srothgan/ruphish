@@ -3,11 +3,14 @@
 #[path = "support/resource_checkpoint.rs"]
 mod resource_checkpoint;
 use resource_checkpoint::checkpoint;
+use ruphish_contracts::domains::Domain;
 use ruphish_contracts::resources::details::Kind;
 use ruphish_contracts::validation::{Code, ValidationReport};
 use ruphish_domain::validation::{Issue, Report};
 use ruphish_ui::api::error as api_error;
+use ruphish_ui::campaigns::choices::Choices;
 use ruphish_ui::resources::draft::ResourceDraft;
+use ruphish_ui::resources::inventory::SummaryRow;
 use ruphish_ui::shared::forms::state::FormState;
 use ruphish_ui::shared::forms::validation as form_validation;
 use serde_json::json;
@@ -107,8 +110,11 @@ fn incomplete_campaign_reopened_on_review_requires_correction_but_remains_saveab
         saved.validate(),
         "incomplete data is a valid persisted draft"
     );
-    let reopened = serde_json::to_value(saved).unwrap();
-    let review = form_validation::campaign(&reopened, 3, now);
+    let campaign = |value: &serde_json::Value, through, now| {
+        let draft = serde_json::from_value(value.clone()).unwrap();
+        form_validation::campaign(&draft, None, through, now)
+    };
+    let review = campaign(&value, 3, now);
     assert_eq!(
         fields(&review),
         [
@@ -126,14 +132,14 @@ fn incomplete_campaign_reopened_on_review_requires_correction_but_remains_saveab
     );
     value["name"] = json!("Training");
     value["selection"]["groups"] = json!([{"id":1}]);
-    assert!(form_validation::campaign(&value, 0, now).is_empty());
-    assert!(!form_validation::campaign(&value, 1, now).is_empty());
+    assert!(campaign(&value, 0, now).is_empty());
+    assert!(!campaign(&value, 1, now).is_empty());
     value["selection"]["template"]["id"] = json!(2);
     value["selection"]["page"]["id"] = json!(3);
     value["selection"]["smtp"]["id"] = json!(4);
     value["url"] = json!("https://training.example.test/path");
     assert!(
-        form_validation::campaign(&value, 3, now).is_empty(),
+        campaign(&value, 3, now).is_empty(),
         "immediate delivery needs no explicit instant"
     );
     value["launch_local"] = json!({"local":"","time_zone":"Europe/Berlin"});
@@ -142,48 +148,45 @@ fn incomplete_campaign_reopened_on_review_requires_correction_but_remains_saveab
             .unwrap()
             .validate()
     );
-    assert_eq!(
-        fields(&form_validation::campaign(&value, 3, now)),
-        ["launch_local.local"]
-    );
+    assert_eq!(fields(&campaign(&value, 3, now)), ["launch_local.local"]);
     value["launch_local"]["local"] = json!("2026-10-26T12:00");
     value["launch_local"]["time_zone"] = json!("not-a-zone");
     assert_eq!(
-        fields(&form_validation::campaign(&value, 3, now)),
+        fields(&campaign(&value, 3, now)),
         ["launch_local.time_zone"]
     );
     value["launch_local"]["time_zone"] = json!("Europe/Berlin");
     value["send_by_local"] = json!({"local":"2026-10-25T12:00","time_zone":"Europe/Berlin"});
     assert_eq!(
-        form_validation::campaign(&value, 3, now).issues()[0].code,
+        campaign(&value, 3, now).issues()[0].code,
         Code::ScheduleOrder
     );
     value["send_by_local"]["local"] = json!("2026-10-26T15:00");
-    assert!(form_validation::campaign(&value, 3, now).is_empty());
+    assert!(campaign(&value, 3, now).is_empty());
     let later = ruphish_domain::datetime::parse("2026-10-27T12:00:00Z")
         .unwrap()
         .as_second();
     assert_eq!(
-        form_validation::campaign(&value, 3, later).issues()[0].code,
+        campaign(&value, 3, later).issues()[0].code,
         Code::SchedulePast
     );
     // Every mistake of the step is shown at once, but only those the operator actually made.
     value["working_hours"] =
         json!({"weekdays":["monday"],"opens":"09:00","closes":"","time_zone":"UTC"});
     assert_eq!(
-        fields(&form_validation::campaign(&value, 3, later)),
+        fields(&campaign(&value, 3, later)),
         ["launch_local.local", "working_hours.closes"]
     );
     value["launch_local"]["time_zone"] = json!("not-a-zone");
     assert_eq!(
-        fields(&form_validation::campaign(&value, 3, later)),
+        fields(&campaign(&value, 3, later)),
         ["launch_local.time_zone", "working_hours.closes"],
         "an unusable launch must not make the distribution end look wrong"
     );
     value["working_hours"] = serde_json::Value::Null;
     value["launch_local"] = serde_json::Value::Null;
     value["send_by_local"] = serde_json::Value::Null;
-    assert!(form_validation::campaign(&value, 3, later).is_empty());
+    assert!(campaign(&value, 3, later).is_empty());
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -273,16 +276,28 @@ fn campaign_step_jumps_require_skipped_content_and_recheck_resource_availability
         .unwrap()
         .as_second();
     let mut draft = json!({"name":"Training","url":"","selection":{"groups":[{"id":1}],"template":{"id":0},"page":{"id":0},"smtp":{"id":0}},"policy":{"redirect_url":""}});
-    let mut resources = json!({"groups":[{"id":1}],"template":[{"id":2}],"page":[{"id":3}],"smtp":[{"id":4}],"learning_page":[{"id":5}],"domains":[{"origin":"https://training.example.test"}]});
-    let readiness =
-        |draft: &serde_json::Value, resources: &serde_json::Value, destination: usize| {
-            form_validation::campaign_with_resources(
-                draft,
-                Some(resources),
-                destination.saturating_sub(1),
-                now,
-            )
-        };
+    let saved = |id: i64| {
+        vec![SummaryRow {
+            id,
+            revision: 1,
+            name: "Saved".into(),
+            modified_date: None,
+            count: None,
+        }]
+    };
+    let domain: Domain = serde_json::from_value(json!({"created_at":null,"created_by":null,"edited_at":null,"edited_by":null,"verification":{"required":true,"status":"verified","expires_at":null,"next_check_at":null},"id":1,"name":"Training","origin":"https://training.example.test","hostname":"training.example.test","enabled":true,"revision":1,"txt_name":"","txt_value":"","challenge_expires":0,"checked_at":0,"verified_until":0,"control":true,"dns":true,"routing":true,"tls":true,"code":"","status":"verified","eligible":true,"checking":false,"active_check":null,"history":[],"next_check_at":0,"campaigns":0})).unwrap();
+    let mut resources = Choices {
+        groups: saved(1),
+        templates: saved(2),
+        pages: saved(3),
+        profiles: saved(4),
+        learning_pages: saved(5),
+        domains: vec![domain.clone()],
+    };
+    let readiness = |draft: &serde_json::Value, resources: &Choices, destination: usize| {
+        let draft = serde_json::from_value(draft.clone()).unwrap();
+        form_validation::campaign(&draft, Some(resources), destination.saturating_sub(1), now)
+    };
     assert!(
         readiness(&draft, &resources, 1).is_empty(),
         "audience permits entering content"
@@ -317,11 +332,11 @@ fn campaign_step_jumps_require_skipped_content_and_recheck_resource_availability
     );
     draft["launch_local"]["local"] = json!("2026-10-26T12:00");
     assert!(readiness(&draft, &resources, 3).is_empty());
-    resources["template"] = json!([]);
+    resources.templates.clear();
     let missing = readiness(&draft, &resources, 3);
     assert_eq!(fields(&missing), ["selection.template.id"]);
     assert_eq!(missing.issues()[0].code, Code::Unavailable);
-    resources["template"] = json!([{"id":2}]);
+    resources.templates = saved(2);
     draft["policy"]["learning_page_id"] = json!(6);
     assert_eq!(
         fields(&readiness(&draft, &resources, 3)),
@@ -329,11 +344,11 @@ fn campaign_step_jumps_require_skipped_content_and_recheck_resource_availability
     );
     draft["policy"]["learning_page_id"] = json!(5);
     assert!(readiness(&draft, &resources, 3).is_empty());
-    resources["domains"] = json!([]);
+    resources.domains.clear();
     let missing = readiness(&draft, &resources, 3);
     assert_eq!(fields(&missing), ["url"]);
     assert_eq!(missing.issues()[0].code, Code::Unavailable);
-    resources["domains"] = json!([{"origin":"https://training.example.test"}]);
+    resources.domains = vec![domain];
     draft["url"] = json!("https://training.example.test/training");
     assert!(readiness(&draft, &resources, 3).is_empty());
     draft["selection"]["groups"] = json!([]);

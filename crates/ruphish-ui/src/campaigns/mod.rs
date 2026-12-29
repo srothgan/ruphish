@@ -1,5 +1,6 @@
 //! Campaigns modules.
 
+pub mod choices;
 pub mod completion;
 pub mod delivery;
 #[cfg(feature = "demo")]
@@ -7,6 +8,8 @@ pub mod demo_schedule;
 pub mod draft_state;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod drafts;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod editor;
 pub mod events;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod local_time;

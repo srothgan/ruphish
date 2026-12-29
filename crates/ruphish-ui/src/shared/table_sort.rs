@@ -104,15 +104,6 @@ pub fn timestamp(value: &str) -> Value {
     ruphish_domain::datetime::parse(value)
         .map_or(Value::Missing, |time| Value::Number(time.as_nanosecond()))
 }
-/// JSON scalar accessor for wire-backed tables; timestamps use `timestamp` explicitly.
-pub fn scalar(value: &serde_json::Value) -> Value {
-    match value {
-        serde_json::Value::String(v) => v.clone().into(),
-        serde_json::Value::Number(v) => v.as_i64().map_or(Value::Missing, Into::into),
-        serde_json::Value::Bool(v) => (*v).into(),
-        _ => Value::Missing,
-    }
-}
 
 impl Ord for Value {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
