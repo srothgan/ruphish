@@ -11,7 +11,7 @@ mod members {
     crate::resources::members::repository!(
         sqlx::PgConnection,
         true,
-        "DELETE FROM targets WHERE id IN (SELECT target_id FROM group_targets WHERE group_id=?) AND NOT EXISTS (SELECT 1 FROM group_targets other WHERE other.target_id=targets.id AND COALESCE(other.group_id,0)<>?)"
+        "DELETE FROM targets WHERE id IN (SELECT target_id FROM group_targets WHERE group_id=$1) AND NOT EXISTS (SELECT 1 FROM group_targets other WHERE other.target_id=targets.id AND COALESCE(other.group_id,0)<>$1)"
     );
 }
 

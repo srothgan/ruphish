@@ -11,7 +11,9 @@ mod members {
     crate::resources::members::repository!(
         sqlx::MySqlConnection,
         false,
-        "DELETE FROM targets WHERE id IN (SELECT target_id FROM group_targets WHERE group_id=?) AND NOT EXISTS (SELECT 1 FROM group_targets other WHERE other.target_id=targets.id AND COALESCE(other.group_id,0)<>?)"
+        // Always start at the members of this group: with outdated statistics MySQL otherwise reads
+        // every person and searches the whole group for each of them.
+        "DELETE t FROM group_targets own FORCE INDEX (group_targets_0) STRAIGHT_JOIN targets t ON t.id=own.target_id LEFT JOIN group_targets other FORCE INDEX (group_targets_1) ON other.target_id=own.target_id AND COALESCE(other.group_id,0)<>own.group_id WHERE own.group_id=? AND other.target_id IS NULL"
     );
 }
 
@@ -91,7 +93,8 @@ pub(super) async fn load(c: &mut MySqlConnection, kind: Kind, id: i64) -> Result
     .ok_or(Error::NotFound(kind.label()))?;
     let content = match kind {
         Kind::Group => {
-            let rows = sqlx::query("SELECT t.* FROM targets t JOIN group_targets g ON g.target_id=t.id WHERE g.group_id=? ORDER BY t.id").bind(id).fetch_all(&mut *c).await.map_err(storage)?;
+            // Start at the members, as `members` does when it removes them.
+            let rows = sqlx::query("SELECT t.* FROM group_targets g FORCE INDEX (group_targets_0) STRAIGHT_JOIN targets t ON t.id=g.target_id WHERE g.group_id=? ORDER BY t.id").bind(id).fetch_all(&mut *c).await.map_err(storage)?;
             Content::Group(
                 rows.iter()
                     .map(|r| {

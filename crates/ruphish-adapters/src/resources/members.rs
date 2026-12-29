@@ -1,6 +1,6 @@
 //! The people of one recipient group, stored and removed with a fixed number of statements.
 //! Every provider runs the one `repository!` implementation with its own connection type and its
-//! own statement for removing people, which binds the group twice.
+//! own statement for removing people, which binds the group once.
 
 /// `$remove_unshared` deletes the people of a group that no other group contains.
 macro_rules! repository {
@@ -49,7 +49,10 @@ macro_rules! repository {
         }
         /// Empty a group, keeping the people another group still contains.
         pub(super) async fn remove(c: &mut $connection, group: i64) -> Result<(), sqlx::Error> {
-            execute(c, $remove_unshared, &[group, group]).await?;
+            sqlx::query($remove_unshared)
+                .bind(group)
+                .execute(&mut *c)
+                .await?;
             execute(c, "DELETE FROM group_targets WHERE group_id=?", &[group]).await
         }
     };
