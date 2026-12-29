@@ -19,6 +19,8 @@ use std::path::PathBuf;
 #[path = "support/sent_to.rs"]
 mod sent_to;
 use sent_to::selector;
+#[path = "support/report_scale.rs"]
+mod report_scale;
 #[path = "support/reporting_filters.rs"]
 mod reporting_filters;
 

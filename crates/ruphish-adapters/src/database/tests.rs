@@ -300,3 +300,106 @@ fn preview_rendering_releases_connection_and_preserves_owned_snapshot() {
         });
     }
 }
+
+/// Virtual machine steps of one complete report, including every statement it runs.
+async fn report_steps(
+    pool: &sqlx::SqlitePool,
+    campaign: i64,
+    filter: &ruphish_application::reporting::Filter,
+) -> usize {
+    use ruphish_application::reporting::Snapshots;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = steps.clone();
+    // The application pool holds one connection, so the report runs on this one.
+    let mut connection = pool.acquire().await.unwrap();
+    connection
+        .lock_handle()
+        .await
+        .unwrap()
+        .set_progress_handler(1, move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+            true
+        });
+    drop(connection);
+    super::sqlite::reporting::Reports::new(pool.clone())
+        .snapshot(
+            ruphish_application::auth::Identity { id: 1, epoch: 0 },
+            campaign,
+            filter,
+            false,
+        )
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    connection
+        .lock_handle()
+        .await
+        .unwrap()
+        .remove_progress_handler();
+    steps.load(Ordering::Relaxed)
+}
+
+#[tokio::test]
+async fn sqlite_report_work_grows_with_the_audience_not_its_square() {
+    use ruphish_application::reporting::{Filter, Kind, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reports.db");
+    let db = open(Config::Sqlite { path }, Policy::default())
+        .await
+        .unwrap();
+    let pool = match &db.backend {
+        super::Backend::Sqlite(db) => db.pool(),
+        _ => unreachable!(),
+    };
+    // Campaigns 1 and 2 are identified, 3 and 4 pseudonymous; the second of each is ten times
+    // larger. Every participant has one event of each kind.
+    sqlx::raw_sql(
+        "INSERT INTO users(id,username,api_key,role_id,password_change_required,account_locked) VALUES(1,'reports','key',1,0,0);
+        INSERT INTO ruphish_auth_state VALUES(1,0);
+        INSERT INTO campaigns(id,user_id,name,status,created_date) VALUES(1,1,'c','In progress','2026-12-01T00:00:00Z'),(2,1,'c','In progress','2026-12-01T00:00:00Z'),(3,1,'c','In progress','2026-12-01T00:00:00Z'),(4,1,'c','In progress','2026-12-01T00:00:00Z');
+        INSERT INTO ruphish_campaign_policy(campaign_id,redirect_url,reporting_mode) VALUES(1,'','identified'),(2,'','identified'),(3,'','pseudonymous'),(4,'','pseudonymous');
+        WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<2000) INSERT INTO results(campaign_id,user_id,email) SELECT c.id,1,'person-'||x||'@example.test' FROM campaigns c JOIN n ON c.id%2=0 OR x<=200;
+        INSERT INTO ruphish_participants(id,campaign_id,reference) SELECT id,campaign_id,printf('%032x',id) FROM results;
+        INSERT INTO ruphish_participant_recipients(participant_id,result_id) SELECT id,id FROM results;
+        INSERT INTO ruphish_delivery(result_id,campaign_id,state,due) SELECT id,campaign_id,'accepted',1 FROM results;
+        INSERT INTO events(campaign_id,time,kind,metadata,participant_id,source) SELECT r.campaign_id,'2026-12-20T00:00:00Z',k.value,'',r.id,'public' FROM results r, json_each('[\"email_sent\",\"email_opened\",\"link_clicked\",\"form_submitted\",\"email_reported\"]') k;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let page = Filter {
+        limit: 50,
+        ..Filter::default()
+    };
+    let filters = [
+        page.clone(),
+        Filter {
+            event: vec![Kind::LinkClicked],
+            ..page.clone()
+        },
+        Filter {
+            source: Some(Source::Public),
+            ..page.clone()
+        },
+        Filter {
+            search: "person-1".into(),
+            ..page
+        },
+    ];
+    for (small, large) in [(1, 2), (3, 4)] {
+        for filter in &filters {
+            let before = report_steps(&pool, small, filter).await;
+            let after = report_steps(&pool, large, filter).await;
+            println!("campaigns {small}/{large}: {before} -> {after} steps");
+            assert!(
+                after <= before * 15,
+                "ten times the participants took {before} -> {after} steps in campaign {large}"
+            );
+        }
+    }
+    db.close().await;
+}

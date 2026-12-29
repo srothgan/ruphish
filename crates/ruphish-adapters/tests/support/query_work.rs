@@ -201,7 +201,7 @@ impl Inspector {
         work
     }
 
-    async fn seed_numbers(&mut self, size: i64) {
+    pub(super) async fn seed_numbers(&mut self, size: i64) {
         self.execute("CREATE TABLE work_numbers(n BIGINT PRIMARY KEY)")
             .await;
         self.execute("INSERT INTO work_numbers VALUES(1)").await;

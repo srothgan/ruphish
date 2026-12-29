@@ -7,7 +7,7 @@
 //! Every provider runs the one `repository!` implementation with its own connection type.
 use ruphish_application::resources::Error;
 use ruphish_domain::reporting::{Mode, ParticipantReference, ParticipantView, RecipientId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// New participant identity, inserted in allocation order.
 pub(crate) const PARTICIPANT: &str =
@@ -39,16 +39,29 @@ pub(crate) fn shown(mode: Mode, campaign: &str) -> String {
         "(SELECT p.id,p.reference,l.result_id,{columns} FROM ruphish_participants p JOIN ruphish_participant_recipients l ON l.participant_id=p.id{audience} WHERE p.campaign_id={campaign})"
     )
 }
-/// Identity columns of an `events` row `e` joined to its [`shown`] participant `s`. Identified
-/// campaigns also show the address of imported history that matched no single recipient, and the
-/// coarse client categories.
-pub(crate) fn event_columns(mode: Mode) -> &'static str {
+/// The address of imported history that matched no single recipient, for an `events` row `e`.
+pub(crate) const fn imported_address(mode: Mode) -> &'static str {
     match mode {
         Mode::Identified => {
-            "e.participant_id,s.reference,COALESCE(s.label,(SELECT NULLIF(a.email,'') FROM ruphish_legacy_event_attributions a WHERE a.event_id=e.id)) AS label,s.name,e.client"
+            "(SELECT NULLIF(a.email,'') FROM ruphish_legacy_event_attributions a WHERE a.event_id=e.id)"
         }
-        Mode::Pseudonymous => "e.participant_id,s.reference,s.label,s.name,NULL AS client",
+        Mode::Pseudonymous => "NULL",
     }
+}
+/// The coarse client categories of an `events` row `e`.
+pub(crate) const fn client(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Identified => "e.client",
+        Mode::Pseudonymous => "NULL",
+    }
+}
+/// Identity columns of an `events` row `e` joined to its [`shown`] participant `s`.
+pub(crate) fn event_columns(mode: Mode) -> String {
+    format!(
+        "e.participant_id,s.reference,COALESCE(s.label,{}) AS label,s.name,{} AS client",
+        imported_address(mode),
+        client(mode)
+    )
 }
 /// A delivery attempt's message identifier: mail servers link it to the recipient address.
 pub(crate) const fn message_id(mode: Mode) -> &'static str {
@@ -98,6 +111,75 @@ where
         return Err(Error::Internal);
     }
     Ok(view)
+}
+/// The participants shown in one report page, by stored ID. Loading them for the selected events
+/// keeps the campaign's whole audience out of every event query.
+pub(crate) struct ShownParticipants(HashMap<i64, ParticipantView>);
+impl ShownParticipants {
+    /// The stored participants of `events`, each once.
+    pub(crate) fn subjects<R>(
+        events: &[R],
+        storage: fn(sqlx::Error) -> Error,
+    ) -> Result<Vec<i64>, Error>
+    where
+        R: sqlx::Row,
+        for<'c> &'c str: sqlx::ColumnIndex<R>,
+        for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    {
+        let subjects = events
+            .iter()
+            .filter_map(|row| row.try_get::<Option<i64>, _>("subject").transpose())
+            .collect::<Result<HashSet<_>, _>>()
+            .map_err(storage)?;
+        Ok(subjects.into_iter().collect())
+    }
+    /// Rows selecting `id` and the columns of [`view`] from [`shown`].
+    pub(crate) fn from_rows<R>(rows: &[R], storage: fn(sqlx::Error) -> Error) -> Result<Self, Error>
+    where
+        R: sqlx::Row,
+        for<'c> &'c str: sqlx::ColumnIndex<R>,
+        for<'r> i64: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+        for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    {
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("id").map_err(storage)?,
+                    view(row, storage)?.ok_or(Error::Internal)?,
+                ))
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+    /// The participant of an event row selecting its stored `subject` and [`imported_address`]
+    /// as `address`. A stored participant that cannot be shown is corrupt state.
+    pub(crate) fn event_view<R>(
+        &self,
+        row: &R,
+        storage: fn(sqlx::Error) -> Error,
+    ) -> Result<Option<ParticipantView>, Error>
+    where
+        R: sqlx::Row,
+        for<'c> &'c str: sqlx::ColumnIndex<R>,
+        for<'r> Option<i64>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+        for<'r> Option<String>: sqlx::Decode<'r, R::Database> + sqlx::Type<R::Database>,
+    {
+        let subject: Option<i64> = row.try_get("subject").map_err(storage)?;
+        if let Some(subject) = subject {
+            return self
+                .0
+                .get(&subject)
+                .cloned()
+                .map(Some)
+                .ok_or(Error::Internal);
+        }
+        let address: Option<String> = row.try_get("address").map_err(storage)?;
+        Ok(address.map(|label| ParticipantView {
+            reference: None,
+            label,
+            name: String::new(),
+        }))
+    }
 }
 /// Whether a participant already recorded a request, binding the participant then the request.
 pub(crate) const RECEIPT_EXISTS: &str = "SELECT EXISTS(SELECT 1 FROM ruphish_participant_receipts WHERE participant_id=? AND request_id=?)";

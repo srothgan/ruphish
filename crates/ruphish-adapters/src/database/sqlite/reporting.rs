@@ -1,5 +1,5 @@
 //! Observed-event analysis with a separate cumulative progression summary.
-use crate::database::participants::{event_columns, shown};
+use crate::database::participants::{ShownParticipants, client, shown};
 use crate::reporting::{MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, METRIC_LABELS};
 use ruphish_application::{
     auth::{Identity, Permission},
@@ -22,31 +22,25 @@ fn storage(error: sqlx::Error) -> Error {
     crate::database::sqlite::resource_error(error)
 }
 // The campaign's participants as it shows them, and its events by stored participant (`subject`).
+// Membership is tested as a set: joining each event to `audience` compares it with every
+// participant whenever the planner expects a small campaign.
 const SOURCES: &str = r#"WITH audience AS (
  SELECT s.*,d.state AS delivery,d.due FROM __SHOWN__ s LEFT JOIN ruphish_delivery d ON d.result_id=s.result_id
  WHERE (?4 IS NULL OR s.id=?4) AND (?6='' OR instr(lower(CONCAT(s.label,' ',s.name)),lower(?6))>0 OR s.reference=lower(?6))
  AND (?8='[]' OR s.id IN (SELECT value FROM json_each(?8)))
 ), eligible AS (
- SELECT e.id,e.time,__MESSAGE__ AS message,e.metadata AS details,e.participant_id AS subject,e.source,e.edited,__IDENTITY__
+ SELECT e.id,e.time,__MESSAGE__ AS message,e.metadata AS details,e.participant_id AS subject,e.source,e.edited,__CLIENT__ AS client
  FROM events e
- LEFT JOIN audience s ON s.id=e.participant_id
  WHERE e.campaign_id=?1 AND (?2 IS NULL OR unixepoch(e.time)>=?2) AND (?3 IS NULL OR unixepoch(e.time)<?3)
  AND (?7='' OR e.source=?7)
- AND ((?4 IS NULL AND ?6='' AND ?8='[]') OR s.id IS NOT NULL)
+ AND ((?4 IS NULL AND ?6='' AND ?8='[]') OR e.participant_id IN (SELECT id FROM audience))
 )"#;
 // Qualify rows by event kind within the time/source scope, then retain all eligible event kinds
 // for that selection. Without an event filter, preserve unattributed history and rows without
 // observations.
 const SELECTION: &str = r#"
-, selected AS (SELECT * FROM audience a WHERE (?5='[]' AND ?7='') OR EXISTS(SELECT 1 FROM eligible e WHERE e.subject=a.id AND (?5='[]' OR e.message IN (SELECT value FROM json_each(?5)))))
-, observed AS (SELECT e.* FROM eligible e WHERE ?5='[]' OR EXISTS(SELECT 1 FROM selected s WHERE s.id=e.subject))
-"#;
-const COUNTS: &str = r#"
-    sum(CASE WHEN e.message='Email Sent' THEN 1 ELSE 0 END) AS accepted,
-    sum(CASE WHEN e.message='Email Opened' THEN 1 ELSE 0 END) AS opened,
-    sum(CASE WHEN e.message='Clicked Link' THEN 1 ELSE 0 END) AS clicked,
-    sum(CASE WHEN e.message='Submitted Data' THEN 1 ELSE 0 END) AS submitted,
-    sum(CASE WHEN e.message='Email Reported' THEN 1 ELSE 0 END) AS reports
+, selected AS (SELECT * FROM audience a WHERE (?5='[]' AND ?7='') OR a.id IN (SELECT e.subject FROM eligible e WHERE (?5='[]' OR e.message IN (SELECT value FROM json_each(?5)))))
+, observed AS (SELECT e.* FROM eligible e WHERE ?5='[]' OR e.subject IN (SELECT id FROM selected))
 "#;
 
 #[async_trait::async_trait]
@@ -92,7 +86,7 @@ impl Snapshots for Reports {
                 .map_err(|_| Error::Internal)?;
         let sources = SOURCES
             .replace("__SHOWN__", &shown(mode, "?1"))
-            .replace("__IDENTITY__", event_columns(mode))
+            .replace("__CLIENT__", client(mode))
             .replace("__MESSAGE__", &crate::reporting::event_message());
         let cte = format!("{sources}{SELECTION}");
         macro_rules! query {
@@ -165,47 +159,51 @@ impl Snapshots for Reports {
             return Err(Error::Invalid("export_too_large: narrow the time range or recipient filter (100000 rows per sheet maximum)".into()));
         }
         if export {
-            // Each recipient row also carries its two derived 20-byte timestamps.
-            let size = query!(r#"
-                    SELECT COALESCE((SELECT sum(length(CAST(CONCAT(COALESCE(reference,''),COALESCE(label,''))||COALESCE(time,'')||COALESCE(message,'')||COALESCE(details,'') AS BLOB)))
-                    FROM observed),0) + COALESCE((SELECT sum(length(CAST(CONCAT(reference,label,name,position) AS BLOB))+40)
-                    FROM selected),0) AS bytes
-                "#)
-                .fetch_one(&mut *tx).await.map_err(storage)?.try_get::<i64,_>("bytes").map_err(storage)?;
+            let bytes = |text: &str| format!("length(CAST({text} AS BLOB))");
+            let size: i64 = query!(crate::reporting::export_size(mode, "INTEGER", bytes))
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(storage)?
+                .try_get("bytes")
+                .map_err(storage)?;
             if size > MAX_EXPORT_BYTES {
                 return Err(Error::Invalid(
                     "export_too_large: narrow the filters (32 MiB input limit)".into(),
                 ));
             }
         }
-        let limit = if export { MAX_EXPORT_ROWS } else { f.limit };
-        let offset = if export { 0 } else { f.offset };
+        let page = if export {
+            format!("LIMIT {MAX_EXPORT_ROWS}")
+        } else {
+            format!("LIMIT {} OFFSET {}", f.limit, f.offset)
+        };
         let event_order = crate::reporting::event_order(f, "sqlite");
-        let event_rows = query!(format!(
-            r#"
-                SELECT *
-                FROM observed
-                ORDER BY {event_order} LIMIT {limit} OFFSET {offset}
-            "#
-        ))
+        let event_rows = query!(crate::reporting::event_page(mode, &event_order, &page))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let subjects = ShownParticipants::subjects(&event_rows, storage)?;
+        let subjects = serde_json::to_string(&subjects).map_err(|_| Error::Internal)?;
+        let shown_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT s.id,s.reference,s.label,s.name FROM {} s WHERE s.id IN (SELECT value FROM json_each(?))",
+            shown(mode, "?")
+        )))
+        .bind(id)
+        .bind(&subjects)
         .fetch_all(&mut *tx)
         .await
         .map_err(storage)?;
+        let shown_participants = ShownParticipants::from_rows(&shown_rows, storage)?;
         let recipient_order = crate::reporting::recipient_order(f, "sqlite");
         let created = crate::reporting::created_second(
             campaign
                 .try_get::<Option<String>, _>("created_date")
                 .map_err(storage)?,
         );
-        let recipient_rows = query!(format!(
-            r#"
-                SELECT people.*,(SELECT max(unixepoch(h.time)) FROM events h WHERE h.participant_id=people.id) AS latest FROM (
-                SELECT a.id,a.reference,a.number,a.label,a.name,a.position,a.delivery,a.due,{COUNTS}
-                FROM selected a
-                LEFT JOIN observed e ON e.subject=a.id
-                GROUP BY a.id
-                ) people ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
-            "#
+        let recipient_rows = query!(crate::reporting::recipient_page(
+            ("INTEGER", "unixepoch(time)", "events"),
+            &recipient_order,
+            &page
         ))
         .fetch_all(&mut *tx)
         .await
@@ -216,7 +214,7 @@ impl Snapshots for Reports {
             .collect::<Result<_, _>>()?;
         let events = event_rows
             .iter()
-            .map(|row| crate::reporting::event(row, storage))
+            .map(|row| crate::reporting::event(row, &shown_participants, storage))
             .collect::<Result<_, _>>()?;
         let first = counts
             .try_get::<Option<i64>, _>("first")

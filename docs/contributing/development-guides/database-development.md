@@ -28,6 +28,7 @@ A [pseudonymous campaign](../../api/results-and-exports.md#reporting-mode) must 
 - Take the reference, label, name, and position from `database::participants::shown`. It is the only place that decides what a campaign reveals, and it does not read `results` for a pseudonymous campaign. Use it for every page, API, export, or webhook that shows a person.
 - Return `ParticipantView` in both modes. Do not add a second type or a separate query for pseudonymous campaigns.
 - Select an event's participant and client categories with `participants::event_columns`, and a delivery attempt's Message-ID with `participants::message_id`.
+- In a query over all events of a campaign, select only the stored participant and load the people of the resulting page with `participants::ShownParticipants`. Joining `shown` to every event compares it with every participant when the database expects a small campaign, which is how it plans until its statistics catch up with a launch. Extend `crates/ruphish-adapters/tests/support/report_scale.rs` when you change such a query.
 - Return an error when the stored mode or reference is invalid. Never fall back to identified data.
 - Do not return rows from `results` or the `event_history` view, because both contain addresses. Sending, page rendering, and mailbox matching may use them internally. The overview may count them.
 - When you add a field or endpoint that shows a participant, extend `crates/ruphish-adapters/tests/support/pseudonymous_campaigns.rs`, which searches the output for the recipients' identities.

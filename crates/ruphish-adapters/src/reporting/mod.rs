@@ -135,6 +135,83 @@ pub(crate) fn event_order(filter: &Filter, provider: &str) -> String {
     format!("{column} {direction},id {direction}")
 }
 
+/// The totals of a report's participant rows, in the order of [`METRIC_LABELS`].
+const TOTALS: [&str; 5] = ["accepted", "opened", "clicked", "submitted", "reports"];
+
+/// The page of `selected` participants with their `observed` totals. `second` is the UTC second
+/// of an event's `time`. Totals and participants are grouped together rather than joined: a
+/// planner with outdated row estimates compares every total with every participant. `events` is
+/// the table read for each shown participant's latest event.
+pub(crate) fn recipient_page(
+    (integer, second, events): (&str, &str, &str),
+    order: &str,
+    page: &str,
+) -> String {
+    let join = |part: &dyn Fn(&str) -> String| TOTALS.map(part).join(",");
+    let zeros = join(&|total| format!("0 AS {total}"));
+    let sums = join(&|total| format!("CAST(sum({total}) AS {integer}) AS {total}"));
+    let counts = TOTALS
+        .iter()
+        .zip(METRIC_LABELS)
+        .map(|(total, label)| {
+            format!("sum(CASE WHEN message='{label}' THEN 1 ELSE 0 END) AS {total}")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let totals = TOTALS.join(",");
+    format!(
+        r#"
+        , tallies AS (
+            SELECT subject,{counts} FROM observed WHERE subject IS NOT NULL GROUP BY subject
+        ), people AS (
+            SELECT id,max(reference) AS reference,max(number) AS number,max(label) AS label,
+                max(name) AS name,max(position) AS position,max(delivery) AS delivery,
+                max(due) AS due,{sums}
+            FROM (
+                SELECT id,reference,number,label,name,position,delivery,due,{zeros} FROM selected
+                UNION ALL
+                SELECT subject,NULL,NULL,NULL,NULL,NULL,NULL,NULL,{totals} FROM tallies
+            ) parts GROUP BY id HAVING count(reference)>0
+        )
+        SELECT page.*,(SELECT CAST(max({second}) AS {integer}) FROM {events} WHERE participant_id=page.id) AS latest
+        FROM (SELECT * FROM people ORDER BY {order} {page}) page ORDER BY {order}
+        "#
+    )
+}
+/// The page of `observed` events, each with its [`imported_address`].
+///
+/// [`imported_address`]: crate::database::participants::imported_address
+pub(crate) fn event_page(mode: Mode, order: &str, page: &str) -> String {
+    let address = crate::database::participants::imported_address(mode);
+    format!(
+        "SELECT e.*,{address} AS address FROM (SELECT * FROM observed ORDER BY {order} {page}) e ORDER BY {order}"
+    )
+}
+/// The text bytes an export would load. `bytes` measures one text expression.
+pub(crate) fn export_size(mode: Mode, integer: &str, bytes: fn(&str) -> String) -> String {
+    let address = crate::database::participants::imported_address(mode);
+    let event = bytes(&format!(
+        "CONCAT(COALESCE({address},''),COALESCE(time,''),COALESCE(message,''),COALESCE(details,''))"
+    ));
+    let identity = bytes("CONCAT(reference,label)");
+    // Each recipient row also carries its two derived 20-byte timestamps.
+    let recipient = bytes("CONCAT(reference,label,name,position)");
+    format!(
+        r#"
+        , named AS (
+            SELECT sum(events)*max(identity_bytes) AS bytes FROM (
+                SELECT id,0 AS events,{identity} AS identity_bytes FROM audience
+                UNION ALL
+                SELECT subject,1,0 FROM observed WHERE subject IS NOT NULL
+            ) parts GROUP BY id
+        )
+        SELECT CAST(COALESCE((SELECT sum({event}) FROM observed e),0)
+            +COALESCE((SELECT sum(bytes) FROM named),0)
+            +COALESCE((SELECT sum({recipient}+40) FROM selected),0) AS {integer}) AS bytes
+        "#
+    )
+}
+
 /// Accumulate first matching actions; quiet intervals retain the participant totals.
 pub(crate) fn participant_buckets(
     increments: std::collections::BTreeMap<i64, [i64; 5]>,
@@ -165,7 +242,7 @@ pub(crate) fn created_second(created_date: Option<String>) -> Option<i64> {
         .map(|time| time.as_second())
 }
 
-/// One participant row of a report page; `latest` is its latest event in UTC seconds. `storage` is
+/// One row of [`recipient_page`]; `latest` is its latest event in UTC seconds. `storage` is
 /// the provider's classification of a read failure.
 pub(crate) fn recipient<R>(
     row: &R,
@@ -204,8 +281,12 @@ where
     })
 }
 
-/// One event row of a report page. Only presence flags leave the stored metadata.
-pub(crate) fn event<R>(row: &R, storage: fn(sqlx::Error) -> Error) -> Result<Event, Error>
+/// One row of [`event_page`]. Only presence flags leave the stored metadata.
+pub(crate) fn event<R>(
+    row: &R,
+    shown: &crate::database::participants::ShownParticipants,
+    storage: fn(sqlx::Error) -> Error,
+) -> Result<Event, Error>
 where
     R: sqlx::Row,
     for<'c> &'c str: sqlx::ColumnIndex<R>,
@@ -220,7 +301,7 @@ where
     let safe: serde_json::Value =
         serde_json::from_str(&crate::participant_privacy::details(&details)).unwrap_or_default();
     Ok(Event {
-        participant: crate::database::participants::event_view(row, storage)?,
+        participant: shown.event_view(row, storage)?,
         client: crate::participant_privacy::client(optional("client")?.as_deref())?,
         edited: row.try_get("edited").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,

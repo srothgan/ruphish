@@ -4727,6 +4727,7 @@ dependencies = [
  "tokio-rustls",
  "tower-sessions-core",
  "tracing",
+ "tracing-subscriber",
  "url",
  "webpki-roots",
  "windows-permissions",

@@ -1,5 +1,5 @@
 //! Observed-event analysis with a separate cumulative progression summary.
-use crate::database::participants::{event_columns, shown};
+use crate::database::participants::{ShownParticipants, client, shown};
 use crate::reporting::{MAX_EXPORT_BYTES, MAX_EXPORT_ROWS, METRIC_LABELS};
 use ruphish_application::{
     auth::{Identity, Permission},
@@ -22,32 +22,26 @@ fn storage(error: sqlx::Error) -> Error {
     crate::database::postgres::resource_error(error)
 }
 // The campaign's participants as it shows them, and its events by stored participant (`subject`).
+// Membership is tested as a set: joining each event to `audience` compares it with every
+// participant whenever the planner expects a small campaign.
 const PARAMETERS: &str = r#"WITH parameters AS (SELECT $1::bigint AS campaign, $2::bigint AS since, $3::bigint AS until_time, $4::bigint AS participant, $5::text AS event_kind, $6::text AS search, $7::text AS source_filter, $8::bigint[] AS ids)"#;
 const SOURCES: &str = r#", audience AS (
  SELECT s.*,d.state AS delivery,d.due FROM __SHOWN__ s LEFT JOIN ruphish_delivery d ON d.result_id=s.result_id
  WHERE ((SELECT participant FROM parameters) IS NULL OR s.id=(SELECT participant FROM parameters)) AND ((SELECT search FROM parameters)='' OR strpos(lower(CONCAT(s.label,' ',s.name)),lower((SELECT search FROM parameters)))>0 OR s.reference=lower((SELECT search FROM parameters)))
  AND (cardinality((SELECT ids FROM parameters))=0 OR s.id=ANY((SELECT ids FROM parameters)::bigint[]))
 ), eligible AS (
- SELECT e.id,e.time,(__MESSAGE__)::text AS message,e.metadata AS details,e.participant_id AS subject,e.source,e.edited,__IDENTITY__
+ SELECT e.id,e.time,(__MESSAGE__)::text AS message,e.metadata AS details,e.participant_id AS subject,e.source,e.edited,__CLIENT__ AS client
  FROM events e
- LEFT JOIN audience s ON s.id=e.participant_id
  WHERE e.campaign_id=(SELECT campaign FROM parameters) AND ((SELECT since FROM parameters) IS NULL OR __EVENT_SECOND__>=(SELECT since FROM parameters)) AND ((SELECT until_time FROM parameters) IS NULL OR __EVENT_SECOND__<(SELECT until_time FROM parameters))
  AND ((SELECT source_filter FROM parameters)='' OR e.source=(SELECT source_filter FROM parameters))
- AND (((SELECT participant FROM parameters) IS NULL AND (SELECT search FROM parameters)='' AND cardinality((SELECT ids FROM parameters))=0) OR s.id IS NOT NULL)
+ AND (((SELECT participant FROM parameters) IS NULL AND (SELECT search FROM parameters)='' AND cardinality((SELECT ids FROM parameters))=0) OR e.participant_id IN (SELECT id FROM audience))
 )"#;
 // Qualify rows by event kind within the time/source scope, then retain all eligible event kinds
 // for that selection. Without an event filter, preserve unattributed history and rows without
 // observations.
 const SELECTION: &str = r#"
-, selected AS (SELECT * FROM audience a WHERE ((SELECT event_kind FROM parameters)='[]' AND (SELECT source_filter FROM parameters)='') OR EXISTS(SELECT 1 FROM eligible e WHERE e.subject=a.id AND ((SELECT event_kind FROM parameters)='[]' OR e.message IN (SELECT jsonb_array_elements_text((SELECT event_kind FROM parameters)::jsonb)))))
-, observed AS (SELECT e.* FROM eligible e WHERE (SELECT event_kind FROM parameters)='[]' OR EXISTS(SELECT 1 FROM selected s WHERE s.id=e.subject))
-"#;
-const COUNTS: &str = r#"
-    CAST(sum(CASE WHEN e.message='Email Sent' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS accepted,
-    CAST(sum(CASE WHEN e.message='Email Opened' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS opened,
-    CAST(sum(CASE WHEN e.message='Clicked Link' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS clicked,
-    CAST(sum(CASE WHEN e.message='Submitted Data' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS submitted,
-    CAST(sum(CASE WHEN e.message='Email Reported' THEN 1::bigint ELSE 0::bigint END) AS BIGINT) AS reports
+, selected AS (SELECT * FROM audience a WHERE ((SELECT event_kind FROM parameters)='[]' AND (SELECT source_filter FROM parameters)='') OR a.id IN (SELECT e.subject FROM eligible e WHERE ((SELECT event_kind FROM parameters)='[]' OR e.message IN (SELECT jsonb_array_elements_text((SELECT event_kind FROM parameters)::jsonb)))))
+, observed AS (SELECT e.* FROM eligible e WHERE (SELECT event_kind FROM parameters)='[]' OR e.subject IN (SELECT id FROM selected))
 "#;
 
 #[async_trait::async_trait]
@@ -97,7 +91,7 @@ impl Snapshots for Reports {
                 "__SHOWN__",
                 &shown(mode, "(SELECT campaign FROM parameters)"),
             )
-            .replace("__IDENTITY__", event_columns(mode))
+            .replace("__CLIENT__", client(mode))
             .replace("__MESSAGE__", &crate::reporting::event_message());
         let cte = format!("{PARAMETERS}{sources}{SELECTION}").replace(
             "__EVENT_SECOND__",
@@ -173,47 +167,50 @@ impl Snapshots for Reports {
             return Err(Error::Invalid("export_too_large: narrow the time range or recipient filter (100000 rows per sheet maximum)".into()));
         }
         if export {
-            // Each recipient row also carries its two derived 20-byte timestamps.
-            let size = query!(r#"
-                    SELECT COALESCE((SELECT CAST(sum(octet_length(CONCAT(COALESCE(reference,''),COALESCE(label,''),COALESCE(time,''),COALESCE(message,''),COALESCE(details,'')))) AS BIGINT)
-                    FROM observed),0) + COALESCE((SELECT CAST(sum(octet_length(CONCAT(reference,label,name,position))+40) AS BIGINT)
-                    FROM selected),0) AS bytes
-                "#)
-                .fetch_one(&mut *tx).await.map_err(storage)?.try_get::<i64,_>("bytes").map_err(storage)?;
+            let bytes = |text: &str| format!("octet_length({text})");
+            let size: i64 = query!(crate::reporting::export_size(mode, "BIGINT", bytes))
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(storage)?
+                .try_get("bytes")
+                .map_err(storage)?;
             if size > MAX_EXPORT_BYTES {
                 return Err(Error::Invalid(
                     "export_too_large: narrow the filters (32 MiB input limit)".into(),
                 ));
             }
         }
-        let limit = if export { MAX_EXPORT_ROWS } else { f.limit };
-        let offset = if export { 0 } else { f.offset };
+        let page = if export {
+            format!("LIMIT {MAX_EXPORT_ROWS}")
+        } else {
+            format!("LIMIT {} OFFSET {}", f.limit, f.offset)
+        };
         let event_order = crate::reporting::event_order(f, "postgres");
-        let event_rows = query!(format!(
-            r#"
-                SELECT *
-                FROM observed
-                ORDER BY {event_order} LIMIT {limit} OFFSET {offset}
-            "#
-        ))
+        let event_rows = query!(crate::reporting::event_page(mode, &event_order, &page))
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(storage)?;
+        let subjects = ShownParticipants::subjects(&event_rows, storage)?;
+        let shown_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT s.id,s.reference,s.label,s.name FROM {} s WHERE s.id=ANY($2)",
+            shown(mode, "$1")
+        )))
+        .bind(id)
+        .bind(&subjects)
         .fetch_all(&mut *tx)
         .await
         .map_err(storage)?;
+        let shown_participants = ShownParticipants::from_rows(&shown_rows, storage)?;
         let recipient_order = crate::reporting::recipient_order(f, "postgres");
         let created = crate::reporting::created_second(
             campaign
                 .try_get::<Option<String>, _>("created_date")
                 .map_err(storage)?,
         );
-        let recipient_rows = query!(format!(
-            r#"
-                SELECT people.*,(SELECT max(CASE WHEN h.time>='1000' THEN floor(extract(epoch FROM h.time::timestamptz))::bigint END) FROM events h WHERE h.participant_id=people.id) AS latest FROM (
-                SELECT a.id,a.reference,a.number,a.label,a.name,a.position,a.delivery,a.due,{COUNTS}
-                FROM selected a
-                LEFT JOIN observed e ON e.subject=a.id
-                GROUP BY a.id,a.reference,a.number,a.label,a.name,a.position,a.delivery,a.due
-                ) people ORDER BY {recipient_order} LIMIT {limit} OFFSET {offset}
-            "#
+        let recipient_rows = query!(crate::reporting::recipient_page(
+            ("BIGINT", "CASE WHEN time>='1000' THEN floor(extract(epoch FROM time::timestamptz))::bigint END", "events"),
+            &recipient_order,
+            &page
         ))
         .fetch_all(&mut *tx)
         .await
@@ -224,7 +221,7 @@ impl Snapshots for Reports {
             .collect::<Result<_, _>>()?;
         let events = event_rows
             .iter()
-            .map(|row| crate::reporting::event(row, storage))
+            .map(|row| crate::reporting::event(row, &shown_participants, storage))
             .collect::<Result<_, _>>()?;
         let first = counts
             .try_get::<Option<i64>, _>("first")
