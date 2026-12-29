@@ -39,6 +39,8 @@ Mount forms through stable components keyed by record identity or explicit open 
 
 Recipient-group drafts use typed, independently reactive rows and stable editor identities. Sort once on load; keep display and submission order identical afterward. Serialize at save and retain the submitted row identities to translate indexed server diagnostics. Typing must not notify the collection or unrelated rows. Shared form validation publishes changed field errors to registered controls; touched state and request generations do not broadcast to every input.
 
+The campaign editor in `campaigns/editor/` holds the draft as the typed `ruphish_domain::campaign::draft::Configuration` and has one component per step. `CampaignEditor` owns the draft, its review, and its requests; a step only reads and edits the draft it receives. Convert to and from JSON only where a request is sent or a response arrives.
+
 Campaign draft persistence owns creation identity and the complete confirmed checkpoint together. An unresolved creation protects navigation even if the form has never been edited. Retry the frozen creation key and body; a returned identity alone does not authorize adopting another editor's revision. Explicit reload and confirmed saves advance revision, attribution, modification time, and saved generation atomically.
 
 A successful save updates the confirmed checkpoint and revision together while preserving newer local edits. A stale-revision failure preserves the draft for review against current server data. An uncertain result is not a confirmed save and must not promote submitted values into the inventory.
@@ -60,7 +62,7 @@ Use `QueryView` and the shared query boundaries. Distinguish these states:
 
 Campaign results mount at `/campaigns/:id/results`, delivery at `/campaigns/:id/delivery`, and creation at `/campaigns/new`. `Section::landing` chooses the initial section from lifecycle state. The bare campaign URL resolves that destination before mounting section content; avoid two route owners for the same results view.
 
-Campaign presentation snapshots belong to one campaign view. They may keep old content visible while a new selection loads, but cannot make exports ready for that new selection. Completed campaigns stop automatic polling; explicit filter changes and retries still work. Do not restart a pending request on every poll tick. Refresh records through `Query::observe_polling`, which waits longer after failures and never overlaps reads; enable it only while the document is visible and no action changes the record.
+Campaign presentation snapshots belong to one campaign view. They may keep old content visible while a new selection loads, but cannot make exports ready for that new selection. Completed campaigns stop automatic polling; explicit filter changes and retries still work. Do not restart a pending request on every poll tick. Refresh records through `Query::observe_polling`, which waits longer after failures and never overlaps reads; enable it only while the document is visible and no action changes the record. The query decides with `Query::with_interval` how often a confirmed value is refreshed, or that it no longer changes.
 
 Login follows the session monitor's transition and shared destination policy. An obsolete refresh must not replace an in-progress login. Failed login retains the form; confirmed login replaces its history entry. Keep authentication-page loops and required password setup within that existing destination policy.
 

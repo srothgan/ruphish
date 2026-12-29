@@ -27,7 +27,7 @@ The `ruphish-fuzz` workspace member owns fuzz entry points and deterministic har
 
 ## Module organization
 
-Related modules live under their owning feature or responsibility. Campaign contracts, for example, group commands, requests, details, workflow responses, and reads under `ruphish-contracts/src/campaign/`. Database providers are private children of `ruphish-adapters/src/database/`; each provider groups startup/schema preparation, campaigns, and integration workers without exposing its pool through the facade.
+Related modules live under their owning feature or responsibility. Campaign contracts, for example, group commands, requests, details, workflow responses, and reads under `ruphish-contracts/src/campaign/`. Database providers are private children of `ruphish-adapters/src/database/`; each provider groups startup/schema preparation, campaigns, and integration workers without exposing its pool through the facade. Statements that every database runs live once under `database/shared/`; see [database development](database-development.md#share-statements-between-providers).
 
 The UI library owns both browser views and the state exercised by native tests. Feature folders such as `campaigns/`, `resources/`, and `overview/` keep their queries and state beside their views. Browser-only modules are gated to `wasm32`; the binary only calls the library's mounting entry point. Shared controls remain under `shared/components/`, with shared forms, dates, navigation, and state under `shared/` and transport/query infrastructure under `api/`.
 
