@@ -23,7 +23,7 @@ impl Queue for Campaigns {
             .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;
         Ok(changed)
     }
-    async fn claim(&self, now: i64) -> Result<Option<Claim>, Error> {
+    async fn claim(&self, now: i64, waiting: &[i64]) -> Result<Option<Claim>, Error> {
         recover(&self.pool, now).await?;
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
@@ -49,7 +49,7 @@ impl Queue for Campaigns {
             .await
             .map_err(storage)?;
         let closed = working_hours::closed(hours, now)?;
-        let row = candidate(&mut tx, now, &closed, None).await?;
+        let row = candidate(&mut tx, now, (&closed, waiting), None).await?;
         let Some(row) = row else {
             tx.commit()
                 .await
@@ -57,6 +57,8 @@ impl Queue for Campaigns {
             return Ok(None);
         };
         let candidate_id: i64 = row.try_get("result_id").map_err(storage)?;
+        let turn =
+            crate::campaigns::preparation::turn(now, row.try_get("latest_claim").map_err(storage)?);
         let campaign_id: i64 = row.try_get("campaign_id").map_err(storage)?;
         if !crate::database::postgres::locks::campaign(&mut tx, campaign_id, true)
             .await
@@ -64,7 +66,8 @@ impl Queue for Campaigns {
         {
             return Ok(None);
         }
-        let Some(row) = candidate(&mut tx, now, &closed, Some(candidate_id)).await? else {
+        let Some(row) = candidate(&mut tx, now, (&closed, waiting), Some(candidate_id)).await?
+        else {
             return Ok(None);
         };
         let id: i64 = row.try_get("result_id").map_err(storage)?;
@@ -108,7 +111,7 @@ impl Queue for Campaigns {
         let generation = row.try_get::<i64, _>("generation").map_err(storage)? + 1;
         let campaign_id = row.try_get("campaign_id").map_err(storage)?;
         let message_id = format!("{}@ruphish.local", random()?);
-        sqlx::query("UPDATE ruphish_delivery SET state='preparing',generation=$1,lease_until=$2,last_claim=$3,profile_revision=(SELECT s.modified_date FROM smtp s JOIN campaigns c ON c.smtp_id=s.id WHERE c.id=ruphish_delivery.campaign_id) WHERE result_id=$4").bind(generation).bind(now+900).bind(now).bind(id).execute(&mut *tx).await.map_err(storage)?;
+        sqlx::query("UPDATE ruphish_delivery SET state='preparing',generation=$1,lease_until=$2,last_claim=$3,profile_revision=(SELECT s.modified_date FROM smtp s JOIN campaigns c ON c.smtp_id=s.id WHERE c.id=ruphish_delivery.campaign_id) WHERE result_id=$4").bind(generation).bind(now+900).bind(turn).bind(id).execute(&mut *tx).await.map_err(storage)?;
         sqlx::query("INSERT INTO ruphish_delivery_attempt(result_id,generation,started,state,message_id,resource_revision) VALUES($1,$2,$3,'preparing',$4,$5)").bind(id).bind(generation).bind(now).bind(&message_id).bind(format!("template:{template_id}@{};profile:{profile_id}@{}",revisions[0],revisions[1])).execute(&mut *tx).await.map_err(storage)?;
         sqlx::query("UPDATE campaigns SET status='In progress' WHERE id=$1 AND status='Queued'")
             .bind(campaign_id)
@@ -137,6 +140,7 @@ impl Queue for Campaigns {
         Ok(Some(Claim {
             result_id: id,
             campaign_id,
+            profile_id,
             generation,
             revisions,
             message,
@@ -311,7 +315,7 @@ async fn recover(pool: &PgPool, now: i64) -> Result<(), Error> {
 async fn candidate(
     c: &mut PgConnection,
     now: i64,
-    closed: &[i64],
+    (closed, waiting): (&[i64], &[i64]),
     id: Option<i64>,
 ) -> Result<Option<PgRow>, Error> {
     let statement = if id.is_some() {
@@ -322,6 +326,7 @@ async fn candidate(
     let query = sqlx::query(statement)
         .bind(now)
         .bind(closed)
+        .bind(waiting)
         .bind(now)
         .bind(now);
     match id {

@@ -44,6 +44,12 @@ pub(crate) fn url(source: &str) -> Result<String, Error> {
     Ok(url)
 }
 
+/// The turn a campaign takes with a claim: at least the current second, and after the `latest`
+/// turn among the campaigns with due work, so that several claims within a second still alternate.
+pub(crate) fn turn(now: i64, latest: i64) -> i64 {
+    now.max(latest.saturating_add(1))
+}
+
 /// Supply bounded randomness once; domain owns the actual transition policy.
 pub(crate) fn delivery_update(
     current: &str,

@@ -21,7 +21,7 @@ pub(super) async fn exercise(
         assert_eq!(prepared.policy.track_opens, enabled);
         let campaign = campaigns.create(actor, input.clone(), now).await.unwrap();
         assert_eq!(campaign.policy.as_ref().unwrap().track_opens, enabled);
-        let claim = campaigns.claim(now).await.unwrap().unwrap();
+        let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
         assert_eq!(claim.campaign_id, campaign.id);
         assert_eq!(claim.message.track_opens, enabled);
         let mail = ruphish_adapters::smtp::Smtp::new(Policy::default(), String::new())

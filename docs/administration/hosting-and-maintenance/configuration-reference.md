@@ -60,6 +60,7 @@ Environment overrides do not rewrite the file. A malformed JSON file fails to lo
 | `contact_address` | String | Contact address exposed by the public transparency response; empty when omitted. |
 | `logging` | Object | Destination, severity level, and rotation settings. |
 | `domain_verification` | Object | DNS, certificate trust, and proxy policy described below. |
+| `smtp` | Object | Speed of outgoing campaign mail, described below. |
 
 Configure one database provider. Ruphish initializes or upgrades its supported schema at startup using migrations included in the executable. It does not accept an external migrations directory or a `migrations_prefix` field. Changing providers does not transfer existing data.
 
@@ -95,6 +96,18 @@ These fields belong inside `domain_verification`. They control how the host perf
 | `trusted_ca_path` | String or null / null | Optional PEM certificate authority for checking an internal campaign website. Hostname validation remains enabled. |
 | `trusted_proxies` | String array / `[]` | Source CIDRs of proxies allowed to supply the campaign's original host and protocol. |
 
+## Campaign sending speed
+
+This field belongs inside `smtp`. It applies to every sending profile; credentials and servers stay in the [sending profiles](../../user-guide/resources/sending-profiles.md) themselves.
+
+| Field | Type / default | Meaning |
+| --- | --- | --- |
+| `send_interval_ms` | Integer from `0` to `60000` / `500` | Milliseconds between the starts of two campaign messages through the same sending profile, on average. |
+
+The default sends at most two messages per second through each profile. `2000` sends at most 30 per minute. `0` starts the next message as soon as the previous one ends. Ruphish always sends one message at a time through each profile and at most four at the same time in total, so a slow mail server can reduce the speed further.
+
+Use a value that your mail provider accepts. When a provider temporarily rejects messages because they arrive too fast, Ruphish retries each of them up to eight times over several hours and then marks it as failed, but does not slow the profile down on its own. Lower the interval only for a mail server without a sending limit, or whose limit you know. Changes apply after a restart. Test messages are not affected.
+
 ## Logging fields
 
 | Field | Type / default | Meaning |
@@ -116,6 +129,7 @@ Use uppercase names with underscores and no product prefix. Quote values in Comp
 | `ADMIN_SERVER_` | `LISTEN_URL`, `USE_TLS`, `CERT_PATH`, `KEY_PATH`, `CSRF_KEY`, `ALLOWED_INTERNAL_HOSTS`, `TRUSTED_ORIGINS` |
 | `PHISH_SERVER_` | `LISTEN_URL`, `USE_TLS`, `CERT_PATH`, `KEY_PATH` |
 | `LOGGING_` | `FILENAME`, `LEVEL`, `MAX_SIZE_BYTES`, `MAX_FILES` |
+| `SMTP_SEND_INTERVAL_MS` | `smtp.send_interval_ms`; other `SMTP_` names are ignored |
 | `DOMAIN_VERIFICATION_` | `RESOLVERS`, `ALLOWED_NETWORKS`, `TRUSTED_CA_PATH`, `TRUSTED_PROXIES` |
 | `MYSQL_` | `HOST`, `PORT`, `DATABASE`, `USERNAME`, `PASSWORD`, `PASSWORD_ENV`, `TLS`, `CA_PATH`, `MAX_CONNECTIONS`, `CONNECT_TIMEOUT_SECONDS`, `ACQUIRE_TIMEOUT_SECONDS`, `LOCK_TIMEOUT_SECONDS`, `LEGACY_TIMEZONE` |
 | `POSTGRES_` | `HOST`, `PORT`, `DATABASE`, `USERNAME`, `PASSWORD`, `PASSWORD_ENV`, `TLS`, `CA_PATH`, `MAX_CONNECTIONS`, `CONNECT_TIMEOUT_SECONDS`, `ACQUIRE_TIMEOUT_SECONDS`, `LOCK_TIMEOUT_SECONDS`, `STATEMENT_TIMEOUT_SECONDS` |

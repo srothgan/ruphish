@@ -67,7 +67,13 @@ async fn migrated_http_and_ip_campaigns_retain_exact_origins_and_follow_verifica
                 .await
                 .is_err()
         );
-        assert!(db.campaigns().claim(2_100_000_000).await.unwrap().is_none());
+        assert!(
+            db.campaigns()
+                .claim(2_100_000_000, &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert!(
             domains
                 .get(caller(), domain.id)
@@ -87,7 +93,13 @@ async fn migrated_http_and_ip_campaigns_retain_exact_origins_and_follow_verifica
             .await
             .unwrap();
         assert!(db.domains().serves(origin).await.unwrap());
-        assert!(db.campaigns().claim(2_100_000_000).await.unwrap().is_some());
+        assert!(
+            db.campaigns()
+                .claim(2_100_000_000, &[])
+                .await
+                .unwrap()
+                .is_some()
+        );
         db.close().await;
     }
 }
@@ -912,17 +924,17 @@ async fn domain_expiry_and_disabling_fence_queue_claim_and_submission_without_lo
     let store = db.domains();
     let queue = db.campaigns();
     let now = 2_100_000_000; // Both independent 2035 fixture deliveries are due by this instant.
-    assert!(queue.claim(now).await.unwrap().is_none());
+    assert!(queue.claim(now, &[]).await.unwrap().is_none());
     let domain = store.list(caller()).await.unwrap().remove(0);
     let check = store.claim(now).await.unwrap().unwrap();
     store.finish(&check, proof(), now + 1).await.unwrap();
-    let claim = queue.claim(now + 2).await.unwrap().unwrap();
+    let claim = queue.claim(now + 2, &[]).await.unwrap().unwrap();
     assert!(!queue.arm(&claim, now + 86401).await.unwrap());
     queue.release(&claim, now + 86401).await.unwrap();
-    assert!(queue.claim(now + 86401).await.unwrap().is_none());
+    assert!(queue.claim(now + 86401, &[]).await.unwrap().is_none());
     let recheck = store.claim(now + 86402).await.unwrap().unwrap();
     store.finish(&recheck, proof(), now + 86403).await.unwrap();
-    let resumed = queue.claim(now + 86404).await.unwrap().unwrap();
+    let resumed = queue.claim(now + 86404, &[]).await.unwrap().unwrap();
     store
         .save(
             caller(),
@@ -945,7 +957,7 @@ async fn domain_expiry_and_disabling_fence_queue_claim_and_submission_without_lo
         .await
         .unwrap();
     assert_eq!(state, "ready");
-    assert!(queue.claim(now + 86407).await.unwrap().is_none());
+    assert!(queue.claim(now + 86407, &[]).await.unwrap().is_none());
     db.close().await;
 }
 

@@ -516,7 +516,12 @@ async fn postgres_fairness_query_work() {
 }
 
 /// The statement choosing the next message, or checking a `chosen` one again.
-fn choice(inspect: &Inspector, now: i64, closed: &str, chosen: Option<i64>) -> String {
+fn choice(
+    inspect: &Inspector,
+    now: i64,
+    (closed, waiting): (&str, &str),
+    chosen: Option<i64>,
+) -> String {
     let statement = match (inspect, chosen) {
         (Inspector::Sqlite(_), _) => sqlite_worker::CANDIDATE,
         (Inspector::Mysql(_), None) => mysql_worker::CANDIDATE,
@@ -524,15 +529,15 @@ fn choice(inspect: &Inspector, now: i64, closed: &str, chosen: Option<i64>) -> S
         (Inspector::Postgres(_), None) => postgres_worker::CANDIDATE,
         (Inspector::Postgres(_), Some(_)) => postgres_worker::RECHECK,
     };
-    let mut args = vec![now, -998, now, now];
+    let list = |ids: &str| match inspect {
+        Inspector::Postgres(_) => format!("'{{{ids}}}'"),
+        _ => format!("'[{ids}]'"),
+    };
+    let mut args = vec![now, -998, -997, now, now];
     args.extend(chosen);
-    bound(statement, &args).replace(
-        "-998",
-        &match inspect {
-            Inspector::Postgres(_) => format!("'{{{closed}}}'"),
-            _ => format!("'[{closed}]'"),
-        },
-    )
+    bound(statement, &args)
+        .replace("-998", &list(closed))
+        .replace("-997", &list(waiting))
 }
 
 async fn fairness(inspect: &mut Inspector) {
@@ -569,8 +574,8 @@ async fn fairness(inspect: &mut Inspector) {
                 .measure(&sql, &format!("working hours, unrelated={size}"))
                 .await,
         );
-        for case in 0..9 {
-            if case >= 7 && matches!(inspect, Inspector::Sqlite(_)) {
+        for case in 0..10 {
+            if [7, 8].contains(&case) && matches!(inspect, Inspector::Sqlite(_)) {
                 continue;
             }
             inspect.execute("BEGIN").await;
@@ -584,13 +589,15 @@ async fn fairness(inspect: &mut Inspector) {
             let now = if case == 0 { 0 } else { 1000 };
             // Case 6 holds the campaign that is otherwise next.
             let closed = if case == 6 { "11" } else { "" };
+            // Case 9 waits for the sending profile of that campaign.
+            let waiting = if case == 9 { "11" } else { "" };
             // The server providers check the chosen message again after locking its campaign.
             let chosen = match case {
                 7 => Some(10),
                 8 => Some(999),
                 _ => None,
             };
-            let sql = choice(inspect, now, closed, chosen);
+            let sql = choice(inspect, now, (closed, waiting), chosen);
             let expected = match case {
                 0 | 5 | 8 => vec![],
                 1 => vec![11],
@@ -644,7 +651,7 @@ async fn backlog(inspect: &mut Inspector) {
             .analyze(&["ruphish_delivery", "campaigns", "results"])
             .await;
         let closed = (99 + campaigns).to_string();
-        let sql = choice(inspect, 1000, &closed, None);
+        let sql = choice(inspect, 1000, (&closed, ""), None);
         // Unclaimed campaigns come before both claimed ones; the earliest due time decides
         // between them, not the order in which their messages were stored.
         let expected = messages - campaigns + 2 + 1000;
@@ -656,7 +663,7 @@ async fn backlog(inspect: &mut Inspector) {
             )
             .await;
         if !matches!(inspect, Inspector::Sqlite(_)) {
-            let sql = choice(inspect, 1000, &closed, Some(expected));
+            let sql = choice(inspect, 1000, (&closed, ""), Some(expected));
             assert_eq!(inspect.ids(&sql).await, [expected]);
             let again = inspect
                 .measure(&sql, &format!("check again, {messages} due"))

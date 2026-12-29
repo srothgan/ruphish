@@ -249,6 +249,8 @@ pub struct Claim {
     pub result_id: i64,
     /// Campaign being executed.
     pub campaign_id: i64,
+    /// Sending profile that delivers it.
+    pub profile_id: i64,
     /// Unique generation for conditional writes.
     pub generation: i64,
     /// Content and transport revisions used for composition; live transport is rechecked before submission.
@@ -393,8 +395,9 @@ pub struct Attempt {
 pub trait Queue: Send + Sync {
     /// Release only unarmed preparation, without consuming a retry.
     async fn release(&self, claim: &Claim, now: i64) -> Result<bool, Error>;
-    /// Recover expired work and claim at most one eligible delivery.
-    async fn claim(&self, now: i64) -> Result<Option<Claim>, Error>;
+    /// Recover expired work and claim at most one eligible delivery, except through the
+    /// `waiting` sending profiles.
+    async fn claim(&self, now: i64, waiting: &[i64]) -> Result<Option<Claim>, Error>;
     /// Fence the current claim and persist submission before transmitting content.
     async fn arm(&self, claim: &Claim, now: i64) -> Result<bool, Error>;
     /// Atomically finalize only the matching generation; no SMTP retry on DB error.

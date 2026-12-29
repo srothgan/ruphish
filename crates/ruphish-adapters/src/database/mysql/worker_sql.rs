@@ -14,12 +14,12 @@ pub(crate) const WORKING_HOURS: &str = "SELECT c.id,p.working_hours FROM ruphish
 // MySQL otherwise reads every delivery of the campaigns using that profile.
 macro_rules! eligible {
     () => {
-        "NOT (c.id MEMBER OF(CAST(? AS JSON))) AND c.status!='Completed' AND EXISTS(SELECT 1 FROM ruphish_campaign_domains cd JOIN ruphish_domains domain ON domain.id=cd.domain_id WHERE cd.campaign_id=c.id AND domain.enabled=1 AND (SELECT eligible_until FROM ruphish_domain_policy WHERE id=domain.id)>?) AND NOT EXISTS(SELECT 1 FROM ruphish_delivery busy FORCE INDEX (ruphish_delivery_0) JOIN campaigns bc ON bc.id=busy.campaign_id WHERE busy.state IN ('preparing','submitting') AND bc.smtp_id=c.smtp_id) AND NOT EXISTS(SELECT 1 FROM ruphish_profile_cooldown cool JOIN smtp p ON p.id=cool.profile_id WHERE cool.profile_id=c.smtp_id AND cool.revision=p.modified_date AND (cool.blocked=1 OR cool.until_time>?))"
+        "NOT (c.id MEMBER OF(CAST(? AS JSON))) AND NOT (COALESCE(c.smtp_id,0) MEMBER OF(CAST(? AS JSON))) AND c.status!='Completed' AND EXISTS(SELECT 1 FROM ruphish_campaign_domains cd JOIN ruphish_domains domain ON domain.id=cd.domain_id WHERE cd.campaign_id=c.id AND domain.enabled=1 AND (SELECT eligible_until FROM ruphish_domain_policy WHERE id=domain.id)>?) AND NOT EXISTS(SELECT 1 FROM ruphish_delivery busy FORCE INDEX (ruphish_delivery_0) JOIN campaigns bc ON bc.id=busy.campaign_id WHERE busy.state IN ('preparing','submitting') AND bc.smtp_id=c.smtp_id) AND NOT EXISTS(SELECT 1 FROM ruphish_profile_cooldown cool JOIN smtp p ON p.id=cool.profile_id WHERE cool.profile_id=c.smtp_id AND cool.revision=p.modified_date AND (cool.blocked=1 OR cool.until_time>?))"
     };
 }
 macro_rules! claimed {
     () => {
-        "SELECT d.*,c.user_id,c.template_id,c.page_id,c.smtp_id,c.url,(SELECT track_opens FROM ruphish_campaign_policy WHERE campaign_id=c.id) AS track_opens,r.r_id,r.email,r.first_name,r.last_name,r.position FROM"
+        "d.*,c.user_id,c.template_id,c.page_id,c.smtp_id,c.url,(SELECT track_opens FROM ruphish_campaign_policy WHERE campaign_id=c.id) AS track_opens,r.r_id,r.email,r.first_name,r.last_name,r.position"
     };
 }
 
@@ -29,8 +29,9 @@ macro_rules! claimed {
 // The oldest last claim comes first; its index also covers accepted and other historical states.
 // MySQL reads all of them for max(), but only one for the last in index order.
 pub(crate) const CANDIDATE: &str = concat!(
+    "SELECT ",
     claimed!(),
-    " (SELECT (SELECT history.last_claim FROM ruphish_delivery history FORCE INDEX (ruphish_delivery_fairness) WHERE history.campaign_id=c.id ORDER BY history.campaign_id DESC,history.last_claim DESC LIMIT 1) AS last_claim,",
+    ",max(next.last_claim) OVER () AS latest_claim FROM (SELECT (SELECT history.last_claim FROM ruphish_delivery history FORCE INDEX (ruphish_delivery_fairness) WHERE history.campaign_id=c.id ORDER BY history.campaign_id DESC,history.last_claim DESC LIMIT 1) AS last_claim,",
     "(SELECT min(first.result_id) FROM ruphish_delivery first WHERE first.campaign_id=c.id AND first.state IN ('ready','retry') AND first.due=work.due) AS result_id ",
     "FROM (SELECT campaign_id,min(due) AS due FROM ruphish_delivery WHERE state IN ('ready','retry') AND due<=? GROUP BY campaign_id) work ",
     "JOIN campaigns c ON c.id=work.campaign_id WHERE ",
@@ -41,8 +42,9 @@ pub(crate) const CANDIDATE: &str = concat!(
 // The chosen message again, once its campaign is locked: everything that qualified it may have
 // changed since.
 pub(crate) const RECHECK: &str = concat!(
+    "SELECT ",
     claimed!(),
-    " ruphish_delivery d JOIN campaigns c ON c.id=d.campaign_id JOIN results r ON r.id=d.result_id WHERE d.state IN ('ready','retry') AND d.due<=? AND ",
+    " FROM ruphish_delivery d JOIN campaigns c ON c.id=d.campaign_id JOIN results r ON r.id=d.result_id WHERE d.state IN ('ready','retry') AND d.due<=? AND ",
     eligible!(),
     " AND d.result_id=?"
 );

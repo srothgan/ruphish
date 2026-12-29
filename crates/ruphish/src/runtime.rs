@@ -130,7 +130,7 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         // Deadlines that passed while the server was down apply before any request is served.
         schedule.complete_due().await.map_err(|error| context("Complete overdue campaigns", error))?;
         let smtp=std::sync::Arc::new(ruphish_adapters::smtp::Smtp::new(policy.clone(),config.contact_address.clone()));
-        let worker=if arguments.mode.admin() && !arguments.disable_mailer {Some(crate::workers::delivery::Worker {queue:campaigns.clone(),smtp:smtp.clone()})} else {None};
+        let worker=if arguments.mode.admin() && !arguments.disable_mailer {Some(crate::workers::delivery::Worker {queue:campaigns.clone(),smtp:smtp.clone(),interval:config.smtp.send_interval()})} else {None};
         tracing::info!(mailer_requested = worker.is_some(), "campaign_worker_configured");
         let previews: std::sync::Arc<dyn ruphish_application::delivery::Previews> = database.previews();
         let public_router = ruphish_http::interactions::router(ruphish_http::interactions::Services{assets:public_assets,domains:domains.clone(),interactions:database.interactions(),previews:previews.clone(),tls:config.phish.use_tls,trusted_proxies:config.domain_verification.trusted_proxies.clone(),contact:config.contact_address.clone()});

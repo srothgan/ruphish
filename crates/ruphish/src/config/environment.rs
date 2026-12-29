@@ -100,6 +100,10 @@ fn field(name: &str) -> Result<Option<(&str, String, Kind)>, ConfigError> {
     ) {
         return Ok(Some(("", name.to_ascii_lowercase(), Kind::String)));
     }
+    // Matched exactly: other programs commonly set unrelated SMTP_* variables.
+    if name == "SMTP_SEND_INTERVAL_MS" {
+        return Ok(Some(("smtp", "send_interval_ms".into(), Kind::Json)));
+    }
     if name.starts_with("DB_") {
         return Err(invalid());
     }

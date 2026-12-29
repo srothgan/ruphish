@@ -314,7 +314,7 @@ async fn legacy_upgrade_preserves_unknown_work_and_effective_capture_policy() {
     assert!(db.backup_path().is_some());
     let store = db.campaigns();
     verify_domain(&db, &fixture, 2_100_000_000).await;
-    assert!(store.claim(2_100_000_000).await.unwrap().is_none());
+    assert!(store.claim(2_100_000_000, &[]).await.unwrap().is_none());
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM ruphish_delivery WHERE state='unknown' AND retries=3"
@@ -343,7 +343,13 @@ async fn legacy_upgrade_preserves_unknown_work_and_effective_capture_policy() {
     db.close().await;
     let db = prepared_database(&path, &fixture).await;
     assert!(db.backup_path().is_none());
-    assert!(db.campaigns().claim(2_100_000_000).await.unwrap().is_none());
+    assert!(
+        db.campaigns()
+            .claim(2_100_000_000, &[])
+            .await
+            .unwrap()
+            .is_none()
+    );
     db.close().await;
 }
 #[tokio::test]
@@ -433,7 +439,7 @@ async fn competing_claims_recover_preparation_but_never_resend_expired_submissio
         .create(caller(), input(&fixture), 1_900_000_000)
         .await
         .unwrap();
-    let (x, y) = tokio::join!(a.claim(1_900_000_000), b.claim(1_900_000_000));
+    let (x, y) = tokio::join!(a.claim(1_900_000_000, &[]), b.claim(1_900_000_000, &[]));
     let claims: Vec<_> = [x.unwrap(), y.unwrap()].into_iter().flatten().collect();
     assert_eq!(
         claims.len(),
@@ -441,13 +447,13 @@ async fn competing_claims_recover_preparation_but_never_resend_expired_submissio
         "one live connection per profile across processes"
     );
     let old = &claims[0];
-    let recovered = b.claim(1_900_000_901).await.unwrap().unwrap();
+    let recovered = b.claim(1_900_000_901, &[]).await.unwrap().unwrap();
     assert_eq!(old.result_id, recovered.result_id);
     assert_ne!(old.generation, recovered.generation);
     assert!(!a.arm(old, 1_900_000_902).await.unwrap());
     assert!(b.arm(&recovered, 1_900_000_902).await.unwrap());
     // Recovery may pick another recipient, but must not replay the armed one.
-    if let Some(other) = a.claim(1_900_002_103).await.unwrap() {
+    if let Some(other) = a.claim(1_900_002_103, &[]).await.unwrap() {
         assert_ne!(other.result_id, recovered.result_id);
     }
     let state: String = sqlx::query_scalar("SELECT state FROM ruphish_delivery WHERE result_id=?")
@@ -483,7 +489,7 @@ async fn competing_claims_recover_preparation_but_never_resend_expired_submissio
         a.get(caller(), campaign.id).await.unwrap().status.as_str(),
         "Completed"
     );
-    assert!(a.claim(1_900_003_000).await.unwrap().is_none());
+    assert!(a.claim(1_900_003_000, &[]).await.unwrap().is_none());
     second.close().await;
     db.close().await;
 }
@@ -501,7 +507,7 @@ async fn smtp_profile_block_survives_restart_is_scoped_and_recovers_after_profil
         }
     }
     let campaign = store.create(caller(), input(&fixture), now).await.unwrap();
-    let blocked = store.claim(now).await.unwrap().unwrap();
+    let blocked = store.claim(now, &[]).await.unwrap().unwrap();
     assert_eq!(blocked.campaign_id, campaign.id);
     store
         .finish(
@@ -515,7 +521,7 @@ async fn smtp_profile_block_survives_restart_is_scoped_and_recovers_after_profil
         )
         .await
         .unwrap();
-    assert!(store.claim(now + 2).await.unwrap().is_none());
+    assert!(store.claim(now + 2, &[]).await.unwrap().is_none());
     let states: Vec<String> = sqlx::query_scalar(
         "SELECT state FROM ruphish_delivery WHERE campaign_id=? AND result_id!=?",
     )
@@ -561,7 +567,7 @@ async fn smtp_profile_block_survives_restart_is_scoped_and_recovers_after_profil
     let mut request = input(&fixture);
     request.profile.id = other.id;
     let independent = store.create(caller(), request, now + 2).await.unwrap();
-    let claim = store.claim(now + 2).await.unwrap().unwrap();
+    let claim = store.claim(now + 2, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, independent.id);
     store
         .complete(caller(), independent.id, now + 3)
@@ -573,7 +579,7 @@ async fn smtp_profile_block_survives_restart_is_scoped_and_recovers_after_profil
     let db = prepared_database(&path, &fixture).await;
     let store = db.campaigns();
     assert!(
-        store.claim(now + 4).await.unwrap().is_none(),
+        store.claim(now + 4, &[]).await.unwrap().is_none(),
         "restart must retain profile block"
     );
     let mut profile = db
@@ -594,7 +600,7 @@ async fn smtp_profile_block_survives_restart_is_scoped_and_recovers_after_profil
         )
         .await
         .unwrap();
-    let resumed = store.claim(now + 5).await.unwrap().unwrap();
+    let resumed = store.claim(now + 5, &[]).await.unwrap().unwrap();
     assert_eq!(resumed.campaign_id, campaign.id);
     assert_ne!(
         resumed.result_id, blocked.result_id,
@@ -631,7 +637,7 @@ async fn retries_use_failure_time_and_failed_outcome_commit_never_changes_queue_
         .await
         .unwrap();
     verify_domain(&db, &fixture, 1_900_010_000).await;
-    let claim = store.claim(1_900_010_000).await.unwrap().unwrap();
+    let claim = store.claim(1_900_010_000, &[]).await.unwrap().unwrap();
     assert!(store.arm(&claim, 1_900_010_000).await.unwrap());
     let failure = DeliveryFailure::new(FailureKind::Retryable, Stage::Acceptance, Some(451));
     sqlx::raw_sql("CREATE TRIGGER reject_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'synthetic commit failure'); END;").execute(&db.inspection_pool()).await.unwrap();
@@ -887,7 +893,7 @@ async fn persisted_retry_budget_exhausts_and_cannot_resurrect_after_restart() {
     let mut now = 1_900_000_000;
     for attempt in 0..=8u32 {
         verify_domain(&db, &fixture, now).await;
-        let claim = store.claim(now).await.unwrap().unwrap();
+        let claim = store.claim(now, &[]).await.unwrap().unwrap();
         assert_eq!(claim.campaign_id, created.id);
         store
             .finish(
@@ -913,7 +919,7 @@ async fn persisted_retry_budget_exhausts_and_cannot_resurrect_after_restart() {
             assert_eq!(row.state.as_str(), "retry");
             let minimum = 120 * (1i64 << attempt);
             assert!((now + minimum..=now + minimum + minimum / 10).contains(&row.due));
-            assert!(store.claim(row.due - 1).await.unwrap().is_none());
+            assert!(store.claim(row.due - 1, &[]).await.unwrap().is_none());
             now = row.due;
         } else {
             assert_eq!(row.state.as_str(), "failed");
@@ -924,7 +930,13 @@ async fn persisted_retry_budget_exhausts_and_cannot_resurrect_after_restart() {
     }
     db.close().await;
     let db = prepared_database(&path, &fixture).await;
-    assert!(db.campaigns().claim(now + 10_000).await.unwrap().is_none());
+    assert!(
+        db.campaigns()
+            .claim(now + 10_000, &[])
+            .await
+            .unwrap()
+            .is_none()
+    );
     db.close().await;
 }
 #[tokio::test]
@@ -936,7 +948,7 @@ async fn resource_changes_and_completion_fence_work_but_creator_lock_does_not() 
         .create(caller(), input(&fixture), 1_900_000_000)
         .await
         .unwrap();
-    let claim = store.claim(1_900_000_000).await.unwrap().unwrap();
+    let claim = store.claim(1_900_000_000, &[]).await.unwrap().unwrap();
     sqlx::query(
         "UPDATE templates SET subject='Changed',modified_date='2031-01-01T00:00:00Z' WHERE id=?",
     )
@@ -950,7 +962,7 @@ async fn resource_changes_and_completion_fence_work_but_creator_lock_does_not() 
         .await
         .unwrap();
     assert!(!store.arm(&claim, 1_900_000_001).await.unwrap());
-    let next = store.claim(1_900_000_002).await.unwrap().unwrap();
+    let next = store.claim(1_900_000_002, &[]).await.unwrap().unwrap();
     assert_eq!(
         next.message.template.subject,
         claim.message.template.subject
@@ -981,7 +993,7 @@ async fn resource_changes_and_completion_fence_work_but_creator_lock_does_not() 
         .execute(&db.inspection_pool())
         .await
         .unwrap();
-    let surviving = store.claim(1_900_000_011).await.unwrap().unwrap();
+    let surviving = store.claim(1_900_000_011, &[]).await.unwrap().unwrap();
     assert_eq!(surviving.campaign_id, second.id);
     assert!(store.arm(&surviving, 1_900_000_012).await.unwrap());
     db.close().await;
@@ -1043,9 +1055,21 @@ async fn ten_campaigns_keep_resources_and_credentials_isolated_under_bounded_fai
     for batch in 0..5 {
         let mut claims = Vec::new();
         for _ in 0..4 {
-            claims.push(store.claim(1_900_000_000 + batch).await.unwrap().unwrap());
+            claims.push(
+                store
+                    .claim(1_900_000_000 + batch, &[])
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
         }
-        assert!(store.claim(1_900_000_000 + batch).await.unwrap().is_none());
+        assert!(
+            store
+                .claim(1_900_000_000 + batch, &[])
+                .await
+                .unwrap()
+                .is_none()
+        );
         for claim in claims {
             assert!(seen.insert(claim.result_id));
             let index = campaigns[&claim.campaign_id];
@@ -1105,7 +1129,7 @@ async fn ten_campaigns_keep_resources_and_credentials_isolated_under_bounded_fai
                 && progress[&result.id].modified_date == Some(progress[&result.id].send_date)));
         }
     }
-    assert!(store.claim(1_900_000_100).await.unwrap().is_none());
+    assert!(store.claim(1_900_000_100, &[]).await.unwrap().is_none());
     db.close().await;
 }
 #[tokio::test]
@@ -1117,7 +1141,7 @@ async fn outcome_projection_preserves_engagement_and_deleted_campaigns_cannot_be
         .create(caller(), input(&fixture), 1_900_000_000)
         .await
         .unwrap();
-    let claim = store.claim(1_900_000_000).await.unwrap().unwrap();
+    let claim = store.claim(1_900_000_000, &[]).await.unwrap().unwrap();
     assert!(store.arm(&claim, 1_900_000_000).await.unwrap());
     // A click recorded before the acceptance is processed outranks the delivery outcome.
     sqlx::query("INSERT INTO events(campaign_id,participant_id,time,kind,metadata,source) SELECT ?,participant_id,'2030-03-17T17:46:40Z','link_clicked','{}','public' FROM ruphish_participant_recipients WHERE result_id=?")
@@ -1134,7 +1158,7 @@ async fn outcome_projection_preserves_engagement_and_deleted_campaigns_cannot_be
         read.progress(1_900_000_001)[&clicked.id].status,
         "Clicked Link"
     );
-    let second = store.claim(1_900_000_002).await.unwrap().unwrap();
+    let second = store.claim(1_900_000_002, &[]).await.unwrap().unwrap();
     assert!(store.arm(&second, 1_900_000_002).await.unwrap());
     store.delete(caller(), c.id).await.unwrap();
     store.finish(&second, Ok(()), 1_900_000_003).await.unwrap();
@@ -1195,7 +1219,7 @@ async fn measure_launch_read_claim_and_compose_at_legacy_audience_sizes() {
             size
         );
         let clock = std::time::Instant::now();
-        let claim = store.claim(1_900_000_000).await.unwrap().unwrap();
+        let claim = store.claim(1_900_000_000, &[]).await.unwrap().unwrap();
         let claim_time = clock.elapsed();
         let sender = ruphish_adapters::smtp::Smtp::new(Default::default(), String::new());
         let clock = std::time::Instant::now();
@@ -1300,7 +1324,7 @@ async fn damaged_campaign_snapshot_never_falls_back_to_live_resources_or_exposes
             .await
             .unwrap();
         assert!(store.get(caller(), created.id).await.is_err());
-        assert!(store.claim(1_900_000_000).await.is_err());
+        assert!(store.claim(1_900_000_000, &[]).await.is_err());
         assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM ruphish_delivery_attempt WHERE result_id IN (SELECT id FROM results WHERE campaign_id=?)").bind(created.id).fetch_one(&db.inspection_pool()).await.unwrap(),0);
     }
     sqlx::query("UPDATE campaigns SET frozen_content=? WHERE id=?")
@@ -1310,7 +1334,7 @@ async fn damaged_campaign_snapshot_never_falls_back_to_live_resources_or_exposes
         .await
         .unwrap();
     assert!(store.get(caller(), created.id).await.is_ok());
-    assert!(store.claim(1_900_000_000).await.unwrap().is_some());
+    assert!(store.claim(1_900_000_000, &[]).await.unwrap().is_some());
     db.close().await;
 }
 
@@ -1332,12 +1356,12 @@ async fn abandoned_work_waits_for_working_hours_after_restart_and_completion_end
     input.schedule.working_hours = Some(hours.policy().unwrap());
     let campaign = store.create(caller(), input, now).await.unwrap();
     // The worker disappears while preparing, and its lease ends after the window has closed.
-    let lost = store.claim(now).await.unwrap().unwrap();
+    let lost = store.claim(now, &[]).await.unwrap().unwrap();
     db.close().await;
 
     let db = prepared_database(&path, &fixture).await;
     let store = db.campaigns();
-    assert!(store.claim(now + 901).await.unwrap().is_none());
+    assert!(store.claim(now + 901, &[]).await.unwrap().is_none());
     assert!(!store.arm(&lost, now + 901).await.unwrap());
     let view = store
         .deliveries(caller(), campaign.id, 0, 10)
@@ -1351,8 +1375,8 @@ async fn abandoned_work_waits_for_working_hours_after_restart_and_completion_end
     // Sunday 24 March 2030, 17:00 UTC.
     let reopens = 1_900_602_000;
     verify_domain(&db, &fixture, reopens - 1).await;
-    assert!(store.claim(reopens - 1).await.unwrap().is_none());
-    let recovered = store.claim(reopens).await.unwrap().unwrap();
+    assert!(store.claim(reopens - 1, &[]).await.unwrap().is_none());
+    let recovered = store.claim(reopens, &[]).await.unwrap().unwrap();
     assert!(store.arm(&recovered, reopens).await.unwrap());
     // Submission authorized before closing may finish afterwards.
     store
@@ -1371,6 +1395,12 @@ async fn abandoned_work_waits_for_working_hours_after_restart_and_completion_end
     states.sort_unstable();
     assert_eq!(states[0], "accepted");
     assert!(states.len() > 1 && states[1..].iter().all(|state| *state == "cancelled"));
-    assert!(store.claim(reopens + 7 * 86_400).await.unwrap().is_none());
+    assert!(
+        store
+            .claim(reopens + 7 * 86_400, &[])
+            .await
+            .unwrap()
+            .is_none()
+    );
     db.close().await;
 }

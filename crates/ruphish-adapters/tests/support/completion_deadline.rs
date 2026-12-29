@@ -192,7 +192,7 @@ async fn delivery(
     input.schedule.complete_by = Some(now + 60);
     for submitted in [false, true] {
         let id = store.create(actor, input.clone(), now).await.unwrap().id;
-        let claim = store.claim(now).await.unwrap().unwrap();
+        let claim = store.claim(now, &[]).await.unwrap().unwrap();
         assert_eq!(claim.campaign_id, id);
         if submitted {
             assert!(store.arm(&claim, now).await.unwrap());
@@ -207,7 +207,7 @@ async fn delivery(
             store.header(actor, id).await.unwrap().status,
             campaign::CampaignStatus::Completed
         );
-        assert!(store.claim(now + 62).await.unwrap().is_none());
+        assert!(store.claim(now + 62, &[]).await.unwrap().is_none());
         store.delete(actor, id).await.unwrap();
     }
 }

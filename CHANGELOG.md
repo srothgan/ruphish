@@ -16,6 +16,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Limit a campaign's sending, including retries, to chosen weekdays and hours in a named time zone, and see the hours, the earliest sending time, and the next opening (#124, #125, #126) (by [@srothgan](https://github.com/srothgan)).
 - Complete a campaign automatically at a planned deadline, which you can set while preparing it and move or remove until then (#120, #121, #122) (by [@srothgan](https://github.com/srothgan)).
 - Protect HTTPS, mail, mailbox, webhook, and database connections with post-quantum key exchange when the other side supports it (by [@srothgan](https://github.com/srothgan)).
+- Choose how fast each sending profile sends campaign mail with `SMTP_SEND_INTERVAL_MS`, for example without a pause through your own mail server or more slowly for a provider with strict limits; the default stays at two messages per second (by [@srothgan](https://github.com/srothgan)).
 
 ### Fixes
 

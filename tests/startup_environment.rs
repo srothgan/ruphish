@@ -26,6 +26,8 @@ fn listeners_logging_and_policy_override_files_without_losing_other_fields() {
             ),
             ("LOGGING_LEVEL", "warn"),
             ("LOGGING_MAX_FILES", "7"),
+            ("SMTP_SEND_INTERVAL_MS", "0"),
+            ("SMTP_HOST", "ignored: common in unrelated setups"),
             ("DOMAIN_VERIFICATION_TRUSTED_PROXIES", "[\"10.0.0.0/24\"]"),
             ("CONTACT_ADDRESS", "contact@example.test"),
             ("PATH", "ignored"),
@@ -43,6 +45,7 @@ fn listeners_logging_and_policy_override_files_without_losing_other_fields() {
     assert_eq!(config.phish.listen_url, "0.0.0.0:8081");
     assert_eq!(config.logging.level, "warn");
     assert_eq!(config.logging.max_files, Some(7));
+    assert!(config.smtp.send_interval().is_zero());
     assert_eq!(config.domain_verification.trusted_proxies.len(), 1);
     assert_eq!(config.contact_address, "contact@example.test");
 }
@@ -119,6 +122,8 @@ fn invalid_and_ambiguous_environment_settings_fail_without_echoing_values() {
         vec![("ADMIN_SERVER_USE_TLS", "\"private-invalid-value\"")],
         vec![("ADMIN_SERVER_TYPO", "private-invalid-value")],
         vec![("LOGGING_MAX_FILES", "true")],
+        vec![("SMTP_SEND_INTERVAL_MS", "fast")],
+        vec![("SMTP_SEND_INTERVAL_MS", "-1")],
         vec![("MYSQL_PORT", "-1")],
         vec![("DB_NAME", "postgres")],
         vec![("LOGGING_LEVEL", "info"), ("logging_level", "warn")],

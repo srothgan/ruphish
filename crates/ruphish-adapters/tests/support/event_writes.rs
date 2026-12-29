@@ -78,7 +78,7 @@ pub(super) async fn exercise(
         "a recipient without events was last changed at campaign creation"
     );
 
-    let permanent = campaigns.claim(now).await.unwrap().unwrap();
+    let permanent = campaigns.claim(now, &[]).await.unwrap().unwrap();
     assert_eq!(permanent.campaign_id, created.id);
     assert!(campaigns.arm(&permanent, now).await.unwrap());
     campaigns
@@ -110,11 +110,11 @@ pub(super) async fn exercise(
         .await
         .unwrap();
     assert_eq!(progress(now + 1).await, ("Sending", now + 1, Some(now + 1)));
-    let lost = campaigns.claim(now + 1).await.unwrap().unwrap();
+    let lost = campaigns.claim(now + 1, &[]).await.unwrap().unwrap();
     assert_eq!(lost.campaign_id, created.id);
     assert!(campaigns.arm(&lost, now + 1).await.unwrap());
     assert!(
-        campaigns.claim(now + 1202).await.unwrap().is_none(),
+        campaigns.claim(now + 1202, &[]).await.unwrap().is_none(),
         "an expired submission is recorded as uncertain, never resent"
     );
     let uncertain = campaigns
@@ -384,7 +384,7 @@ pub(super) async fn exercise(
         campaigns.get(actor, launched.id).await.unwrap().reporting,
         Mode::Pseudonymous
     );
-    let claim = campaigns.claim(now + 1206).await.unwrap().unwrap();
+    let claim = campaigns.claim(now + 1206, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, launched.id);
     for action in [interactions::Action::Open, submission(), submission()] {
         db.interactions()

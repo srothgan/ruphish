@@ -109,7 +109,7 @@ pub(super) async fn exercise(
             .await,
         Err(Error::InUse)
     ));
-    let claim = campaigns.claim(now).await.unwrap().unwrap();
+    let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
     assert_eq!(claim.campaign_id, campaign.id);
     let rid = &claim.message.rid;
     let before = campaigns

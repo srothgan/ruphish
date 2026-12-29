@@ -110,3 +110,30 @@ fn rotation_settings_validate_and_legacy_null_merge_semantics_remain_intact() {
     assert!(config.logging.filename.as_os_str().is_empty());
     assert_eq!(config.logging.rotation().max_files, 5);
 }
+
+#[test]
+fn the_send_interval_defaults_to_half_a_second_and_stays_within_a_minute() {
+    let config = |smtp: &str| {
+        let mut source: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../docker/config.json")).unwrap();
+        source["smtp"] = serde_json::from_str(smtp).unwrap();
+        decode(source.to_string().as_bytes())
+    };
+    for (smtp, milliseconds) in [
+        ("{}", 500),
+        ("null", 500),
+        (r#"{"send_interval_ms":null}"#, 500),
+        (r#"{"send_interval_ms":0}"#, 0),
+        (r#"{"send_interval_ms":60000}"#, 60_000),
+    ] {
+        let config = config(smtp).unwrap();
+        config.validate(Mode::All).unwrap();
+        assert_eq!(config.smtp.send_interval().as_millis(), milliseconds);
+    }
+    let excessive = config(r#"{"send_interval_ms":60001}"#).unwrap();
+    let error = excessive.validate(Mode::All).unwrap_err().to_string();
+    assert!(error.contains("smtp.send_interval_ms"), "{error}");
+    for invalid in [r#"{"send_interval_ms":-1}"#, r#"{"interval":5}"#] {
+        assert!(config(invalid).is_err(), "{invalid}");
+    }
+}

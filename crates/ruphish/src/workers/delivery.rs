@@ -6,12 +6,19 @@ use ruphish_application::{
     resources::Error,
 };
 use std::{collections::HashMap, sync::Arc, time::Duration};
-use tokio::task::JoinSet;
+use tokio::{task::JoinSet, time::Instant};
 use tokio_util::sync::CancellationToken;
 
-pub(crate) struct Worker {
+/// Messages in progress at the same time, over all sending profiles.
+const SLOTS: usize = 4;
+/// How often the queue is checked for newly due messages and expired leases.
+const CHECK: Duration = Duration::from_millis(500);
+
+pub(crate) struct Worker<T = Smtp> {
     pub queue: Arc<dyn Queue>,
-    pub smtp: Arc<Smtp>,
+    pub smtp: Arc<T>,
+    /// Shortest time between the starts of two messages of one sending profile.
+    pub interval: Duration,
 }
 fn now() -> i64 {
     ruphish_application::datetime::now().as_second()
@@ -68,70 +75,126 @@ async fn attempt(
     }
     Ok(Some(pending.submit().await))
 }
+/// Whether the claim ended with a recorded outcome rather than being released.
 async fn execute(
     queue: &dyn Queue,
     smtp: Arc<impl Sender + Transport + 'static>,
     claim: &Claim,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     match attempt(queue, smtp, claim).await {
-        Ok(Some(outcome)) => persist(|| queue.finish(claim, outcome.clone(), now())).await,
+        Ok(Some(outcome)) => {
+            persist(|| queue.finish(claim, outcome.clone(), now())).await?;
+            Ok(true)
+        }
         unsent => {
             abandon(queue, claim).await?;
-            unsent.map(|_| ())
+            unsent.map(|_| false)
         }
     }
 }
-impl Worker {
+/// When each sending profile may start its next message.
+struct Pace {
+    interval: Duration,
+    starts: HashMap<i64, Instant>,
+}
+impl Pace {
+    fn waits(&self, profile: i64) -> bool {
+        self.starts
+            .get(&profile)
+            .is_some_and(|start| *start > Instant::now())
+    }
+    fn waiting(&self) -> Vec<i64> {
+        let profiles = self.starts.keys().copied();
+        profiles.filter(|profile| self.waits(*profile)).collect()
+    }
+    /// The next moment at which a waiting profile may continue.
+    fn next(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let starts = self.starts.values().copied();
+        starts.filter(|start| *start > now).min()
+    }
+    /// Counts from the planned start of a message, so small delays do not add up.
+    fn start(&mut self, profile: i64) {
+        let now = Instant::now();
+        let interval = self.interval;
+        self.starts.retain(|_, start| *start + interval > now);
+        if !interval.is_zero() {
+            let planned = self.starts.get(&profile).copied().unwrap_or(now);
+            self.starts.insert(profile, planned + interval);
+        }
+    }
+}
+impl<T: Sender + Transport + 'static> Worker<T> {
     pub async fn run(self, stop: CancellationToken) -> Result<(), std::io::Error> {
-        let mut tasks: JoinSet<(i64, Result<(), Error>)> = JoinSet::new();
+        let mut tasks: JoinSet<(i64, Result<bool, Error>)> = JoinSet::new();
         let mut active = HashMap::<i64, Arc<Claim>>::new();
         let mut backoff = crate::workers::backoff::Backoff::new();
-        let mut tick = tokio::time::interval(Duration::from_millis(500));
+        let mut pace = Pace {
+            interval: self.interval,
+            starts: HashMap::new(),
+        };
+        let mut tick = tokio::time::interval(CHECK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let result = async {
             loop {
-                tokio::select! {
+                let next = pace.next();
+                let look = tokio::select! {
                     biased;
                     _ = stop.cancelled() => return Ok::<_, std::io::Error>(()),
                     joined = tasks.join_next(), if !tasks.is_empty() => {
                         let (id, outcome) = joined
                             .ok_or_else(|| std::io::Error::other("Campaign worker lost task"))?
                             .map_err(std::io::Error::other)?;
-                        active.remove(&id);
-                        if outcome.is_err() {
-                            // The durable lease retains ambiguous submission state. Never rerun SMTP here.
-                            let delay = backoff.failed();
-                            tracing::warn!(retry_seconds = delay.as_secs(), "campaign_outcome_storage_unavailable");
+                        let claim = active.remove(&id);
+                        match outcome {
+                            // Only the freed profile or the freed last slot lets another message
+                            // start now. A released one would be claimed again without end.
+                            Ok(finished) => {
+                                let profile = claim.is_some_and(|claim| !pace.waits(claim.profile_id));
+                                finished && (profile || tasks.len() + 1 == SLOTS)
+                            }
+                            Err(_) => {
+                                // The durable lease retains ambiguous submission state. Never rerun SMTP here.
+                                let delay = backoff.failed();
+                                tracing::warn!(retry_seconds = delay.as_secs(), "campaign_outcome_storage_unavailable");
+                                false
+                            }
                         }
                     },
-                    _ = tick.tick() => {
-                        if !backoff.ready() {
-                            continue;
+                    _ = tick.tick() => true,
+                    () = tokio::time::sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => true,
+                };
+                if !look || !backoff.ready() {
+                    continue;
+                }
+                tick.reset();
+                while tasks.len() < SLOTS && !stop.is_cancelled() {
+                    let claim = match self.queue.claim(now(), &pace.waiting()).await {
+                        Ok(claim) => {
+                            backoff.succeeded();
+                            claim
                         }
-                        while tasks.len() < 4 && !stop.is_cancelled() {
-                            let claim = match self.queue.claim(now()).await {
-                                Ok(claim) => {
-                                    backoff.succeeded();
-                                    claim
-                                },
-                                Err(_) => {
-                                    let delay = backoff.failed();
-                                    tracing::warn!(retry_seconds = delay.as_secs(), "campaign_queue_storage_unavailable");
-                                    break;
-                                }
-                            };
-                            let Some(claim) = claim else { break };
-                            let id = claim.result_id;
-                            let claim = Arc::new(claim);
-                            active.insert(id, claim.clone());
-                            let queue = self.queue.clone();
-                            let smtp = self.smtp.clone();
-                            tasks.spawn(async move { (id, execute(queue.as_ref(), smtp, &claim).await) });
+                        Err(_) => {
+                            let delay = backoff.failed();
+                            tracing::warn!(
+                                retry_seconds = delay.as_secs(),
+                                "campaign_queue_storage_unavailable"
+                            );
+                            break;
                         }
-                    }
+                    };
+                    let Some(claim) = claim else { break };
+                    let id = claim.result_id;
+                    let claim = Arc::new(claim);
+                    active.insert(id, claim.clone());
+                    pace.start(claim.profile_id);
+                    let queue = self.queue.clone();
+                    let smtp = self.smtp.clone();
+                    tasks.spawn(async move { (id, execute(queue.as_ref(), smtp, &claim).await) });
                 }
             }
-        }.await;
+        }
+        .await;
         let drained = tokio::time::timeout(Duration::from_secs(7), async {
             while let Some(task) = tasks.join_next().await {
                 let (id, outcome) = task.map_err(std::io::Error::other)?;
@@ -183,7 +246,7 @@ mod tests {
             self.writes.lock().unwrap().push("release");
             Ok(!self.marker_stored)
         }
-        async fn claim(&self, _: i64) -> Result<Option<Claim>, Error> {
+        async fn claim(&self, _: i64, _: &[i64]) -> Result<Option<Claim>, Error> {
             Ok(None)
         }
         async fn arm(&self, _: &Claim, _: i64) -> Result<bool, Error> {
@@ -251,6 +314,7 @@ mod tests {
         Claim {
             result_id: 1,
             campaign_id: 1,
+            profile_id: 1,
             generation: 1,
             revisions: Default::default(),
             message: MessageInput {
@@ -301,5 +365,168 @@ mod tests {
             *queue.writes.lock().unwrap(),
             ["release", "unknown outcome"]
         );
+    }
+
+    /// An endless backlog for each profile; one message at a time per profile, as in storage.
+    struct Backlog {
+        profiles: Vec<i64>,
+        started: Instant,
+        active: Mutex<HashMap<i64, i64>>,
+        claims: Mutex<Vec<(i64, Duration)>>,
+    }
+    impl Backlog {
+        /// Runs the worker for `time` and returns when each profile's messages started.
+        async fn run(
+            profiles: &[i64],
+            interval: Duration,
+            mailer: Paced,
+            time: Duration,
+        ) -> Vec<(i64, Duration)> {
+            let queue = Arc::new(Self {
+                profiles: profiles.to_vec(),
+                started: Instant::now(),
+                active: Mutex::default(),
+                claims: Mutex::default(),
+            });
+            let stop = CancellationToken::new();
+            let worker = Worker {
+                queue: queue.clone(),
+                smtp: Arc::new(mailer),
+                interval,
+            };
+            let running = tokio::spawn(worker.run(stop.clone()));
+            tokio::time::sleep(time).await;
+            stop.cancel();
+            running.await.unwrap().unwrap();
+            queue.claims.lock().unwrap().clone()
+        }
+    }
+    #[async_trait::async_trait]
+    impl Queue for Backlog {
+        async fn release(&self, claim: &Claim, _: i64) -> Result<bool, Error> {
+            self.active.lock().unwrap().remove(&claim.profile_id);
+            Ok(true)
+        }
+        async fn claim(&self, _: i64, waiting: &[i64]) -> Result<Option<Claim>, Error> {
+            let mut active = self.active.lock().unwrap();
+            let free = |id: &&i64| !waiting.contains(id) && !active.contains_key(id);
+            let Some(profile) = self.profiles.iter().find(free).copied() else {
+                return Ok(None);
+            };
+            let mut claims = self.claims.lock().unwrap();
+            claims.push((profile, self.started.elapsed()));
+            let result = claims.len() as i64;
+            active.insert(profile, result);
+            Ok(Some(Claim {
+                result_id: result,
+                profile_id: profile,
+                ..claim()
+            }))
+        }
+        async fn arm(&self, _: &Claim, _: i64) -> Result<bool, Error> {
+            Ok(true)
+        }
+        async fn finish(
+            &self,
+            claim: &Claim,
+            _: Result<(), DeliveryFailure>,
+            _: i64,
+        ) -> Result<(), Error> {
+            self.active.lock().unwrap().remove(&claim.profile_id);
+            Ok(())
+        }
+    }
+    /// A mail server that takes `time` for each message, or has no capacity left.
+    struct Paced {
+        time: Duration,
+        full: bool,
+    }
+    struct Accepted(Duration);
+    #[async_trait::async_trait]
+    impl Submission for Accepted {
+        async fn submit(self: Box<Self>) -> Result<(), DeliveryFailure> {
+            tokio::time::sleep(self.0).await;
+            Ok(())
+        }
+    }
+    #[async_trait::async_trait]
+    impl Transport for Paced {
+        async fn prepare(
+            &self,
+            _: &Profile,
+            _: PreparedMail,
+        ) -> Result<Box<dyn Submission>, DeliveryFailure> {
+            if self.full {
+                return Err(DeliveryFailure::new(
+                    FailureKind::Retryable,
+                    Stage::Capacity,
+                    None,
+                ));
+            }
+            Ok(Box::new(Accepted(self.time)))
+        }
+    }
+    #[async_trait::async_trait]
+    impl Sender for Paced {
+        fn review(&self, message: &MessageInput) -> Result<ReviewMail, Error> {
+            Mailer { panics: false }.review(message)
+        }
+        fn compose(&self, message: &MessageInput) -> Result<PreparedMail, Error> {
+            Mailer { panics: false }.compose(message)
+        }
+        async fn send(&self, profile: &Profile, mail: PreparedMail) -> Result<(), Error> {
+            Mailer { panics: false }.send(profile, mail).await
+        }
+        async fn connect(&self, profile: &Profile) -> Result<(), Error> {
+            Mailer { panics: false }.connect(profile).await
+        }
+    }
+    const MESSAGE: Duration = Duration::from_millis(100);
+    fn starts(claims: &[(i64, Duration)], profile: i64) -> Vec<Duration> {
+        let own = claims.iter().filter(|(id, _)| *id == profile);
+        own.map(|(_, at)| *at).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_profile_keeps_the_interval_on_its_own() {
+        for (interval, expected) in [(500, 20), (2000, 5), (700, 15)] {
+            let interval = Duration::from_millis(interval);
+            let mailer = Paced {
+                time: MESSAGE,
+                full: false,
+            };
+            let time = Duration::from_millis(9_950);
+            let claims = Backlog::run(&[1, 2], interval, mailer, time).await;
+            for profile in [1, 2] {
+                let starts = starts(&claims, profile);
+                assert!(
+                    starts.windows(2).all(|pair| pair[1] - pair[0] >= interval),
+                    "{starts:?}"
+                );
+                assert_eq!(starts.len(), expected, "{interval:?}: {starts:?}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_an_interval_a_profile_sends_its_next_message_at_once() {
+        let mailer = Paced {
+            time: MESSAGE,
+            full: false,
+        };
+        let time = Duration::from_millis(9_950);
+        // More profiles than slots: each finished message frees its slot for another profile.
+        let claims = Backlog::run(&[1, 2, 3, 4, 5], Duration::ZERO, mailer, time).await;
+        assert!((390..=400).contains(&claims.len()), "{}", claims.len());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_released_message_waits_for_the_next_check_instead_of_looping() {
+        let mailer = Paced {
+            time: MESSAGE,
+            full: true,
+        };
+        let claims = Backlog::run(&[1], Duration::ZERO, mailer, Duration::from_secs(10)).await;
+        assert!((19..=21).contains(&claims.len()), "{claims:?}");
     }
 }
