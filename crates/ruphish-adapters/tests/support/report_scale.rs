@@ -172,14 +172,14 @@ async fn content(db: &Database, inspect: &mut Inspector) {
 
 /// Work of the report statements a server ran for one application database.
 enum Meter {
-    /// Rows examined, from the server's statement statistics.
+    /// Rows examined, from the server's statistics of the application's prepared statements.
     Mysql,
     /// Rows that every plan node returned or removed, from the plans the server reports.
     Postgres(Arc<Mutex<Vec<String>>>),
 }
 impl Meter {
     async fn of(&self, db: &Database, inspect: &mut Inspector, filter: reporting::Filter) -> f64 {
-        const EXAMINED: &str = "SELECT CAST(COALESCE(SUM(SUM_ROWS_EXAMINED),0) AS SIGNED) FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME=DATABASE() AND DIGEST_TEXT LIKE '%PARAMETERS AS ( SELECT%'";
+        const EXAMINED: &str = "SELECT CAST(COALESCE(SUM(p.SUM_ROWS_EXAMINED),0) AS SIGNED) FROM performance_schema.prepared_statements_instances p JOIN performance_schema.threads t ON t.THREAD_ID=p.OWNER_THREAD_ID WHERE t.PROCESSLIST_DB=DATABASE() AND p.SQL_TEXT LIKE 'WITH parameters%'";
         let before = match self {
             Self::Mysql => inspect.scalar(EXAMINED).await,
             Self::Postgres(plans) => {
@@ -228,12 +228,6 @@ async fn growth(db: &Database, inspect: &mut Inspector, meter: &Meter) {
         "ruphish_participants",
         "ruphish_participant_recipients",
     ];
-    if matches!(meter, Meter::Mysql) {
-        // Statistics of a full table are not attributed to a statement; other tests fill it.
-        inspect
-            .execute("TRUNCATE TABLE performance_schema.events_statements_summary_by_digest")
-            .await;
-    }
     let frozen = if matches!(meter, Meter::Mysql) {
         "STATS_AUTO_RECALC=0"
     } else {

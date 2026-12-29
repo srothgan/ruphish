@@ -904,7 +904,7 @@ globalThis.fetch = async (request, options) => {
     });
   }
   if (scenario.startsWith('integration-polling')) {
-    if (request.method === 'POST' && holdAction) {
+    if (['POST', 'DELETE'].includes(request.method) && holdAction) {
       await new Promise((resolve) => {
         releaseAction = resolve;
       });
@@ -2512,6 +2512,25 @@ if (scenario.startsWith('integration-polling')) {
   assert.equal(reads(), before + 1, 'a failed refresh doubles the interval');
   advance(6);
   await until(() => reads() === before + 2);
+  failReads = false;
+  advance(60);
+  await until(() => reads() === before + 3 && settled());
+
+  const remove = (root) =>
+    [...root.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Delete');
+  remove(document.querySelector('.admin-content')).click();
+  await until(() => document.querySelector('dialog[open]'));
+  holdAction = true;
+  releaseAction = undefined;
+  remove(document.querySelector('dialog[open]')).click();
+  await until(() => releaseAction);
+  before = reads();
+  advance(60);
+  await wait(2500);
+  assert.equal(reads(), before, 'a running deletion is not disturbed by a refresh');
+  holdAction = false;
+  releaseAction();
+  await until(() => win.location.pathname === (mailbox ? '/reporting-mailboxes' : '/webhooks'));
   process.exit(0);
 }
 
