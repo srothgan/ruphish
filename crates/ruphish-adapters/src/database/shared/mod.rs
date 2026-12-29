@@ -9,6 +9,7 @@
 //! Statements are written with `?` and TRUE/FALSE; `dialect::sql` numbers the parameters for
 //! PostgreSQL.
 
+pub(crate) mod accounts;
 pub(crate) mod engagement;
 pub(crate) mod overview;
 pub(crate) mod previews;
