@@ -1,7 +1,7 @@
 //! Campaign read ownership and mutation dependencies, separate from editable drafts.
 use crate::api::client::Api;
 use crate::api::error::ApiError;
-use crate::api::query::Query;
+use crate::api::query::{POLL, Query};
 use crate::campaigns::results::state as results_state;
 use crate::overview::queries::OverviewQueries;
 use leptos::prelude::*;
@@ -35,8 +35,8 @@ impl CampaignQueries {
                 }
                 Ok(value)
             })
-            .with_automatic_refresh(|v| {
-                v.status != ruphish_domain::campaign::CampaignStatus::Completed
+            .with_interval(|v| {
+                (v.status != ruphish_domain::campaign::CampaignStatus::Completed).then_some(POLL)
             }),
             directory: Query::new(
                 client,
@@ -61,16 +61,17 @@ impl CampaignQueries {
                 }
                 Ok(Arc::new(value))
             })
-            .with_automatic_refresh(|v| {
-                v.campaign.status != ruphish_domain::campaign::CampaignStatus::Completed
+            .with_interval(|v| {
+                (v.campaign.status != ruphish_domain::campaign::CampaignStatus::Completed)
+                    .then_some(POLL)
             }),
             results: Query::new(client, move |(id, query): (i64, String)| async move {
                 Self::read_results_query(api, id, &query)
                     .await
                     .map(Arc::new)
             })
-            .with_automatic_refresh(|v| {
-                v.status != ruphish_domain::campaign::CampaignStatus::Completed
+            .with_interval(|v| {
+                (v.status != ruphish_domain::campaign::CampaignStatus::Completed).then_some(POLL)
             }),
             recipient_results: Query::new(
                 client,
@@ -107,8 +108,8 @@ impl CampaignQueries {
                     Ok(result)
                 },
             )
-            .with_automatic_refresh(|v| {
-                v.status != ruphish_domain::campaign::CampaignStatus::Completed
+            .with_interval(|v| {
+                (v.status != ruphish_domain::campaign::CampaignStatus::Completed).then_some(POLL)
             }),
             draft: Query::new(client, move |id: String| async move {
                 Self::read_draft(api, &id).await

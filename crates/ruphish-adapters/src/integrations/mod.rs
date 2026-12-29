@@ -20,13 +20,6 @@ pub(crate) fn initial_mailbox_boundary_sql(provider: &str) -> String {
     )
 }
 
-/// Deliver one webhook after the other until none is due.
-pub(crate) async fn webhooks(store: &dyn WebhookQueue, policy: &Policy) -> Result<(), Error> {
-    while let Some(claim) = store.claim_webhook(now(), &[]).await? {
-        webhook(store, policy, &claim).await?;
-    }
-    Ok(())
-}
 /// Send one claimed webhook once and record its outcome.
 pub(crate) async fn webhook(
     store: &dyn WebhookQueue,

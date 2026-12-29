@@ -519,7 +519,8 @@ async fn committed_events_retry_after_receiver_failure_and_rollback_never_sends(
         .unwrap();
     assert_eq!(count, 0);
     publish(&mut pool.acquire().await.unwrap(), "INSERT INTO events(campaign_id,time,kind,metadata) VALUES(1,'2026-10-19T12:00:00Z','email_reported','{\"password\":\"CANARY\"}')").await;
-    integrations.tick().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
+    integrations.poll_mailboxes().await.unwrap();
     let first = requests.recv().await.unwrap();
     assert!(!String::from_utf8_lossy(&first).contains("CANARY"));
     let state: String = sqlx::query_scalar("SELECT state FROM ruphish_webhook_jobs")
@@ -536,7 +537,8 @@ async fn committed_events_retry_after_receiver_failure_and_rollback_never_sends(
         .await
         .unwrap();
     let restarted = reopened.integrations();
-    restarted.tick().await.unwrap();
+    deliver_webhooks(restarted.as_ref()).await.unwrap();
+    restarted.poll_mailboxes().await.unwrap();
     let second = requests.recv().await.unwrap();
     assert_eq!(
         first, second,

@@ -1231,7 +1231,8 @@ async fn workflows_with_commit_fault(
             Err(Error::FeatureDisabled("reporting_mailboxes"))
         ));
     }
-    integrations.tick().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
+    integrations.poll_mailboxes().await.unwrap();
     assert_eq!(
         integrations
             .webhook(normal.identity, hook.id)

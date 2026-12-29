@@ -503,6 +503,17 @@ fn form(api: Api, token: String, id: Option<i64>) -> impl IntoView {
         </ReadBoundary>
     }
 }
+/// The current time in whole seconds while the calling view is shown.
+fn seconds_clock() -> RwSignal<i64> {
+    let now = || (js_sys::Date::now() / 1000.0) as i64;
+    let clock = RwSignal::new(now());
+    let tick = move || clock.set(now());
+    if let Ok(timer) = set_interval_with_handle(tick, std::time::Duration::from_secs(1)) {
+        on_cleanup(move || timer.clear());
+    }
+    clock
+}
+
 fn show(api: Api, token: String, id: i64) -> impl IntoView {
     let history_sort = TableSorting::new("domain-history", "finished", SortDirection::Desc);
     let checks_sort = TableSorting::new("domain-checks", "setup", SortDirection::Asc);
@@ -510,41 +521,19 @@ fn show(api: Api, token: String, id: i64) -> impl IntoView {
     let i18n = crate::localization::use_i18n();
 
     let queries = expect_context::<ManagementQueries>();
-    let read = queries.domain.observe(move || id);
-    let domain = read.data;
-    let tasks = crate::shared::tasks::ViewTasks::default();
     let mutation = RwSignal::new(false);
     let deletion = ResourceDeletion::new();
     let busy = Signal::derive(move || deletion.busy.get() || mutation.get());
+    let visible = crate::api::query::document_visible();
+    let read = queries.domain.observe_polling(
+        move || id,
+        Signal::derive(move || visible.get() && !busy.get()),
+    );
+    let domain = read.data;
+    let tasks = crate::shared::tasks::ViewTasks::default();
     let token = StoredValue::new(token);
     let message = Message::new(String::new());
-    let clock = RwSignal::new(js_sys::Date::now() / 1000.0);
     let can_edit = can_modify();
-    let ticks = StoredValue::new(0u64);
-    if let Ok(timer) = set_interval_with_handle(
-        move || {
-            clock.set(js_sys::Date::now() / 1000.0);
-            ticks.update_value(|v| *v += 1);
-            let active =
-                domain.with_untracked(|d| d.as_ref().is_some_and(|d| d.active_check.is_some()));
-            let period = if active { 2 } else { 10 };
-            if ticks.get_value().is_multiple_of(period)
-                && web_sys::window()
-                    .and_then(|w| w.document())
-                    .is_some_and(|d| !d.hidden())
-                && !read
-                    .failure
-                    .with_untracked(|e| e.as_ref().is_some_and(|e| e.is_terminal()))
-                && !read.fetching.get_untracked()
-                && !busy.get_untracked()
-            {
-                read.refresh.run(());
-            }
-        },
-        std::time::Duration::from_secs(1),
-    ) {
-        on_cleanup(move || timer.clear());
-    }
     let check = move |_| {
         if busy.get_untracked() || !can_edit {
             return;
@@ -712,6 +701,7 @@ fn show(api: Api, token: String, id: i64) -> impl IntoView {
                             .map(|run| {
                                 let running = run.state == "running";
                                 let started = run.started_at.unwrap_or(run.scheduled_at);
+                                let clock = seconds_clock();
                                 view! {
                                     <section
                                         class="domain-verification-progress"
@@ -740,7 +730,7 @@ fn show(api: Api, token: String, id: i64) -> impl IntoView {
                                                 <p>
                                                     {move || {
                                                         leptos_i18n::t_string!(
-                                                            i18n, messages.running_for_arg0_seconds_results_appear_below_when_the_check_finishes, arg0 = ((clock.get() as i64-started).max(0)).to_string()
+                                                            i18n, messages.running_for_arg0_seconds_results_appear_below_when_the_check_finishes, arg0 = ((clock.get()-started).max(0)).to_string()
                                                         )
                                                     }}
                                                 </p>
@@ -750,7 +740,7 @@ fn show(api: Api, token: String, id: i64) -> impl IntoView {
                                             view! {
                                                 <p>
                                                     {move || {
-                                                        if run.scheduled_at > clock.get() as i64 {
+                                                        if run.scheduled_at > clock.get() {
                                                             leptos_i18n::t_string!(
                                                                 i18n, messages.scheduled_to_start_no_earlier_than_arg0, arg0 = (instant(run.scheduled_at)).to_string()
                                                             )

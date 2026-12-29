@@ -11,14 +11,6 @@ use sqlx::Row;
 crate::integrations::payload::repository!(sqlx::MySqlConnection, false);
 #[async_trait::async_trait]
 impl Worker for Integrations {
-    async fn tick(&self) -> Result<(), Error> {
-        let (hooks, mail) = tokio::join!(
-            crate::integrations::webhooks(self, &self.policy),
-            self.poll_mailboxes()
-        );
-        hooks?;
-        mail
-    }
     async fn deliver_webhook(
         &self,
         claim: &WebhookClaim,

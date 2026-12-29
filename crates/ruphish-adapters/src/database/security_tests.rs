@@ -270,7 +270,9 @@ async fn deleted_webhooks_do_not_connect_after_claiming() {
         id: hook.id,
         revision: hook.revision,
     };
-    crate::integrations::webhooks(&queue, &policy)
+    let now = ruphish_application::datetime::now().as_second();
+    let claim = queue.claim_webhook(now, &[]).await.unwrap().unwrap();
+    crate::integrations::webhook(&queue, &policy, &claim)
         .await
         .unwrap();
     assert!(

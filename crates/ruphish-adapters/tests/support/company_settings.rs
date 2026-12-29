@@ -426,7 +426,8 @@ pub(super) async fn exercise(db: &Database) {
         integrations.validate_webhook(who, hook.id).await,
         Err(Error::FeatureDisabled("webhooks"))
     ));
-    integrations.tick().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
+    integrations.poll_mailboxes().await.unwrap();
     assert!(
         integrations
             .webhook(who, hook.id)

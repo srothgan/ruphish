@@ -1,7 +1,7 @@
 //! Shared domain and integration reads and their mutation dependencies.
 use crate::api::client::Api;
 use crate::api::error::ApiError;
-use crate::api::query::Query;
+use crate::api::query::{POLL, Query};
 use crate::campaigns::queries::CampaignQueries;
 use crate::integrations::Kind;
 use crate::integrations::Record;
@@ -39,9 +39,9 @@ impl ManagementQueries {
             profile_tests: Query::new(client, move |id| async move {
                 api.read(&format!("/api/smtp/{id}/tests")).await
             })
-            .with_automatic_refresh(
+            .with_interval(
                 |history: &ruphish_contracts::profile_diagnostics::History| {
-                    history.summary.active.is_some()
+                    history.summary.active.is_some().then_some(POLL)
                 },
             ),
             settings: Query::new(
@@ -68,7 +68,12 @@ impl ManagementQueries {
             domain: Query::new(
                 client,
                 move |id| async move { Self::read_domain(api, id).await },
-            ),
+            )
+            // A running check is worth following closely.
+            .with_interval(|domain: &Domain| {
+                let seconds = if domain.active_check.is_some() { 2 } else { 10 };
+                Some(std::time::Duration::from_secs(seconds))
+            }),
             integrations: Query::new(client, move |kind: Kind| async move {
                 let path = format!("{}/", kind.api());
                 if kind.webhook() {

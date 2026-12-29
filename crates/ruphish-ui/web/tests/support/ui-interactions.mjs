@@ -92,6 +92,7 @@ const path =
     'viewer-account': '/user',
     'viewer-password-setup': '/campaigns/new',
     'integration-mailbox-reset': '/reporting-mailboxes/1',
+    'domain-polling': '/domains/1',
     'integration-polling-webhook': '/webhooks/1',
     'integration-polling-mailbox': '/reporting-mailboxes/1',
     'form-mailbox': '/reporting-mailboxes/new',
@@ -2470,22 +2471,59 @@ if (scenario === 'domain-unsupported') {
   process.exit(0);
 }
 
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const advance = (seconds) => {
+  clock += seconds * 1000;
+};
+const show = (visible) => {
+  Object.defineProperty(document, 'hidden', { value: !visible, configurable: true });
+  Object.defineProperty(document, 'visibilityState', {
+    value: visible ? 'visible' : 'hidden',
+    configurable: true,
+  });
+  document.dispatchEvent(new win.Event('visibilitychange'));
+};
+if (scenario === 'domain-polling') {
+  const reads = () => requests.filter((request) => request === '/api/domains/1').length;
+  await until(() => settled() && document.querySelector('.detail-section'));
+  let before = reads();
+  show(false);
+  advance(60);
+  await wait(2500);
+  assert.equal(reads(), before, 'a hidden page requests nothing');
+  show(true);
+  await until(() => reads() === before + 1 && settled());
+
+  advance(8);
+  await wait(2500);
+  assert.equal(reads(), before + 1, 'without a check, ten seconds pass between refreshes');
+  data.domains[0].active_check = {
+    id: 1,
+    code: 'running',
+    state: 'running',
+    scheduled_at: Math.floor(clock / 1000),
+    started_at: Math.floor(clock / 1000),
+    finished_at: null,
+  };
+  advance(2);
+  const progress = () => document.querySelector('.domain-verification-progress');
+  await until(() => reads() === before + 2 && progress());
+  advance(3);
+  await until(() => reads() >= before + 3 && settled());
+  await until(() => /\b5 (seconds|Sekunden)/.test(progress().textContent));
+  before = reads();
+  data.domains[0].active_check = null;
+  advance(3);
+  await until(() => reads() === before + 1 && !progress());
+  advance(8);
+  await wait(2500);
+  assert.equal(reads(), before + 1, 'the interval is long again after the check');
+  process.exit(0);
+}
 if (scenario.startsWith('integration-polling')) {
   const mailbox = scenario === 'integration-polling-mailbox';
   const path = mailbox ? '/api/reporting-mailboxes/1' : '/api/webhooks/1';
   const reads = () => requests.filter((request) => request === path).length;
-  const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-  const advance = (seconds) => {
-    clock += seconds * 1000;
-  };
-  const show = (visible) => {
-    Object.defineProperty(document, 'hidden', { value: !visible, configurable: true });
-    Object.defineProperty(document, 'visibilityState', {
-      value: visible ? 'visible' : 'hidden',
-      configurable: true,
-    });
-    document.dispatchEvent(new win.Event('visibilitychange'));
-  };
   const test = () =>
     [...document.querySelectorAll('button')].find(
       (node) => node.textContent.trim() === (mailbox ? 'Test connection' : 'Validate connection'),

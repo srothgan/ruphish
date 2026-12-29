@@ -166,8 +166,6 @@ pub trait Worker: work::WebhookQueue {
     ) -> Result<Option<std::time::Duration>, Error>;
     /// Poll a bounded batch of claimed mailboxes.
     async fn poll_mailboxes(&self) -> Result<(), Error>;
-    /// Deliver every due webhook and one mailbox batch; each persists its own outcomes.
-    async fn tick(&self) -> Result<(), Error>;
 }
 /// Integration configuration and execution capabilities of one provider.
 pub trait Store: Repository + Worker {}

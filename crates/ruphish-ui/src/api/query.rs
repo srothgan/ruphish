@@ -4,6 +4,9 @@ use leptos::prelude::*;
 use leptos_fetch::{QueryClient, QueryOptions, QueryScopeLocal};
 use std::{cell::RefCell, collections::HashMap, fmt::Debug, hash::Hash, rc::Rc, time::Duration};
 
+/// How often polled records refresh unless their query says otherwise.
+pub const POLL: Duration = Duration::from_secs(5);
+
 /// Install at the app root: reuse reads for 30 seconds.
 /// Session termination hides the shell and navigates to a new document/cache.
 /// The client outlives route/authenticated-shell consumers and pending reads.
@@ -46,7 +49,7 @@ where
                 } else {
                     0
                 };
-                poll.next = js_sys::Date::now() + 5000.0 * 2f64.powi(poll.failures as i32);
+                poll.read = js_sys::Date::now();
             }
             match result {
                 Ok(data) => Snapshot {
@@ -70,7 +73,7 @@ where
 /// Define once per authenticated shell; share across all consumers and mutations.
 pub struct Query<K: 'static, T: 'static> {
     client: QueryClient,
-    automatic: fn(&T) -> bool,
+    interval: fn(&T) -> Option<Duration>,
     scope: StoredValue<QueryScopeLocal<K, Snapshot<T>>, LocalStorage>,
     polls: StoredValue<Polls<K>, LocalStorage>,
 }
@@ -95,16 +98,17 @@ where
         let polls = Rc::new(RefCell::new(HashMap::new()));
         Self {
             client,
-            automatic: |_| true,
+            interval: |_| Some(POLL),
             scope: StoredValue::new_local(scope(client, fetch, polls.clone())),
             polls: StoredValue::new_local(polls),
         }
     }
 
-    /// Restrict automatic interval refreshes using the confirmed snapshot.
-    /// Initial loads, explicit reloads and mutation invalidations remain available.
-    pub fn with_automatic_refresh(mut self, predicate: fn(&T) -> bool) -> Self {
-        self.automatic = predicate;
+    /// How often [`Self::observe_polling`] refreshes the confirmed snapshot, instead of every
+    /// [`POLL`]; none stops until the next explicit read. Initial loads, explicit reloads and
+    /// mutation invalidations remain available.
+    pub fn with_interval(mut self, interval: fn(&T) -> Option<Duration>) -> Self {
+        self.interval = interval;
         self
     }
 
@@ -153,7 +157,7 @@ where
                 .or_insert_with(|| PollSchedule {
                     consumers: 0,
                     failures: 0,
-                    next: js_sys::Date::now() + 5000.0,
+                    read: js_sys::Date::now(),
                 })
                 .consumers += 1;
             let release = current.clone();
@@ -169,10 +173,13 @@ where
             });
             if let Ok(timer) = set_interval_with_handle(
                 move || {
+                    let Some(interval) = view
+                        .data
+                        .with_untracked(|v| v.as_ref().and_then(self.interval))
+                    else {
+                        return;
+                    };
                     if !enabled.get_untracked()
-                        || !view
-                            .data
-                            .with_untracked(|v| v.as_ref().is_some_and(self.automatic))
                         || view.fetching.get_untracked()
                         || view
                             .failure
@@ -187,12 +194,13 @@ where
                             return;
                         };
                         let now = js_sys::Date::now();
-                        if now < poll.next {
+                        let wait = interval.as_millis() as f64 * 2f64.powi(poll.failures as i32);
+                        if now < poll.read + wait {
                             false
                         } else {
                             // Claim before invalidation: a second subscriber's tick cannot
                             // race the reactive fetching notification.
-                            poll.next = now + 5000.0 * 2f64.powi(poll.failures as i32);
+                            poll.read = now;
                             true
                         }
                     };
@@ -383,7 +391,8 @@ impl<T: Clone + Send + Sync + 'static> QueryView<T> {
 struct PollSchedule {
     consumers: usize,
     failures: u32,
-    next: f64,
+    /// When the last read started or ended.
+    read: f64,
 }
 type Polls<K> = Rc<RefCell<HashMap<K, PollSchedule>>>;
 
