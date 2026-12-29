@@ -17,6 +17,7 @@ pub(crate) mod drafts;
 pub(crate) mod engagement;
 pub(crate) mod integrations;
 pub(crate) mod interactions;
+pub(crate) mod mailbox;
 pub(crate) mod overview;
 pub(crate) mod previews;
 pub(crate) mod resources;
