@@ -12,6 +12,7 @@
 pub(crate) mod accounts;
 pub(crate) mod attribution;
 pub(crate) mod directory;
+pub(crate) mod domains;
 pub(crate) mod drafts;
 pub(crate) mod engagement;
 pub(crate) mod interactions;

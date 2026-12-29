@@ -114,7 +114,7 @@ async fn prepare_authorized(
     let url = work
         .run(move || crate::campaigns::preparation::url(&source))
         .await?;
-    let domain_id = crate::database::sqlite::domains::eligible(c, &url, now).await?;
+    let domain_id = crate::database::sqlite::domains::eligible(c, &url, now, false).await?;
     let (page, policy) =
         crate::campaigns::preparation::validate_content(work, page, policy, url).await?;
     Ok(Prepared {
