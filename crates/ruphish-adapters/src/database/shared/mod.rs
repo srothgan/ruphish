@@ -23,3 +23,4 @@ pub(crate) mod previews;
 pub(crate) mod resources;
 pub(crate) mod sessions;
 pub(crate) mod settings;
+pub(crate) mod webhook;
