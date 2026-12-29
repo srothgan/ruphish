@@ -12,3 +12,4 @@
 pub(crate) mod engagement;
 pub(crate) mod overview;
 pub(crate) mod previews;
+pub(crate) mod sessions;
