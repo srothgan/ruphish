@@ -1624,8 +1624,23 @@ async fn workflows_with_commit_fault(
         !campaigns.arm(&abandoned, now).await.unwrap(),
         "released lease is fenced"
     );
-    now += 901;
+    now += campaign::LEASE - 1;
+    assert!(campaigns.renew(&expired, now).await.unwrap());
+    assert!(
+        !campaigns.renew(&abandoned, now).await.unwrap(),
+        "a released claim cannot be extended"
+    );
+    now += campaign::LEASE - 1;
+    assert!(
+        campaigns.claim(now, &[]).await.unwrap().is_none(),
+        "a renewed lease keeps a slow message with its worker"
+    );
+    now += 1;
     let claim = campaigns.claim(now, &[]).await.unwrap().unwrap();
+    assert!(
+        !campaigns.renew(&expired, now).await.unwrap(),
+        "a lost claim cannot take the message back"
+    );
     assert!(
         claim.generation > expired.generation,
         "abandoned preparation is safely reclaimed"

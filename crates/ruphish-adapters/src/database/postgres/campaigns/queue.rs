@@ -111,7 +111,7 @@ impl Queue for Campaigns {
         let generation = row.try_get::<i64, _>("generation").map_err(storage)? + 1;
         let campaign_id = row.try_get("campaign_id").map_err(storage)?;
         let message_id = format!("{}@ruphish.local", random()?);
-        sqlx::query("UPDATE ruphish_delivery SET state='preparing',generation=$1,lease_until=$2,last_claim=$3,profile_revision=(SELECT s.modified_date FROM smtp s JOIN campaigns c ON c.smtp_id=s.id WHERE c.id=ruphish_delivery.campaign_id) WHERE result_id=$4").bind(generation).bind(now+900).bind(turn).bind(id).execute(&mut *tx).await.map_err(storage)?;
+        sqlx::query("UPDATE ruphish_delivery SET state='preparing',generation=$1,lease_until=$2,last_claim=$3,profile_revision=(SELECT s.modified_date FROM smtp s JOIN campaigns c ON c.smtp_id=s.id WHERE c.id=ruphish_delivery.campaign_id) WHERE result_id=$4").bind(generation).bind(now+LEASE).bind(turn).bind(id).execute(&mut *tx).await.map_err(storage)?;
         sqlx::query("INSERT INTO ruphish_delivery_attempt(result_id,generation,started,state,message_id,resource_revision) VALUES($1,$2,$3,'preparing',$4,$5)").bind(id).bind(generation).bind(now).bind(&message_id).bind(format!("template:{template_id}@{};profile:{profile_id}@{}",revisions[0],revisions[1])).execute(&mut *tx).await.map_err(storage)?;
         sqlx::query("UPDATE campaigns SET status='In progress' WHERE id=$1 AND status='Queued'")
             .bind(campaign_id)
@@ -145,6 +145,16 @@ impl Queue for Campaigns {
             revisions,
             message,
         }))
+    }
+    async fn renew(&self, claim: &Claim, now: i64) -> Result<bool, Error> {
+        let renewed = sqlx::query("UPDATE ruphish_delivery SET lease_until=$1 WHERE result_id=$2 AND generation=$3 AND state IN ('preparing','submitting')")
+            .bind(now + LEASE)
+            .bind(claim.result_id)
+            .bind(claim.generation)
+            .execute(&self.pool)
+            .await
+            .map_err(storage)?;
+        Ok(renewed.rows_affected() == 1)
     }
     async fn arm(&self, claim: &Claim, now: i64) -> Result<bool, Error> {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
@@ -191,7 +201,7 @@ impl Queue for Campaigns {
                 .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;
             return Ok(false);
         }
-        let changed=sqlx::query("UPDATE ruphish_delivery SET state='submitting',lease_until=$1 WHERE result_id=$2 AND generation=$3 AND state='preparing' AND lease_until>$4").bind(now+1200).bind(claim.result_id).bind(claim.generation).bind(now).execute(&mut *tx).await.map_err(storage)?.rows_affected()==1;
+        let changed=sqlx::query("UPDATE ruphish_delivery SET state='submitting',lease_until=$1 WHERE result_id=$2 AND generation=$3 AND state='preparing' AND lease_until>$4").bind(now+LEASE).bind(claim.result_id).bind(claim.generation).bind(now).execute(&mut *tx).await.map_err(storage)?.rows_affected()==1;
         if changed {
             sqlx::query("UPDATE ruphish_delivery_attempt SET state='submitting' WHERE result_id=$1 AND generation=$2").bind(claim.result_id).bind(claim.generation).execute(&mut *tx).await.map_err(storage)?;
         }
@@ -275,6 +285,9 @@ async fn recover(pool: &PgPool, now: i64) -> Result<(), Error> {
         {
             continue;
         }
+        // A renewal that arrives now waits for this recovery and then finds its claim lost, instead
+        // of extending a claim whose attempt already ended.
+        sqlx::query("SELECT result_id FROM ruphish_delivery WHERE state IN ('preparing','submitting') AND lease_until<=$1 AND campaign_id=$2 FOR UPDATE").bind(now).bind(campaign).fetch_all(&mut *tx).await.map_err(storage)?;
         sqlx::query(crate::database::postgres::worker_sql::DELIVERY_PREPARING)
             .bind(now)
             .bind(now)

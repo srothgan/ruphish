@@ -2,7 +2,7 @@
 use crate::workers::pace::Pace;
 use ruphish_adapters::smtp::Smtp;
 use ruphish_application::{
-    campaign::{Claim, DeliveryFailure, FailureKind, Queue, Stage},
+    campaign::{self, Claim, DeliveryFailure, FailureKind, Queue, Stage},
     delivery::{Sender, Transport},
     resources::Error,
 };
@@ -14,6 +14,9 @@ use tokio_util::sync::CancellationToken;
 const SLOTS: usize = 4;
 /// How often the queue is checked for newly due messages and expired leases.
 const CHECK: Duration = Duration::from_millis(500);
+/// How often the lease of a message in progress is renewed. Three renewals can fail, or wait for
+/// a busy database, before the claim is lost.
+const RENEWAL: Duration = Duration::from_secs(campaign::LEASE as u64 / 4);
 
 pub(crate) struct Worker<T = Smtp> {
     pub queue: Arc<dyn Queue>,
@@ -76,8 +79,35 @@ async fn attempt(
     }
     Ok(Some(pending.submit().await))
 }
+/// Renew the lease until the message ends. A lost claim is left to its new owner: `arm` refuses
+/// it, and an outcome that arrives late still replaces an unknown one.
+async fn hold(queue: &dyn Queue, claim: &Claim) -> std::convert::Infallible {
+    let mut wait = RENEWAL;
+    loop {
+        tokio::time::sleep(wait).await;
+        wait = match queue.renew(claim, now()).await {
+            Ok(true) => RENEWAL,
+            Ok(false) => std::future::pending().await,
+            Err(_) => {
+                tracing::warn!("campaign_lease_storage_unavailable");
+                RENEWAL / 10
+            }
+        };
+    }
+}
 /// Whether the claim ended with a recorded outcome rather than being released.
 async fn execute(
+    queue: &dyn Queue,
+    smtp: Arc<impl Sender + Transport + 'static>,
+    claim: &Claim,
+) -> Result<bool, Error> {
+    tokio::select! {
+        biased;
+        ended = process(queue, smtp, claim) => ended,
+        never = hold(queue, claim) => match never {},
+    }
+}
+async fn process(
     queue: &dyn Queue,
     smtp: Arc<impl Sender + Transport + 'static>,
     claim: &Claim,
@@ -203,6 +233,9 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl Queue for FailingQueue {
+        async fn renew(&self, _: &Claim, _: i64) -> Result<bool, Error> {
+            panic!("a short message needs no renewal")
+        }
         async fn release(&self, _: &Claim, _: i64) -> Result<bool, Error> {
             let mut rejected = self.rejected_releases.lock().unwrap();
             if *rejected > 0 {
@@ -369,6 +402,9 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl Queue for Backlog {
+        async fn renew(&self, _: &Claim, _: i64) -> Result<bool, Error> {
+            panic!("a short message needs no renewal")
+        }
         async fn release(&self, claim: &Claim, _: i64) -> Result<bool, Error> {
             self.active.lock().unwrap().remove(&claim.profile_id);
             Ok(true)
@@ -494,5 +530,69 @@ mod tests {
         };
         let claims = Backlog::run(&[1], Duration::ZERO, mailer, Duration::from_secs(10)).await;
         assert!((19..=21).contains(&claims.len()), "{claims:?}");
+    }
+
+    /// One slow message whose renewals fail for a while, as a busy database makes them.
+    struct SlowMessage {
+        started: Instant,
+        busy: std::ops::Range<u64>,
+        /// When the claim was still renewed, in seconds.
+        renewals: Mutex<Vec<u64>>,
+        finished: Mutex<Option<Duration>>,
+    }
+    #[async_trait::async_trait]
+    impl Queue for SlowMessage {
+        async fn release(&self, _: &Claim, _: i64) -> Result<bool, Error> {
+            Ok(true)
+        }
+        async fn claim(&self, _: i64, _: &[i64]) -> Result<Option<Claim>, Error> {
+            Ok(None)
+        }
+        async fn renew(&self, _: &Claim, _: i64) -> Result<bool, Error> {
+            // Each failing attempt waits for the database first.
+            let at = self.started.elapsed().as_secs();
+            if self.busy.contains(&at) {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                return Err(Error::Internal);
+            }
+            self.renewals.lock().unwrap().push(at);
+            Ok(true)
+        }
+        async fn arm(&self, _: &Claim, _: i64) -> Result<bool, Error> {
+            Ok(true)
+        }
+        async fn finish(
+            &self,
+            _: &Claim,
+            outcome: Result<(), DeliveryFailure>,
+            _: i64,
+        ) -> Result<(), Error> {
+            assert!(outcome.is_ok());
+            *self.finished.lock().unwrap() = Some(self.started.elapsed());
+            Ok(())
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_message_keeps_its_lease_through_a_busy_database() {
+        let queue = SlowMessage {
+            started: Instant::now(),
+            busy: 100..160,
+            renewals: Mutex::default(),
+            finished: Mutex::default(),
+        };
+        let time = Duration::from_secs(900);
+        let mailer = Arc::new(Paced { time, full: false });
+        assert!(execute(&queue, mailer, &claim()).await.unwrap());
+        assert_eq!(*queue.finished.lock().unwrap(), Some(time));
+        let mut renewals = vec![0];
+        renewals.extend(queue.renewals.lock().unwrap().iter());
+        renewals.push(time.as_secs());
+        assert!(
+            renewals
+                .windows(2)
+                .all(|pair| pair[1] - pair[0] < campaign::LEASE as u64),
+            "the lease never ran out: {renewals:?}"
+        );
     }
 }

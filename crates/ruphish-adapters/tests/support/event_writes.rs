@@ -113,6 +113,14 @@ pub(super) async fn exercise(
     let lost = campaigns.claim(now + 1, &[]).await.unwrap().unwrap();
     assert_eq!(lost.campaign_id, created.id);
     assert!(campaigns.arm(&lost, now + 1).await.unwrap());
+    assert!(campaigns.renew(&lost, now + 60).await.unwrap());
+    let renewed = now + campaign::LEASE + 1;
+    assert!(campaigns.claim(renewed, &[]).await.unwrap().is_none());
+    let slow = campaigns
+        .deliveries(actor, created.id, 0, 50)
+        .await
+        .unwrap();
+    assert_eq!(slow.items[0].state.as_str(), "submitting");
     assert!(
         campaigns.claim(now + 1202, &[]).await.unwrap().is_none(),
         "an expired submission is recorded as uncertain, never resent"
@@ -122,6 +130,7 @@ pub(super) async fn exercise(
         .await
         .unwrap();
     assert_eq!(uncertain.items[0].state.as_str(), "unknown");
+    assert!(!campaigns.renew(&lost, now + 1202).await.unwrap());
     assert_eq!(
         progress(now + 1202).await,
         ("Error", now + 1, Some(now + 1202)),
