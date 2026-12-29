@@ -13,7 +13,7 @@ mod members {
         false,
         // Always start at the members of this group: with outdated statistics MySQL otherwise reads
         // every person and searches the whole group for each of them.
-        "DELETE t FROM group_targets own FORCE INDEX (group_targets_0) STRAIGHT_JOIN targets t ON t.id=own.target_id LEFT JOIN group_targets other FORCE INDEX (group_targets_1) ON other.target_id=own.target_id AND COALESCE(other.group_id,0)<>own.group_id WHERE own.group_id=? AND other.target_id IS NULL"
+        "DELETE t FROM group_targets own FORCE INDEX (group_targets_0) STRAIGHT_JOIN targets t FORCE INDEX (PRIMARY) ON t.id=own.target_id LEFT JOIN group_targets other FORCE INDEX (group_targets_1) ON other.target_id=own.target_id AND COALESCE(other.group_id,0)<>own.group_id WHERE own.group_id=? AND other.target_id IS NULL"
     );
 }
 
@@ -94,7 +94,7 @@ pub(super) async fn load(c: &mut MySqlConnection, kind: Kind, id: i64) -> Result
     let content = match kind {
         Kind::Group => {
             // Start at the members, as `members` does when it removes them.
-            let rows = sqlx::query("SELECT t.* FROM group_targets g FORCE INDEX (group_targets_0) STRAIGHT_JOIN targets t ON t.id=g.target_id WHERE g.group_id=? ORDER BY t.id").bind(id).fetch_all(&mut *c).await.map_err(storage)?;
+            let rows = sqlx::query("SELECT t.* FROM group_targets g FORCE INDEX (group_targets_0) STRAIGHT_JOIN targets t FORCE INDEX (PRIMARY) ON t.id=g.target_id WHERE g.group_id=? ORDER BY t.id").bind(id).fetch_all(&mut *c).await.map_err(storage)?;
             Content::Group(
                 rows.iter()
                     .map(|r| {
