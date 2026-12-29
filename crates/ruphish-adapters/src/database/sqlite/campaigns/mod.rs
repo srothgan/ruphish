@@ -388,7 +388,16 @@ impl Repository for Campaigns {
         input: Create,
         now: i64,
     ) -> Result<ruphish_application::attribution::Saved<Campaign>, Error> {
-        self.create_inner(caller, input, now, None).await
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(storage)?;
+        let id = self.launch(&mut tx, caller, input, now, None).await?;
+        let campaign = load(&mut tx, id).await?;
+        let campaign = crate::database::sqlite::attribution::saved(&mut tx, campaign).await?;
+        tx.commit().await.map_err(storage)?;
+        Ok(campaign)
     }
     async fn get(&self, caller: Identity, id: i64) -> Result<Campaign, Error> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -640,38 +649,34 @@ impl Repository for Campaigns {
 }
 
 impl Campaigns {
-    async fn create_inner(
+    /// Launch a campaign in the caller's write transaction, or find the one an earlier identical
+    /// request created. The caller reads what it returns before committing.
+    async fn launch(
         &self,
+        tx: &mut SqliteConnection,
         caller: Identity,
         mut input: Create,
         now: i64,
         draft: Option<(i64, i64)>,
-    ) -> Result<ruphish_application::attribution::Saved<Campaign>, Error> {
-        let mut tx = self
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(storage)?;
-        crate::database::sqlite::resources::authorize(&mut tx, caller, Permission::Modify).await?;
+    ) -> Result<i64, Error> {
+        crate::database::sqlite::resources::authorize(tx, caller, Permission::Modify).await?;
         if draft.is_some() {
             input.idempotency = None;
         }
         if let Some((id, revision)) = draft {
-            let saved = drafts::launching(&mut tx, id).await?;
+            let saved = drafts::launching(tx, id).await?;
             if let Some(campaign_id) = saved.campaign_id {
-                let record = load(&mut tx, campaign_id).await?;
-                return crate::database::sqlite::attribution::saved(&mut tx, record).await;
+                return Ok(campaign_id);
             }
             ruphish_application::campaign::drafts::validate_launch(&saved, revision, &input, now)?;
         }
         if let Some(request) = &input.idempotency
             && let Some(id) =
-                idempotency::lookup(&mut tx, caller.id, Operation::Campaign, request).await?
+                idempotency::lookup(tx, caller.id, Operation::Campaign, request).await?
         {
-            let record = load(&mut tx, id).await?;
-            return crate::database::sqlite::attribution::saved(&mut tx, record).await;
+            return Ok(id);
         }
-        let p = prepare_authorized(&self.content_work, &mut tx, &input, now).await?;
+        let p = prepare_authorized(&self.content_work, tx, &input, now).await?;
         let created = stamp(now)?;
         let launch = stamp(p.launch)?;
         let end = input
@@ -686,7 +691,7 @@ impl Campaigns {
             "Queued"
         };
         let id=sqlx::query("INSERT INTO campaigns(user_id,name,created_date,launch_date,send_by_date,completed_date,template_id,page_id,status,smtp_id,url,complete_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(caller.id).bind(&input.name).bind(&created).bind(&launch).bind(end).bind(ZERO).bind(p.template.id).bind(p.page.id).bind(status).bind(p.profile.id).bind(&input.url).bind(input.schedule.complete_by).execute(&mut *tx).await.map_err(storage)?.last_insert_rowid();
-        crate::database::sqlite::attribution::edit(&mut tx, "campaigns", id, caller.id, &created)
+        crate::database::sqlite::attribution::edit(tx, "campaigns", id, caller.id, &created)
             .await?;
         let frozen = crate::campaigns::snapshot::Snapshot::capture(
             &p.template,
@@ -719,7 +724,7 @@ impl Campaigns {
             .await
             .map_err(storage)?;
         events::record(
-            &mut tx,
+            tx,
             &NewEvent::campaign_created(ruphish_domain::reporting::CampaignId::new(id), &created),
         )
         .await
@@ -731,14 +736,14 @@ impl Campaigns {
             input.schedule.send_by,
         )?;
         crate::database::sqlite::participants::launch(
-            &mut tx,
+            tx,
             ruphish_domain::reporting::CampaignId::new(id),
             caller.id,
             &audience,
         )
         .await?;
         if let Some(request) = &input.idempotency {
-            idempotency::remember(&mut tx, caller.id, Operation::Campaign, request, id).await?;
+            idempotency::remember(tx, caller.id, Operation::Campaign, request, id).await?;
         }
         for (index, g) in p.groups.iter().enumerate() {
             sqlx::query("INSERT INTO ruphish_campaign_groups VALUES(?,?,?)")
@@ -759,10 +764,7 @@ impl Campaigns {
                 .await
                 .map_err(storage)?;
         }
-        let campaign = load(&mut tx, id).await?;
-        let campaign = crate::database::sqlite::attribution::saved(&mut tx, campaign).await?;
-        tx.commit().await.map_err(storage)?;
-        Ok(campaign)
+        Ok(id)
     }
 }
 

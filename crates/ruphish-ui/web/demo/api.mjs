@@ -1033,8 +1033,12 @@ export function createDemoApi({
           return failure(405);
         }
         const launch = JSON.stringify([request.headers.get('idempotency-key'), body]);
+        const launched = (id) => {
+          const { header } = data.campaigns.find((campaign) => campaign.header.id === id);
+          return json(attributed(data, header));
+        };
         if (draft.campaign_id !== null) {
-          return entry.launch === launch ? json({ id: draft.campaign_id }) : failure(409);
+          return entry.launch === launch ? launched(draft.campaign_id) : failure(409);
         }
         if (body.revision !== draft.revision) {
           return failure(412, 'RESOURCE_CHANGED');
@@ -1067,7 +1071,7 @@ export function createDemoApi({
           },
           launch,
         });
-        return json({ id: sample });
+        return launched(sample);
       }
       if (method === 'PUT') {
         if (

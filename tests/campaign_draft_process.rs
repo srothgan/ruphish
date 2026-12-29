@@ -423,7 +423,10 @@ fn incomplete_review_step_draft_reopens_rejects_review_and_launch_then_recovers(
         .unwrap()
         .json()
         .unwrap();
-    assert_eq!(launched["track_opens"], false);
+    let context = read(&base, &format!("/api/campaigns/{}/context", launched["id"]));
+    assert_eq!(launched, context, "a launch returns metadata only");
+    assert_eq!(launched["policy"]["track_opens"], false);
+    assert_eq!(launched["total"], 1);
     let retried: Value = request(&base, "POST", &format!("{path}/launch"), &body)
         .error_for_status()
         .unwrap()

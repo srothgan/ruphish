@@ -24,6 +24,8 @@ These are database fields to merge into the complete configuration. Keep the lis
 
 The service account must be able to write the database and its containing directory. SQLite can create companion files beside the main database, so read/write permission on the `.db` file alone is insufficient.
 
+Ruphish keeps up to 64 MB of the database in memory, depending on its size, so that large campaigns open and launch quickly.
+
 ## Move the database
 
 1. Stop every Ruphish process using this database.

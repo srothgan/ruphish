@@ -1,12 +1,13 @@
 //! Draft persistence. Execution is created only by the campaign launch transaction.
 use crate::database::mysql::campaigns::Campaigns;
 use crate::database::mysql::campaigns::Operation;
+use crate::database::mysql::campaigns::header;
 use crate::database::mysql::campaigns::idempotency;
 use crate::database::mysql::campaigns::storage;
 use ruphish_application::{
     auth::{Identity, Permission},
     campaign::{
-        Campaign, Create,
+        CampaignHeader, Create,
         drafts::{self, Configuration, Draft, Repository},
     },
     resources::Error,
@@ -165,8 +166,18 @@ impl Repository for Campaigns {
         revision: i64,
         input: Create,
         now: i64,
-    ) -> Result<ruphish_application::attribution::Saved<Campaign>, Error> {
-        self.create_inner(caller, input, now, Some((id, revision)))
+    ) -> Result<ruphish_application::attribution::Saved<CampaignHeader>, Error> {
+        let mut tx = crate::database::mysql::locks::write(&self.pool)
             .await
+            .map_err(storage)?;
+        let id = self
+            .launch(&mut tx, caller, input, now, Some((id, revision)))
+            .await?;
+        let campaign = header(&mut tx, id).await?;
+        let campaign = crate::database::mysql::attribution::saved(&mut tx, campaign).await?;
+        tx.commit()
+            .await
+            .map_err(|e| Error::Storage(crate::database::mysql::commit_error(e)))?;
+        Ok(campaign)
     }
 }

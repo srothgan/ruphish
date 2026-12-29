@@ -1607,6 +1607,7 @@ test('simulated launch reconciles reopening and retries without changing sample 
   assert.equal(launched.status, 200);
   const launch = launched.value;
   assert.equal(launch.id, 3);
+  assert.deepEqual(launch, (await f.request('/api/campaigns/3/context')).value);
   assert.equal((await f.request(`/api/campaigns/${launch.id}/delivery`)).status, 200);
   const reopened = (await f.request(path)).value;
   assert.equal(reopened.campaign_id, 3);

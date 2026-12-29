@@ -145,7 +145,8 @@ pub trait Repository: Send + Sync {
     async fn drafts(&self, caller: Identity, after: i64, limit: i64) -> Result<Vec<Draft>, Error>;
     /// Delete only an unchanged, unlaunched draft.
     async fn delete_draft(&self, caller: Identity, id: i64, revision: i64) -> Result<(), Error>;
-    /// Atomically launch the stored revision or return its already-created campaign.
+    /// Atomically launch the stored revision or find its already-created campaign, returning the
+    /// campaign's metadata without its audience.
     async fn launch_draft(
         &self,
         caller: Identity,
@@ -153,5 +154,5 @@ pub trait Repository: Send + Sync {
         revision: i64,
         input: Create,
         now: i64,
-    ) -> Result<crate::attribution::Saved<super::Campaign>, Error>;
+    ) -> Result<crate::attribution::Saved<super::CampaignHeader>, Error>;
 }
