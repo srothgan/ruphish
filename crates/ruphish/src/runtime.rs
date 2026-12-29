@@ -16,6 +16,10 @@ use tokio_util::sync::CancellationToken;
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Webhooks delivered at the same time.
+const WEBHOOK_SLOTS: usize = 4;
+/// How long finished webhook and mailbox work waits before looking for more.
+const INTEGRATION_PAUSE: Duration = Duration::from_secs(2);
 
 pub(crate) async fn run(arguments: Arguments, config: Config) -> Result<(), Error> {
     let _logging = crate::logging::setup(&config.logging)
@@ -249,6 +253,33 @@ struct RuntimeServices {
     health: ruphish_application::health::Service,
 }
 
+/// Work on due webhooks or mailboxes until shutdown, pausing whenever nothing is left or
+/// storage fails.
+async fn integrate(
+    integrations: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
+    mailbox: bool,
+    stop: CancellationToken,
+) -> Result<(), std::io::Error> {
+    let work = async {
+        loop {
+            let outcome = if mailbox {
+                integrations.poll_mailboxes().await
+            } else {
+                integrations.deliver_webhooks().await
+            };
+            if outcome.is_err() {
+                tracing::warn!(mailbox, "integration_batch_failed");
+            }
+            tokio::time::sleep(INTEGRATION_PAUSE).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = stop.cancelled() => Ok(()),
+        () = work => Ok(()),
+    }
+}
+
 async fn supervise(
     mode: Mode,
     admin: Option<TcpListener>,
@@ -296,26 +327,10 @@ async fn supervise(
         tasks.spawn(services.schedule.run(cancellation.clone()));
         tasks.spawn(services.domains.run(cancellation.clone()));
         if mode.admin() {
-            for mailbox in [false, true] {
-                let stop = cancellation.clone();
-                let integrations = services.integrations.clone();
-                tasks.spawn(async move {
-                    let mut interval = tokio::time::interval(Duration::from_secs(2));
-                    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    loop {
-                        tokio::select! { biased; _ = stop.cancelled() => return Ok(()), _ = interval.tick() => {} }
-                        let work = async {
-                            if mailbox { integrations.poll_mailboxes().await } else { integrations.deliver_webhooks().await }
-                        };
-                        tokio::select! {
-                            biased;
-                            _ = stop.cancelled() => return Ok(()),
-                            outcome = work => {
-                                if outcome.is_err() { tracing::warn!(mailbox, "integration_batch_failed"); }
-                            }
-                        }
-                    }
-                });
+            // Independent slots: a slow receiver delays no delivery but its own.
+            let slots = std::iter::repeat_n(false, WEBHOOK_SLOTS).chain([true]);
+            for mailbox in slots {
+                tasks.spawn(integrate(services.integrations.clone(), mailbox, cancellation.clone()));
             }
         }
         services.health.started();

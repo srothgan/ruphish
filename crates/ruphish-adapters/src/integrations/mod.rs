@@ -20,16 +20,19 @@ pub(crate) fn initial_mailbox_boundary_sql(provider: &str) -> String {
     )
 }
 
+/// Deliver one webhook after the other until none is due. A failed delivery is due again only
+/// after its retry delay, and a storage failure ends the run.
 pub(crate) async fn webhooks(store: &dyn WebhookQueue, policy: &Policy) -> Result<(), Error> {
-    for result in futures_util::future::join_all((0..4).map(|_| webhook(store, policy))).await {
-        result?;
+    while let Some(claim) = store.claim_webhook(now()).await? {
+        webhook(store, policy, claim).await?;
     }
     Ok(())
 }
-async fn webhook(store: &dyn WebhookQueue, policy: &Policy) -> Result<(), Error> {
-    let Some(claim) = store.claim_webhook(now()).await? else {
-        return Ok(());
-    };
+async fn webhook(
+    store: &dyn WebhookQueue,
+    policy: &Policy,
+    claim: WebhookClaim,
+) -> Result<(), Error> {
     let outcome = webhook_delivery::send_checked(
         policy,
         &claim.url,

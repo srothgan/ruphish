@@ -29,6 +29,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Search recipients in campaign results after typing pauses instead of loading a report for every character (by [@srothgan](https://github.com/srothgan)).
 - Use far less memory for undo when editing large templates and pages visually (by [@srothgan](https://github.com/srothgan)).
 - Stop refreshing mailbox and webhook pages in hidden browser tabs, and refresh less often while the server is failing (by [@srothgan](https://github.com/srothgan)).
+- Deliver waiting webhooks one directly after another, without holding them back for a slow receiver (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 

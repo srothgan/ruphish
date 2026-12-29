@@ -1117,6 +1117,96 @@ fn profile_keeps_sending_after_storage_fails_once_before_a_submission() {
 }
 
 #[test]
+fn a_finished_webhook_starts_the_next_while_slow_receivers_keep_their_slots() {
+    let directory = workspace();
+    let (mut process, base) = start(&directory, &[]);
+    // Every request waits for its own answer, as slow receivers do.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (arrived, requests) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut io = BufReader::new(stream.unwrap());
+            let mut event = 0;
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                io.read_line(&mut line).unwrap();
+                let line = line.trim_end().to_ascii_lowercase();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line.strip_prefix("x-ruphish-event-id: ") {
+                    event = value.parse::<i64>().unwrap();
+                }
+                if let Some(value) = line.strip_prefix("content-length: ") {
+                    length = value.parse().unwrap();
+                }
+            }
+            io.read_exact(&mut vec![0; length]).unwrap();
+            if arrived.send((event, io.into_inner())).is_err() {
+                break;
+            }
+        }
+    });
+    let answer = |mut stream: std::net::TcpStream, status: &str| {
+        stream
+            .write_all(
+                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .unwrap();
+    };
+    post(
+        &base,
+        "/api/webhooks/",
+        &json!({"name":"Slow receiver","url":format!("http://{address}/"),"secret":"synthetic","is_active":true}),
+    );
+    sql(
+        &directory,
+        "BEGIN IMMEDIATE;
+        INSERT INTO campaigns(id,user_id,name,status) VALUES(900,1,'Webhook backlog','Completed');
+        WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<8) INSERT INTO events(id,campaign_id,time,kind,source) SELECT 9000+x,900,'2026-01-01T00:00:00Z','campaign_created','application' FROM n;
+        INSERT INTO ruphish_webhook_jobs(webhook_id,revision,event_id) SELECT s.webhook_id,s.revision,e.id FROM ruphish_webhook_state s, events e WHERE e.campaign_id=900 ORDER BY e.id;
+        COMMIT;",
+    );
+    let next = || requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut held: Vec<_> = (0..4).map(|_| next()).collect();
+    held.sort_by_key(|(event, _)| *event);
+    let events: Vec<_> = held.iter().map(|(event, _)| *event).collect();
+    assert_eq!(
+        events,
+        [9001, 9002, 9003, 9004],
+        "the oldest are sent first"
+    );
+    assert!(
+        requests.recv_timeout(Duration::from_secs(3)).is_err(),
+        "at most four webhooks are delivered at the same time"
+    );
+    // One slot works through the remaining events while three receivers stay silent.
+    let (_, mut free) = held.pop().unwrap();
+    for (expected, status) in [
+        (9005, "200 OK"),
+        (9006, "503 Unavailable"),
+        (9007, "200 OK"),
+        (9008, "200 OK"),
+    ] {
+        answer(free, status);
+        let (event, stream) = requests
+            .recv_timeout(Duration::from_millis(1500))
+            .expect("the next delivery waits neither for slow receivers nor for a timer");
+        assert_eq!(event, expected);
+        free = stream;
+    }
+    answer(free, "200 OK");
+    // The event answered with 503 waits for its retry delay instead of using the free slot.
+    assert!(requests.recv_timeout(Duration::from_secs(3)).is_err());
+    // Unanswered deliveries do not hold up a clean shutdown.
+    process.stop();
+    drop(held);
+}
+
+#[test]
 fn campaign_sharing_read_only_and_locked_accounts_hold_at_real_http_boundaries() {
     let directory = workspace();
     let (mut process, base) = start(&directory, &["--disable-mailer"]);
