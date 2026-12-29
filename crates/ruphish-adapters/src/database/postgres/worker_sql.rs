@@ -24,12 +24,13 @@ macro_rules! claimed {
 // Eligibility and fairness depend only on the campaign, so they are decided once for each
 // campaign with due work instead of for every message of its backlog. One index scan finds the
 // earliest due time of each campaign, and the same index leads directly to its first message.
+// Without the +0, PostgreSQL may walk the primary key from its start for every campaign instead.
 // The oldest last claim comes first; its index also covers accepted and other historical states.
 pub(crate) const CANDIDATE: &str = concat!(
     "SELECT ",
     claimed!(),
     ",max(next.last_claim) OVER () AS latest_claim FROM (SELECT (SELECT max(history.last_claim) FROM ruphish_delivery history WHERE history.campaign_id=c.id) AS last_claim,",
-    "(SELECT min(first.result_id) FROM ruphish_delivery first WHERE first.campaign_id=c.id AND first.state IN ('ready','retry') AND first.due=work.due) AS result_id ",
+    "(SELECT min(first.result_id+0) FROM ruphish_delivery first WHERE first.campaign_id=c.id AND first.state IN ('ready','retry') AND first.due=work.due) AS result_id ",
     "FROM (SELECT campaign_id,min(due) AS due FROM ruphish_delivery WHERE state IN ('ready','retry') AND due<=$1 GROUP BY campaign_id) work ",
     "JOIN campaigns c ON c.id=work.campaign_id WHERE ",
     eligible!(),
