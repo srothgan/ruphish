@@ -21,6 +21,7 @@ pub(crate) mod interactions;
 pub(crate) mod mailbox;
 pub(crate) mod overview;
 pub(crate) mod previews;
+pub(crate) mod queue;
 pub(crate) mod resources;
 pub(crate) mod sessions;
 pub(crate) mod settings;
