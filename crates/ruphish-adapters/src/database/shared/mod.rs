@@ -10,6 +10,7 @@
 //! PostgreSQL.
 
 pub(crate) mod accounts;
+pub(crate) mod attribution;
 pub(crate) mod engagement;
 pub(crate) mod overview;
 pub(crate) mod previews;
