@@ -4,6 +4,9 @@
     clippy::expect_used,
     reason = "Isolated functional fixtures and assertions"
 )]
+#[path = "support/webhooks.rs"]
+mod webhooks;
+use webhooks::deliver_webhooks;
 #[path = "support/seeded_audience.rs"]
 mod seeded_audience;
 use seeded_audience::{reference, result};
@@ -781,7 +784,7 @@ async fn webhook_cancellation(global: bool) {
         .unwrap();
     publish(&mut database.inspection_pool().acquire().await.unwrap(), "INSERT INTO events(campaign_id,time,kind,metadata) VALUES(1,'2026-10-19T12:00:00Z','email_reported','{\"password\":\"MUST-NOT-SEND\"}')").await;
     let worker = integrations.clone();
-    let operation = tokio::spawn(async move { worker.deliver_webhooks().await });
+    let operation = tokio::spawn(async move { deliver_webhooks(worker.as_ref()).await });
     let request = ready.await.unwrap();
     assert!(!String::from_utf8_lossy(&request).contains("MUST-NOT-SEND"));
     // These public facade operations use the same single-connection pool as the worker.
@@ -841,7 +844,7 @@ async fn webhook_cancellation(global: bool) {
         state, "cancelled",
         "late network success must not resurrect a cancelled job"
     );
-    integrations.deliver_webhooks().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
     assert_eq!(
         integrations
             .webhook(caller(), hook.id)
@@ -989,7 +992,9 @@ async fn disabled_webhooks_cancel_backlog_and_reenable_only_delivers_new_events(
         .save(caller(), off.revision, policy, 101)
         .await
         .unwrap();
-    database.integrations().deliver_webhooks().await.unwrap();
+    deliver_webhooks(database.integrations().as_ref())
+        .await
+        .unwrap();
     assert!(
         database
             .integrations()
@@ -1037,7 +1042,9 @@ async fn disabled_webhooks_cancel_backlog_and_reenable_only_delivers_new_events(
             .unwrap();
     });
     publish(&mut pool.acquire().await.unwrap(), "INSERT INTO events(campaign_id,time,kind,metadata) VALUES(1,'2026-10-24T12:02:00Z','email_reported','')").await;
-    database.integrations().deliver_webhooks().await.unwrap();
+    deliver_webhooks(database.integrations().as_ref())
+        .await
+        .unwrap();
     receiver.await.unwrap();
     let history = database
         .integrations()

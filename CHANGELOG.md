@@ -17,6 +17,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Complete a campaign automatically at a planned deadline, which you can set while preparing it and move or remove until then (#120, #121, #122) (by [@srothgan](https://github.com/srothgan)).
 - Protect HTTPS, mail, mailbox, webhook, and database connections with post-quantum key exchange when the other side supports it (by [@srothgan](https://github.com/srothgan)).
 - Choose how fast each sending profile sends campaign mail with `SMTP_SEND_INTERVAL_MS`, for example without a pause through your own mail server or more slowly for a provider with strict limits; the default stays at two messages per second (by [@srothgan](https://github.com/srothgan)).
+- Choose how fast each webhook endpoint receives its events with `WEBHOOKS_SEND_INTERVAL_MS`; the default stays at two events per second (by [@srothgan](https://github.com/srothgan)).
 
 ### Fixes
 
@@ -30,7 +31,8 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Search recipients in campaign results after typing pauses instead of loading a report for every character (by [@srothgan](https://github.com/srothgan)).
 - Use far less memory for undo when editing large templates and pages visually (by [@srothgan](https://github.com/srothgan)).
 - Stop refreshing mailbox and webhook pages in hidden browser tabs, and refresh less often while the server is failing (by [@srothgan](https://github.com/srothgan)).
-- Deliver waiting webhooks one directly after another, without holding them back for a slow receiver (by [@srothgan](https://github.com/srothgan)).
+- Deliver webhooks to every endpoint at its own steady speed, without holding them back for a slow receiver (by [@srothgan](https://github.com/srothgan)).
+- Pause a webhook endpoint that answers 429, or 503 with `Retry-After`, so a busy receiver no longer loses events of a large backlog (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 

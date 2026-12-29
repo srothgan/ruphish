@@ -77,11 +77,16 @@ pub struct WebhookDecision {
     pub state: &'static str,
     /// Delay recorded for this outcome, including terminal attempts for compatibility.
     pub delay: i64,
+    /// How long the receiver wants no further request for any event, if it said so.
+    pub pause: Option<i64>,
 }
+/// The longest accepted `Retry-After`, about as long as the longest retry delay.
+const LONGEST_PAUSE: i64 = 3600;
 /// Decide the entire webhook retry policy from sanitized transport evidence.
 pub fn webhook_decision(
     code: &str,
     status: Option<u16>,
+    retry_after: Option<i64>,
     attempt: i64,
     jitter: u32,
 ) -> WebhookDecision {
@@ -92,6 +97,13 @@ pub fn webhook_decision(
         )
         && retryable(status)
         && attempt < 8;
+    let delay = retry_delay(attempt as u32, jitter);
+    let requested = retry_after.map(|seconds| seconds.clamp(1, LONGEST_PAUSE));
+    let pause = match status {
+        Some(429) => Some(requested.unwrap_or(delay)),
+        Some(503) => requested,
+        _ => None,
+    };
     WebhookDecision {
         state: if code == "accepted" {
             "accepted"
@@ -100,7 +112,8 @@ pub fn webhook_decision(
         } else {
             "failed"
         },
-        delay: retry_delay(attempt as u32, jitter),
+        delay: delay.max(pause.unwrap_or(0)),
+        pause,
     }
 }
 /// Successful polls use configured frequency; failures back off up to one hour.

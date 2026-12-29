@@ -300,7 +300,7 @@ pub(super) async fn exercise(
     // Drain the outbox: denied deliveries reschedule, so each job is attempted once here.
     let mut attempts = Vec::new();
     for _ in 0..saved.events.len() {
-        integrations.deliver_webhooks().await.unwrap();
+        deliver_webhooks(integrations.as_ref()).await.unwrap();
         attempts = integrations.webhook(actor, hook.id).await.unwrap().history;
     }
     let mut delivered: Vec<i64> = attempts.iter().filter_map(|run| run.event_id).collect();

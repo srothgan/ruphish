@@ -6,6 +6,8 @@ use crate::resources::Error;
 pub struct WebhookClaim {
     /// Durable job identity.
     pub id: i64,
+    /// Endpoint this job belongs to.
+    pub webhook: i64,
     /// Attempt history identity.
     pub run: i64,
     /// Stable event identity for retries.
@@ -85,8 +87,9 @@ pub struct MailboxClaim {
 /// Claims and outcomes are atomic; no external HTTP call runs in their transaction.
 #[async_trait::async_trait]
 pub trait WebhookQueue: Send + Sync {
-    /// Recover expired claims and reserve one eligible attempt.
-    async fn claim_webhook(&self, now: i64) -> Result<Option<WebhookClaim>, Error>;
+    /// Recover expired claims and reserve one eligible attempt, except for the endpoints in `waiting`.
+    async fn claim_webhook(&self, now: i64, waiting: &[i64])
+    -> Result<Option<WebhookClaim>, Error>;
     /// Authorize transmission after preparation. Cancellation committed before this
     /// check wins; once authorized, the external request may already be in flight.
     async fn webhook_current(&self, claim: &WebhookClaim, now: i64) -> Result<bool, Error>;

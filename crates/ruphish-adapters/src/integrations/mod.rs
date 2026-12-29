@@ -20,19 +20,19 @@ pub(crate) fn initial_mailbox_boundary_sql(provider: &str) -> String {
     )
 }
 
-/// Deliver one webhook after the other until none is due. A failed delivery is due again only
-/// after its retry delay, and a storage failure ends the run.
+/// Deliver one webhook after the other until none is due.
 pub(crate) async fn webhooks(store: &dyn WebhookQueue, policy: &Policy) -> Result<(), Error> {
-    while let Some(claim) = store.claim_webhook(now()).await? {
-        webhook(store, policy, claim).await?;
+    while let Some(claim) = store.claim_webhook(now(), &[]).await? {
+        webhook(store, policy, &claim).await?;
     }
     Ok(())
 }
-async fn webhook(
+/// Send one claimed webhook once and record its outcome.
+pub(crate) async fn webhook(
     store: &dyn WebhookQueue,
     policy: &Policy,
-    claim: WebhookClaim,
-) -> Result<(), Error> {
+    claim: &WebhookClaim,
+) -> Result<Option<std::time::Duration>, Error> {
     let outcome = webhook_delivery::send_checked(
         policy,
         &claim.url,
@@ -41,7 +41,7 @@ async fn webhook(
         &claim.event.to_string(),
         async {
             store
-                .webhook_current(&claim, now())
+                .webhook_current(claim, now())
                 .await
                 .map_err(|_| "webhook_storage_failed")
         },
@@ -50,6 +50,7 @@ async fn webhook(
     let decision = ruphish_domain::integrations::webhook_decision(
         outcome.code,
         outcome.status,
+        outcome.retry_after,
         claim.attempt,
         (claim.id as u32).wrapping_add(claim.attempt as u32),
     );
@@ -57,7 +58,7 @@ async fn webhook(
     let due = done + decision.delay;
     store
         .finish_webhook(
-            &claim,
+            claim,
             WebhookCompletion {
                 state: decision.state,
                 code: outcome.code,
@@ -66,7 +67,10 @@ async fn webhook(
             },
             done,
         )
-        .await
+        .await?;
+    Ok(decision
+        .pause
+        .map(|seconds| std::time::Duration::from_secs(seconds as u64)))
 }
 pub(crate) async fn mailboxes(store: &dyn MailboxQueue, policy: &Policy) -> Result<(), Error> {
     for result in futures_util::future::join_all((0..2).map(|_| mailbox(store, policy))).await {

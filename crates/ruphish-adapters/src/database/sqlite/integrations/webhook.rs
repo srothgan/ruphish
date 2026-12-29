@@ -11,12 +11,18 @@ crate::integrations::payload::repository!(sqlx::SqliteConnection, false);
 #[async_trait::async_trait]
 impl Worker for Integrations {
     async fn tick(&self) -> Result<(), Error> {
-        let (hooks, mail) = tokio::join!(self.deliver_webhooks(), self.poll_mailboxes());
+        let (hooks, mail) = tokio::join!(
+            crate::integrations::webhooks(self, &self.policy),
+            self.poll_mailboxes()
+        );
         hooks?;
         mail
     }
-    async fn deliver_webhooks(&self) -> Result<(), Error> {
-        crate::integrations::webhooks(self, &self.policy).await
+    async fn deliver_webhook(
+        &self,
+        claim: &WebhookClaim,
+    ) -> Result<Option<std::time::Duration>, Error> {
+        crate::integrations::webhook(self, &self.policy, claim).await
     }
     async fn poll_mailboxes(&self) -> Result<(), Error> {
         crate::integrations::mailboxes(self, &self.policy).await
@@ -24,7 +30,11 @@ impl Worker for Integrations {
 }
 #[async_trait::async_trait]
 impl WebhookQueue for Integrations {
-    async fn claim_webhook(&self, clock: i64) -> Result<Option<WebhookClaim>, Error> {
+    async fn claim_webhook(
+        &self,
+        clock: i64,
+        waiting: &[i64],
+    ) -> Result<Option<WebhookClaim>, Error> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(db)?;
         sqlx::query(crate::database::sqlite::worker_sql::WEBHOOK)
             .bind(clock)
@@ -40,7 +50,7 @@ impl WebhookQueue for Integrations {
             "#).bind(clock).execute(&mut *tx).await.map_err(db)?;
         let row = sqlx::query(
             r#"
-                SELECT j.id AS job,j.event_id,j.attempt,w.url,w.secret
+                SELECT j.id AS job,j.webhook_id,j.event_id,j.attempt,w.url,w.secret
                 FROM ruphish_webhook_jobs j
                 JOIN webhooks w ON w.id=j.webhook_id
                 JOIN ruphish_webhook_state s ON s.webhook_id=w.id
@@ -48,11 +58,13 @@ impl WebhookQueue for Integrations {
                 JOIN events e ON e.id=j.event_id
                 WHERE j.state IN ('queued','retry')
                 AND j.due<=?
+                AND j.webhook_id NOT IN (SELECT value FROM json_each(?))
                 AND w.is_active=1 AND (SELECT webhooks_enabled FROM ruphish_settings WHERE id=1)
                 ORDER BY j.due,j.id LIMIT 1
             "#,
         )
         .bind(clock)
+        .bind(serde_json::to_string(waiting).map_err(|_| Error::Internal)?)
         .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
@@ -102,6 +114,7 @@ impl WebhookQueue for Integrations {
         tx.commit().await.map_err(db)?;
         Ok(Some(WebhookClaim {
             id,
+            webhook: r.try_get("webhook_id").map_err(db)?,
             run,
             event,
             attempt,

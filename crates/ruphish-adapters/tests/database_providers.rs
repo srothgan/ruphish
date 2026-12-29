@@ -1870,7 +1870,7 @@ async fn workflows_with_commit_fault(
         .unwrap();
     assert_eq!(window.counts.delivered, 1);
     assert_eq!(window.previous.unwrap().counts.delivered, 0);
-    integrations.deliver_webhooks().await.unwrap();
+    deliver_webhooks(integrations.as_ref()).await.unwrap();
     let hook = integrations
         .webhook(normal.identity, hook.id)
         .await
@@ -4563,6 +4563,9 @@ mod mailbox_reporting;
 #[allow(dead_code, reason = "Shared TLS fixture also serves executable tests")]
 mod tls_fixture;
 
+#[path = "support/webhooks.rs"]
+mod webhooks;
+use webhooks::deliver_webhooks;
 #[path = "support/webhook_ownership.rs"]
 mod webhook_ownership;
 

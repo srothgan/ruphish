@@ -1,4 +1,5 @@
 //! Supervised bounded campaign execution; the database owns runnable work.
+use crate::workers::pace::Pace;
 use ruphish_adapters::smtp::Smtp;
 use ruphish_application::{
     campaign::{Claim, DeliveryFailure, FailureKind, Queue, Stage},
@@ -92,47 +93,12 @@ async fn execute(
         }
     }
 }
-/// When each sending profile may start its next message.
-struct Pace {
-    interval: Duration,
-    starts: HashMap<i64, Instant>,
-}
-impl Pace {
-    fn waits(&self, profile: i64) -> bool {
-        self.starts
-            .get(&profile)
-            .is_some_and(|start| *start > Instant::now())
-    }
-    fn waiting(&self) -> Vec<i64> {
-        let profiles = self.starts.keys().copied();
-        profiles.filter(|profile| self.waits(*profile)).collect()
-    }
-    /// The next moment at which a waiting profile may continue.
-    fn next(&self) -> Option<Instant> {
-        let now = Instant::now();
-        let starts = self.starts.values().copied();
-        starts.filter(|start| *start > now).min()
-    }
-    /// Counts from the planned start of a message, so small delays do not add up.
-    fn start(&mut self, profile: i64) {
-        let now = Instant::now();
-        let interval = self.interval;
-        self.starts.retain(|_, start| *start + interval > now);
-        if !interval.is_zero() {
-            let planned = self.starts.get(&profile).copied().unwrap_or(now);
-            self.starts.insert(profile, planned + interval);
-        }
-    }
-}
 impl<T: Sender + Transport + 'static> Worker<T> {
     pub async fn run(self, stop: CancellationToken) -> Result<(), std::io::Error> {
         let mut tasks: JoinSet<(i64, Result<bool, Error>)> = JoinSet::new();
         let mut active = HashMap::<i64, Arc<Claim>>::new();
         let mut backoff = crate::workers::backoff::Backoff::new();
-        let mut pace = Pace {
-            interval: self.interval,
-            starts: HashMap::new(),
-        };
+        let mut pace = Pace::new(self.interval);
         let mut tick = tokio::time::interval(CHECK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let result = async {

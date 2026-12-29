@@ -42,6 +42,21 @@ async fn legacy_payload_signature_and_content_type_reach_receiver()
     Ok(())
 }
 
+#[test]
+fn retry_after_holds_seconds_or_a_date() {
+    let wait = |value: &str| {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert("retry-after", value.parse().unwrap());
+        crate::integrations::webhook::retry_after(&headers)
+    };
+    assert_eq!(wait("120"), Some(120));
+    assert_eq!(wait("Wed, 21 Oct 2015 07:28:00 GMT"), Some(0));
+    assert!(wait("Wed, 21 Oct 2065 07:28:00 GMT").unwrap() > 1_000_000_000);
+    for invalid in ["", "-1", "soon"] {
+        assert_eq!(wait(invalid), None, "{invalid}");
+    }
+}
+
 // Independent known vectors from the legacy Go test suite.
 #[test]
 fn legacy_signature_vectors() {

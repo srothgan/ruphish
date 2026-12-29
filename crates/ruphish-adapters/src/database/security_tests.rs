@@ -215,8 +215,12 @@ struct CancelBeforeSend {
 }
 #[async_trait::async_trait]
 impl WebhookQueue for CancelBeforeSend {
-    async fn claim_webhook(&self, now: i64) -> Result<Option<WebhookClaim>, Error> {
-        let claim = self.repo.claim_webhook(now).await?;
+    async fn claim_webhook(
+        &self,
+        now: i64,
+        waiting: &[i64],
+    ) -> Result<Option<WebhookClaim>, Error> {
+        let claim = self.repo.claim_webhook(now, waiting).await?;
         if claim.is_some() {
             self.repo
                 .delete_webhook(admin(), self.id, Some(self.revision))
@@ -352,7 +356,11 @@ async fn integration_identity_preserves_populated_history_across_restarts() {
         .unwrap();
     sqlx::query("INSERT INTO events(campaign_id,time,kind,metadata,participant_id) SELECT r.campaign_id,'2026-10-22T00:00:00Z','link_clicked','{}',l.participant_id FROM results r JOIN ruphish_participant_recipients l ON l.result_id=r.id ORDER BY r.id LIMIT 1").execute(&pool).await.unwrap();
     enqueue_latest(&pool).await;
-    let delivery = worker.claim_webhook(1_800_000_000).await.unwrap().unwrap();
+    let delivery = worker
+        .claim_webhook(1_800_000_000, &[])
+        .await
+        .unwrap()
+        .unwrap();
     let tables = [
         "ruphish_mailboxes",
         "ruphish_mailbox_runs",
@@ -460,7 +468,7 @@ async fn webhook_claims_keep_only_closed_client_categories_and_preserve_them_on_
     enqueue_latest(&pool).await;
     let queue = Integrations::new(pool.clone(), Policy::default());
     let now = ruphish_application::datetime::now().as_second();
-    let claim = queue.claim_webhook(now).await.unwrap().unwrap();
+    let claim = queue.claim_webhook(now, &[]).await.unwrap().unwrap();
     let body: serde_json::Value = serde_json::from_slice(&claim.body).unwrap();
     assert_eq!(
         body["client"],
@@ -481,7 +489,7 @@ async fn webhook_claims_keep_only_closed_client_categories_and_preserve_them_on_
         )
         .await
         .unwrap();
-    let retry = queue.claim_webhook(now + 31).await.unwrap().unwrap();
+    let retry = queue.claim_webhook(now + 31, &[]).await.unwrap().unwrap();
     assert_eq!(retry.event, claim.event);
     assert_eq!(retry.body, claim.body);
     pool.close().await;

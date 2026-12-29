@@ -12,12 +12,18 @@ crate::integrations::payload::repository!(sqlx::PgConnection, true);
 #[async_trait::async_trait]
 impl Worker for Integrations {
     async fn tick(&self) -> Result<(), Error> {
-        let (hooks, mail) = tokio::join!(self.deliver_webhooks(), self.poll_mailboxes());
+        let (hooks, mail) = tokio::join!(
+            crate::integrations::webhooks(self, &self.policy),
+            self.poll_mailboxes()
+        );
         hooks?;
         mail
     }
-    async fn deliver_webhooks(&self) -> Result<(), Error> {
-        crate::integrations::webhooks(self, &self.policy).await
+    async fn deliver_webhook(
+        &self,
+        claim: &WebhookClaim,
+    ) -> Result<Option<std::time::Duration>, Error> {
+        crate::integrations::webhook(self, &self.policy, claim).await
     }
     async fn poll_mailboxes(&self) -> Result<(), Error> {
         crate::integrations::mailboxes(self, &self.policy).await
@@ -25,14 +31,18 @@ impl Worker for Integrations {
 }
 #[async_trait::async_trait]
 impl WebhookQueue for Integrations {
-    async fn claim_webhook(&self, clock: i64) -> Result<Option<WebhookClaim>, Error> {
+    async fn claim_webhook(
+        &self,
+        clock: i64,
+        waiting: &[i64],
+    ) -> Result<Option<WebhookClaim>, Error> {
         let mut tx = crate::database::postgres::locks::write(&self.pool)
             .await
             .map_err(db)?;
         // Each webhook delivers one job at a time. A claimer skips a webhook another claimer
         // holds and takes the next one with due work, so concurrent claimers never idle on a
         // single webhook while other webhooks wait.
-        let candidates: Vec<i64> = sqlx::query_scalar("SELECT j.webhook_id FROM ruphish_webhook_jobs j JOIN webhooks w ON w.id=j.webhook_id AND w.is_active=TRUE AND (SELECT webhooks_enabled FROM ruphish_settings WHERE id=1) JOIN ruphish_webhook_state s ON s.webhook_id=w.id AND s.revision=j.revision WHERE (j.state IN ('queued','retry') AND j.due<=$1) OR (j.state='running' AND j.lease<=$2) GROUP BY j.webhook_id ORDER BY min(j.due),min(j.id)").bind(clock).bind(clock).fetch_all(&mut *tx).await.map_err(db)?;
+        let candidates: Vec<i64> = sqlx::query_scalar("SELECT j.webhook_id FROM ruphish_webhook_jobs j JOIN webhooks w ON w.id=j.webhook_id AND w.is_active=TRUE AND (SELECT webhooks_enabled FROM ruphish_settings WHERE id=1) JOIN ruphish_webhook_state s ON s.webhook_id=w.id AND s.revision=j.revision WHERE ((j.state IN ('queued','retry') AND j.due<=$1) OR (j.state='running' AND j.lease<=$2)) AND j.webhook_id<>ALL($3) GROUP BY j.webhook_id ORDER BY min(j.due),min(j.id)").bind(clock).bind(clock).bind(waiting).fetch_all(&mut *tx).await.map_err(db)?;
         let mut claimed = None;
         for webhook in candidates {
             if sqlx::query(
@@ -70,7 +80,7 @@ impl WebhookQueue for Integrations {
         };
         let row = sqlx::query(
             r#"
-                SELECT j.id AS job,j.event_id,j.attempt,w.url,w.secret
+                SELECT j.id AS job,j.webhook_id,j.event_id,j.attempt,w.url,w.secret
                 FROM ruphish_webhook_jobs j
                 JOIN webhooks w ON w.id=j.webhook_id
                 JOIN ruphish_webhook_state s ON s.webhook_id=w.id
@@ -142,6 +152,7 @@ impl WebhookQueue for Integrations {
             .map_err(|e| Error::Storage(crate::database::postgres::commit_error(e)))?;
         Ok(Some(WebhookClaim {
             id,
+            webhook: r.try_get("webhook_id").map_err(db)?,
             run,
             event,
             attempt,

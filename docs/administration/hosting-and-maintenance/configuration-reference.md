@@ -108,6 +108,18 @@ The default sends at most two messages per second through each profile. `2000` s
 
 Use a value that your mail provider accepts. When a provider temporarily rejects messages because they arrive too fast, Ruphish retries each of them up to eight times over several hours and then marks it as failed, but does not slow the profile down on its own. Lower the interval only for a mail server without a sending limit, or whose limit you know. Changes apply after a restart. Test messages are not affected.
 
+## Webhook delivery speed
+
+This field belongs inside `webhooks`. It applies to every [webhook endpoint](../../user-guide/resources/webhooks.md) separately.
+
+| Field | Type / default | Meaning |
+| --- | --- | --- |
+| `send_interval_ms` | Integer from `0` to `60000` / `500` | Milliseconds between the starts of two deliveries to the same endpoint, on average. |
+
+The default sends at most two events per second to each endpoint. `0` starts the next delivery as soon as the previous one ends. Ruphish always sends one event at a time to each endpoint and at most four at the same time in total, so a slow receiver mainly delays its own events.
+
+When an endpoint answers with status 429, or with 503 and a `Retry-After` header, Ruphish pauses this endpoint and keeps its other events waiting without using up their attempts. The pause follows `Retry-After` for up to one hour, or lasts as long as the retry delay of the rejected event. Changes apply after a restart. Connection tests are not affected.
+
 ## Logging fields
 
 | Field | Type / default | Meaning |
@@ -130,6 +142,7 @@ Use uppercase names with underscores and no product prefix. Quote values in Comp
 | `PHISH_SERVER_` | `LISTEN_URL`, `USE_TLS`, `CERT_PATH`, `KEY_PATH` |
 | `LOGGING_` | `FILENAME`, `LEVEL`, `MAX_SIZE_BYTES`, `MAX_FILES` |
 | `SMTP_SEND_INTERVAL_MS` | `smtp.send_interval_ms`; other `SMTP_` names are ignored |
+| `WEBHOOKS_SEND_INTERVAL_MS` | `webhooks.send_interval_ms`; other `WEBHOOKS_` names are ignored |
 | `DOMAIN_VERIFICATION_` | `RESOLVERS`, `ALLOWED_NETWORKS`, `TRUSTED_CA_PATH`, `TRUSTED_PROXIES` |
 | `MYSQL_` | `HOST`, `PORT`, `DATABASE`, `USERNAME`, `PASSWORD`, `PASSWORD_ENV`, `TLS`, `CA_PATH`, `MAX_CONNECTIONS`, `CONNECT_TIMEOUT_SECONDS`, `ACQUIRE_TIMEOUT_SECONDS`, `LOCK_TIMEOUT_SECONDS`, `LEGACY_TIMEZONE` |
 | `POSTGRES_` | `HOST`, `PORT`, `DATABASE`, `USERNAME`, `PASSWORD`, `PASSWORD_ENV`, `TLS`, `CA_PATH`, `MAX_CONNECTIONS`, `CONNECT_TIMEOUT_SECONDS`, `ACQUIRE_TIMEOUT_SECONDS`, `LOCK_TIMEOUT_SECONDS`, `STATEMENT_TIMEOUT_SECONDS` |

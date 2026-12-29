@@ -157,13 +157,16 @@ pub trait Repository: Send + Sync {
 
 /// Durable background work, independent of the selected database engine.
 #[async_trait::async_trait]
-pub trait Worker: Send + Sync {
-    /// Deliver claimed webhooks one after the other until none is due. Each concurrent call is
-    /// one independent delivery slot.
-    async fn deliver_webhooks(&self) -> Result<(), Error>;
+pub trait Worker: work::WebhookQueue {
+    /// Send one claimed webhook and record its outcome. Returns how long the receiver wants no
+    /// further request, if it said so.
+    async fn deliver_webhook(
+        &self,
+        claim: &work::WebhookClaim,
+    ) -> Result<Option<std::time::Duration>, Error>;
     /// Poll a bounded batch of claimed mailboxes.
     async fn poll_mailboxes(&self) -> Result<(), Error>;
-    /// Run one webhook slot and one mailbox batch; each persists its own outcomes.
+    /// Deliver every due webhook and one mailbox batch; each persists its own outcomes.
     async fn tick(&self) -> Result<(), Error>;
 }
 /// Integration configuration and execution capabilities of one provider.

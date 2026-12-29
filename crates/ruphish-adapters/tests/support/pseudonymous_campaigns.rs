@@ -386,7 +386,7 @@ async fn deliver(
         inspect
             .execute("UPDATE ruphish_webhook_jobs SET due=0 WHERE state IN ('queued','retry')")
             .await;
-        db.integrations().deliver_webhooks().await.unwrap();
+        deliver_webhooks(db.integrations().as_ref()).await.unwrap();
         while let Ok((event, body)) = receiver.requests.recv_timeout(Duration::ZERO) {
             bodies.insert(event.parse().unwrap(), body);
         }
@@ -408,7 +408,7 @@ async fn webhooks(
     active: &ParticipantReference,
 ) {
     // The receiver first refuses, so these jobs are retried from storage.
-    db.integrations().deliver_webhooks().await.unwrap();
+    deliver_webhooks(db.integrations().as_ref()).await.unwrap();
     let refused: Vec<_> = receiver.requests.try_iter().collect();
     // Server databases claim one job per webhook at a time.
     assert!(!refused.is_empty());

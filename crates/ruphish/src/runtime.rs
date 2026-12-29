@@ -16,10 +16,8 @@ use tokio_util::sync::CancellationToken;
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
-/// Webhooks delivered at the same time.
-const WEBHOOK_SLOTS: usize = 4;
-/// How long finished webhook and mailbox work waits before looking for more.
-const INTEGRATION_PAUSE: Duration = Duration::from_secs(2);
+/// How long finished mailbox work waits before looking for more.
+const MAILBOX_PAUSE: Duration = Duration::from_secs(2);
 
 pub(crate) async fn run(arguments: Arguments, config: Config) -> Result<(), Error> {
     let _logging = crate::logging::setup(&config.logging)
@@ -150,7 +148,7 @@ async fn start(arguments: Arguments, config: Config) -> Result<(), Error> {
         let probes = ruphish_http::health::router(health.clone());
         let admin_router = admin_router.map(|router| router.merge(probes.clone()));
         let public_router = public_router.merge(probes);
-        supervise(arguments.mode, admin_listener, phish_listener, admin_tls, phish_tls, RuntimeServices {admin:admin_router,public:public_router,mailer:worker,schedule,domains:domain_worker,integrations,health}, termination).await.map_err(|error| context("Run listeners and background workers", error))
+        supervise(arguments.mode, admin_listener, phish_listener, admin_tls, phish_tls, RuntimeServices {admin:admin_router,public:public_router,mailer:worker,schedule,domains:domain_worker,webhooks:crate::workers::webhooks::Worker {integrations:integrations.clone(),interval:config.webhooks.send_interval()},mailboxes:integrations,health}, termination).await.map_err(|error| context("Run listeners and background workers", error))
     }.await;
     // Both normal and failing server lifecycles close the pool before returning.
     tokio::time::timeout(DRAIN_TIMEOUT, database.close())
@@ -249,28 +247,22 @@ struct RuntimeServices {
     mailer: Option<crate::workers::delivery::Worker>,
     schedule: crate::workers::campaign_schedule::Worker,
     domains: crate::workers::domain_verification::Worker,
-    integrations: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
+    webhooks: crate::workers::webhooks::Worker,
+    mailboxes: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
     health: ruphish_application::health::Service,
 }
 
-/// Work on due webhooks or mailboxes until shutdown, pausing whenever nothing is left or
-/// storage fails.
-async fn integrate(
+/// Poll due mailboxes until shutdown, pausing after each batch.
+async fn poll_mailboxes(
     integrations: std::sync::Arc<dyn ruphish_application::integrations::Worker>,
-    mailbox: bool,
     stop: CancellationToken,
 ) -> Result<(), std::io::Error> {
     let work = async {
         loop {
-            let outcome = if mailbox {
-                integrations.poll_mailboxes().await
-            } else {
-                integrations.deliver_webhooks().await
-            };
-            if outcome.is_err() {
-                tracing::warn!(mailbox, "integration_batch_failed");
+            if integrations.poll_mailboxes().await.is_err() {
+                tracing::warn!("mailbox_batch_failed");
             }
-            tokio::time::sleep(INTEGRATION_PAUSE).await;
+            tokio::time::sleep(MAILBOX_PAUSE).await;
         }
     };
     tokio::select! {
@@ -327,11 +319,8 @@ async fn supervise(
         tasks.spawn(services.schedule.run(cancellation.clone()));
         tasks.spawn(services.domains.run(cancellation.clone()));
         if mode.admin() {
-            // Independent slots: a slow receiver delays no delivery but its own.
-            let slots = std::iter::repeat_n(false, WEBHOOK_SLOTS).chain([true]);
-            for mailbox in slots {
-                tasks.spawn(integrate(services.integrations.clone(), mailbox, cancellation.clone()));
-            }
+            tasks.spawn(services.webhooks.run(cancellation.clone()));
+            tasks.spawn(poll_mailboxes(services.mailboxes, cancellation.clone()));
         }
         services.health.started();
         let readiness = serde_json::to_string(&addresses)?;
