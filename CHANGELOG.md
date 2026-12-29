@@ -26,6 +26,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 - Open the results of large campaigns quickly, without blocking other pages on SQLite or timing out on PostgreSQL right after a launch (by [@srothgan](https://github.com/srothgan)).
 - Launch campaigns with up to 100,000 recipients without running into the request time limit (by [@srothgan](https://github.com/srothgan)).
 - Keep sending and the rest of Ruphish responsive while a very large number of messages is due (by [@srothgan](https://github.com/srothgan)).
+- Search recipients in campaign results after typing pauses instead of loading a report for every character (by [@srothgan](https://github.com/srothgan)).
 
 ### Dependencies
 

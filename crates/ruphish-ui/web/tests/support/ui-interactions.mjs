@@ -120,6 +120,7 @@ const path =
     'results-chart': '/campaigns/2/results',
     'results-untracked': '/campaigns/2/results',
     'results-refresh': '/campaigns/2/results',
+    'results-recipient-search': '/campaigns/2/results',
     'recipient-return': returnOrigin,
     'recipient-error-return':
       `/campaigns/2/results/recipients/${participant(999999)}?return_to=` +
@@ -3305,6 +3306,49 @@ if (scenario === 'results-chart') {
       document.querySelector('.analysis-chart select'),
   );
   assert.equal(document.querySelector('.analysis-chart select').value, 'cumulative');
+  process.exit(0);
+}
+
+if (scenario === 'results-recipient-search') {
+  const searches = () =>
+    requests
+      .map((request) => new URL(request, win.location.origin))
+      .filter((url) => url.pathname === '/api/campaigns/2/results')
+      .map((url) => url.searchParams.get('search') ?? '');
+  const input = () => document.querySelector('.multi-select-panel input[type="search"]');
+  const options = () => [
+    ...document.querySelectorAll('.multi-select-panel input[type="checkbox"]'),
+  ];
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 1000));
+  const type = async (text) => {
+    for (let length = 1; length <= text.length; length++) {
+      input().value = text.slice(0, length);
+      input().dispatchEvent(new win.Event('input', { bubbles: true }));
+      await nextTurn();
+    }
+  };
+  await until(() => settled() && input() && options().length > 1);
+  const everyone = options().length;
+  const opened = requests.length;
+  await type('no-such-01');
+  assert.equal(options().length, 0, 'choices of the previous search disappear at once');
+  assert.equal(requests.length, opened, 'typing alone requests nothing');
+  await until(() => requests.length > opened);
+  await pause();
+  assert.deepEqual(searches().slice(-1), ['no-such-01']);
+  assert.equal(requests.length, opened + 1, 'ten characters typed quickly send one request');
+  await type(' ');
+  input().value = '';
+  input().dispatchEvent(new win.Event('input', { bubbles: true }));
+  await until(() => options().length === everyone);
+  assert.ok(requests.length <= opened + 2, 'clearing the search needs at most one request');
+
+  // Leaving before the delay ends must not request choices for a removed page.
+  await type('late');
+  document.querySelector('.admin-nav a[href="/campaigns"]').click();
+  await until(() => win.location.pathname === '/campaigns' && settled());
+  await pause();
+  assert.ok(!searches().includes('late'));
   process.exit(0);
 }
 

@@ -102,6 +102,7 @@ for (const scenario of [
   'results-chart',
   'results-untracked',
   'results-refresh',
+  'results-recipient-search',
   'recipient-return',
   'recipient-error-return',
   'recipient-direct',

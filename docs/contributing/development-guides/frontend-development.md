@@ -30,7 +30,7 @@ The completed distribution is `dist/admin/`; Trunk uses `dist/.stage/` while bui
 | Confirmed record | Typed server response and its revision |
 | Incomplete form | Feature/editor draft, retained through recoverable failures |
 | Applied campaign filters | URL and query key |
-| Unapplied filter edits | Filter form; editing does not fetch results |
+| Unapplied filter edits | Filter form; editing does not fetch the filtered results. Only the recipient filter reads its own choices: once when the page opens, further ones while scrolling, and again when typing pauses |
 | Request progress and failure | Query/request lifecycle |
 | Previously displayed campaign data | Read-only presentation snapshot; never written back under a new query key |
 | Login transition | Session monitor, which invalidates older session reads |
