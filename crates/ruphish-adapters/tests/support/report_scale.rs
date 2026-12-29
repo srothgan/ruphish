@@ -361,9 +361,14 @@ async fn postgres(growing: bool) {
     use tracing_subscriber::layer::SubscriberExt;
     let (mut admin, config) = postgres_fixture().await;
     let plans = Plans::default();
-    // The runtime and its connections stay on this thread, as the subscriber does.
-    let _subscriber = growing.then(|| {
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(plans.clone()))
+    // The runtime and its connections stay on this thread, as the subscriber does. While there is
+    // only one subscriber, tracing asks the thread that first reaches a statement whether anyone
+    // listens, which another test's thread would deny. A second one makes it ask all of them.
+    let _subscribers = growing.then(|| {
+        (
+            tracing::Dispatch::new(tracing_subscriber::registry()),
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(plans.clone())),
+        )
     });
     if growing {
         for (name, value) in [
