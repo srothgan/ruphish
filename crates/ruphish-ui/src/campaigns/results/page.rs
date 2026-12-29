@@ -224,7 +224,7 @@ fn detail(api: Api, id: i64) -> impl IntoView {
             let Some(owner) = Owner::current() else {
                 return;
             };
-            let _ = owner; let search = move || fetch_options(request);
+            let search = move || owner.with(|| fetch_options(request));
             typing.set_value(set_timeout_with_handle(search, TYPING_DELAY).ok());
         }
     });
