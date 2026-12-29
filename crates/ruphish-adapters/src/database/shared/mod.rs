@@ -15,6 +15,7 @@ pub(crate) mod directory;
 pub(crate) mod domains;
 pub(crate) mod drafts;
 pub(crate) mod engagement;
+pub(crate) mod integrations;
 pub(crate) mod interactions;
 pub(crate) mod overview;
 pub(crate) mod previews;
