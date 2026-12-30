@@ -47,7 +47,7 @@ function check(value) {
   runInNewContext(gate, { process: { env: { RESULTS: JSON.stringify(value) } } });
 }
 
-test('macOS is optional for pull requests and main, and required in full runs', () => {
+test('full runs require every released platform, and macOS is optional otherwise', () => {
   const { macos, gate: required } = parse(
     readFileSync(new URL('../workflows/pr.yml', import.meta.url), 'utf8'),
     { merge: true },
@@ -58,7 +58,7 @@ test('macOS is optional for pull requests and main, and required in full runs', 
   assert.equal(workflowJobs.platforms.with.optional, undefined);
   for (const [full, expected] of [
     [false, ['windows-2025']],
-    [true, ['windows-2025', 'macos-15']],
+    [true, ['windows-2025', 'windows-11-arm', 'ubuntu-24.04-arm', 'macos-26']],
   ]) {
     const runners = runInNewContext(matrix.runner.slice(3, -2), {
       inputs: { full },
