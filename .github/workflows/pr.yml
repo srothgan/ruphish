@@ -39,7 +39,7 @@ jobs:
       (needs.checks.outputs.product == 'true' || needs.checks-main.outputs.product == 'true')
     uses: ./.github/workflows/platform.yml
     with:
-      runner: macos-15
+      runner: macos-26
       optional: true
   demo-read:
     if: *cache-reader

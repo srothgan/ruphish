@@ -21,6 +21,22 @@ The [shared validation workflow](../../../.github/workflows/validation.yml) owns
 
 CI starts even for documentation and housekeeping changes so its final gate can report a result. A documentation-only change does not select product acceptance unless it also changes a broader input. Website checks and deployment follow the website's separate Vercel configuration.
 
+## Runners
+
+Each platform has one pinned GitHub-hosted runner, and every workflow uses it:
+
+| Platform | Runner | Pull requests and main | Nightly and full runs | Release build |
+| --- | --- | --- | --- | --- |
+| Linux x64 | `ubuntu-24.04` | Required | Required | In a Debian 12 container |
+| Linux ARM64 | `ubuntu-24.04-arm` | Not run | Required | In a Debian 12 container |
+| Windows x64 | `windows-2025` | Required | Required | On the runner |
+| Windows ARM64 | `windows-11-arm` | Not run | Required | On the runner |
+| macOS ARM64 | `macos-26` | Optional | Required | On the runner |
+
+- Do not use `-latest` labels. GitHub moves them to a new system at a time of its choosing, which can break unrelated pull requests.
+- Upgrade a runner in its own pull request: change the workflows, the list in `.github/scripts/runners.test.mjs`, and this table together. That test rejects any other runner and any Node version that differs from the shared toolchain action. Then start **Nightly checks** manually on the branch, because pull requests do not run every platform.
+- The runner does not decide which systems a release supports. The Debian 12 container sets the oldest supported glibc, and `MACOSX_DEPLOYMENT_TARGET` in `release.yml` sets the oldest supported macOS. Keep both consistent with `website/public/install.sh` and the [installation guide](../../getting-started/install-ruphish.mdx). CI does not run Ruphish on macOS 15.
+
 ## Path-selected checks
 
 | Group | Main inputs | Checks |
@@ -60,7 +76,7 @@ See [GitHub's configuration reference](https://docs.github.com/en/code-security/
 
 ## Artifacts and caches
 
-Normal source checks share a development UI artifact only when its source/dependency inputs match. Linux native lint, tests, and process scenarios reuse one job's Cargo outputs. Provider and additional-platform jobs remain separate. Demo output has its own artifact and cannot satisfy the normal application build.
+Normal source checks share a development UI artifact only when its source/dependency inputs match. Linux native lint, tests, and process scenarios reuse one job's Cargo outputs. Provider and additional-platform jobs remain separate. The ARM Linux and Windows jobs do not save caches, so they cannot displace the caches pull requests use. Demo output has its own artifact and cannot satisfy the normal application build.
 
 The CI entry point separates cache readers from writers. PR and non-main manual runs read caches; main push/manual runs can write. Nightly main runs can write, while branch runs read. Release workflows use `cache-mode: none`, so shipped artifacts and their validation do not consume mutable CI caches. Gates and deployment jobs also disable cache access.
 
