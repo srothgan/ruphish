@@ -218,7 +218,7 @@ fn member_manifests_inherit_supported_toolchain_and_production_lints() {
 }
 
 #[test]
-fn locked_dependencies_retain_the_vendored_recovery_and_template_fixes() {
+fn locked_sqlx_core_retains_the_vendored_recovery_fix() {
     let root = product_root().expect("product root exists");
     let lock: toml::Value =
         toml::from_str(&fs::read_to_string(root.join("Cargo.lock")).expect("lockfile exists"))
@@ -228,41 +228,40 @@ fn locked_dependencies_retain_the_vendored_recovery_and_template_fixes() {
     )
     .expect("valid workspace TOML");
     // The lockfile records the resolved source without loading unrelated targets or fuzz crates.
-    let packages = lock["package"].as_array().expect("locked packages");
-    for (name, directory) in [
-        ("sqlx-core", "vendor/sqlx-core"),
-        ("gtmpl-ng", "vendor/gtmpl-ng"),
-    ] {
-        let resolved: Vec<_> = packages
-            .iter()
-            .filter(|package| package["name"].as_str() == Some(name))
-            .collect();
-        assert_eq!(
-            resolved.len(),
-            1,
-            "{name} must resolve only to its patched implementation"
-        );
-        assert!(
-            resolved[0].get("source").is_none(),
-            "{name} must retain its local patch"
-        );
-        let vendor = root.join(directory).canonicalize().expect("vendor exists");
-        let manifest: toml::Value = toml::from_str(
-            &fs::read_to_string(vendor.join("Cargo.toml")).expect("vendor manifest exists"),
-        )
-        .expect("valid vendor TOML");
-        assert_eq!(manifest["package"]["name"].as_str(), Some(name));
-        assert_eq!(
-            resolved[0]["version"], manifest["package"]["version"],
-            "{name} locked version must match the reviewed vendored source"
-        );
-        let path = workspace["patch"]["crates-io"][name]["path"]
-            .as_str()
-            .expect("crate must retain its path patch");
-        assert_eq!(
-            root.join(path).canonicalize().expect("patch path exists"),
-            vendor,
-            "{name} must use the reviewed vendored source until its replacement issue is resolved"
-        );
-    }
+    let resolved: Vec<_> = lock["package"]
+        .as_array()
+        .expect("locked packages")
+        .iter()
+        .filter(|package| package["name"].as_str() == Some("sqlx-core"))
+        .collect();
+    assert_eq!(
+        resolved.len(),
+        1,
+        "sqlx-core must resolve only to its patched implementation"
+    );
+    assert!(
+        resolved[0].get("source").is_none(),
+        "sqlx-core must retain its local patch"
+    );
+    let vendor = root
+        .join("vendor/sqlx-core")
+        .canonicalize()
+        .expect("vendor exists");
+    let manifest: toml::Value = toml::from_str(
+        &fs::read_to_string(vendor.join("Cargo.toml")).expect("vendor manifest exists"),
+    )
+    .expect("valid vendor TOML");
+    assert_eq!(manifest["package"]["name"].as_str(), Some("sqlx-core"));
+    assert_eq!(
+        resolved[0]["version"], manifest["package"]["version"],
+        "sqlx-core locked version must match the reviewed vendored source"
+    );
+    let path = workspace["patch"]["crates-io"]["sqlx-core"]["path"]
+        .as_str()
+        .expect("sqlx-core must retain its path patch");
+    assert_eq!(
+        root.join(path).canonicalize().expect("patch path exists"),
+        vendor,
+        "sqlx-core must use the reviewed vendored source until its replacement issue is resolved"
+    );
 }

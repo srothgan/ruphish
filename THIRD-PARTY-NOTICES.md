@@ -64,7 +64,7 @@ DEALINGS IN THE SOFTWARE.
 
 ## gtmpl-ng
 
-The template engine includes a temporary local patch to `gtmpl-ng` 1.0.0, under the MIT license. Its original copyright and permission notice are retained in [vendor/gtmpl-ng/LICENSE](vendor/gtmpl-ng/LICENSE) and reproduced here for distributions containing the executable; [patch provenance and removal instructions](vendor/gtmpl-ng/README.ruphish.md) describe the modified escape decoder.
+The template engine uses `gtmpl-ng` 1.1.0 under the MIT license. Its copyright and permission notice are reproduced here for distributions containing the executable; unmodified upstream source: https://docs.rs/crate/gtmpl-ng/1.1.0/source/.
 
 ```text
 MIT License

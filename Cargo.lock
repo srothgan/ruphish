@@ -1928,7 +1928,9 @@ dependencies = [
 
 [[package]]
 name = "gtmpl-ng"
-version = "1.0.0"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcd9841e65da9aee6051b09737c1e3b028595f560c6d98569bc5a0d9d741c246"
 dependencies = [
  "anyhow",
  "gtmpl_value_ng",
@@ -1939,9 +1941,9 @@ dependencies = [
 
 [[package]]
 name = "gtmpl_value_ng"
-version = "1.0.0"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3773dfc79ca272cdd43704bb1d3c89f507441a338bcc1037bc84aa1bcaa6cbd3"
+checksum = "6b1bd911a81fd379a555012cf3295c8c2b369e1f88c0877a96290d61f6f68424"
 dependencies = [
  "anyhow",
  "thiserror 1.0.69",

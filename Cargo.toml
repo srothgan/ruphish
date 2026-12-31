@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["vendor/sqlx-core", "vendor/gtmpl-ng"]
+exclude = ["vendor/sqlx-core"]
 members = [
     "crates/ruphish-domain",
     "crates/ruphish-contracts",
@@ -50,9 +50,6 @@ lto = "thin"
 codegen-units = 1
 
 [patch.crates-io]
-# Temporary UTF-8 escape-decoder fix; remove when an upstream release includes it.
-# Source, regression coverage and removal steps: vendor/gtmpl-ng/README.ruphish.md.
-gtmpl-ng = { path = "vendor/gtmpl-ng" }
 # WARNING: Temporary vendored SQLx fix from an unmerged upstream PR.
 # Keep this patch until a published SQLx release contains the pool fix.
 # Replacement requirements are tracked in #62 and vendor/sqlx-core/README.ruphish.md.
