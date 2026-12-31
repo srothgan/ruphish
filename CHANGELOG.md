@@ -42,6 +42,7 @@ Development previews have short notes on GitHub Releases. This changelog records
 ### Dependencies
 
 - Update vulnerable Rust and JavaScript dependencies (by [@srothgan](https://github.com/srothgan) in #149).
+- Update the template engine, which adds `{{else with}}` and stops templates that use excessive memory or nest too deeply (by [@srothgan](https://github.com/srothgan)).
 
 ## 0.1.0 - 2026-11-13
 
